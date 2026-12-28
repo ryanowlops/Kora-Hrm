@@ -408,7 +408,7 @@ export default function PublicJobsPage() {
         <div className="mx-auto flex w-full max-w-[960px] items-center justify-between gap-4 px-5 py-3">
           <div className="flex min-w-0 items-center gap-6">
             <a href="/jobs" className="flex min-w-0 shrink-0 items-center gap-2.5 rounded-lg focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-600/20">
-              <img src="/logo.svg" alt="Web HRM AI" className="h-8 w-8 shrink-0 rounded-lg" />
+              <img src="/logo.jpg" alt="Web HRM AI" className="h-8 w-8 shrink-0 rounded-lg" />
               <span className="truncate text-[15px] font-semibold tracking-[-0.01em] text-gray-900">
                 HRM AI
               </span>
@@ -693,7 +693,7 @@ export default function PublicJobsPage() {
           <div className="flex flex-col gap-6 md:flex-row md:items-start md:justify-between">
             <div>
               <div className="flex items-center gap-2.5">
-                <img src="/logo.svg" alt="Web HRM AI" className="h-8 w-8 rounded-lg" />
+                <img src="/logo.jpg" alt="Web HRM AI" className="h-8 w-8 rounded-lg" />
                 <span className="text-[15px] font-semibold tracking-[-0.01em] text-gray-900">
                   HRM AI <span className="font-normal text-gray-400">· Tuyển dụng</span>
                 </span>

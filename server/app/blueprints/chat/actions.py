@@ -1008,6 +1008,10 @@ def detect_action(user, question: str) -> dict | None:
             return _detect_create_swap(user, question, folded)
         if _is_announce_intent(folded):
             return _detect_create_announcement(user, question, folded)
+        from app.blueprints.chat.actions_extra import detect_extra_action
+        extra = detect_extra_action(user, question, folded)
+        if extra is not None:
+            return extra
         return None
     except Exception:
         current_app.logger.warning(
@@ -1267,6 +1271,10 @@ def execute_action(user, action_type: str, payload: dict) -> dict:
         return _execute_create_shift_swap(user, payload)
     if action_type == "create_announcement":
         return _execute_create_announcement(user, payload)
+    from app.blueprints.chat.actions_extra import execute_extra_action
+    extra_res = execute_extra_action(user, action_type, payload)
+    if extra_res is not None:
+        return extra_res
     raise ApiError(400, "VALIDATION_ERROR",
                    "Loại hành động không được hỗ trợ.",
                    [{"field": "type", "message": "Hành động không hợp lệ."}])

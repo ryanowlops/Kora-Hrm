@@ -64,6 +64,26 @@ def embed_missing():
     return jsonify(services.embed_missing_chunks())
 
 
+@bp.put("/documents/<int:document_id>")
+@require_roles(*HR_ROLES)
+def update_document(document_id: int):
+    """Cập nhật tài liệu KB tại chỗ (JSON {title, content} hoặc multipart file)."""
+    if request.content_type and "multipart/form-data" in request.content_type:
+        document = services.update_document(
+            document_id,
+            title=request.form.get("title"),
+            file_storage=request.files.get("file"),
+        )
+    else:
+        payload = request.get_json(silent=True) or {}
+        document = services.update_document(
+            document_id,
+            title=payload.get("title"),
+            content=payload.get("content"),
+        )
+    return jsonify(services.serialize_document(document))
+
+
 @bp.delete("/documents/<int:document_id>")
 @require_roles(*HR_ROLES)
 def remove_document(document_id: int):

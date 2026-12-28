@@ -1,26 +1,22 @@
 import AnimatedNumber from '../motion/AnimatedNumber.jsx';
 
-// Thẻ số liệu v4 (hợp đồng frontend-design-v4, mục 3 + 5.4): phẳng kiểu
-// shadcn-admin — thẻ trắng border gray-200 rounded-xl + shadow-card siêu nhẹ,
-// KHÔNG vòng ring màu, KHÔNG shadow nổi/hover nâng thẻ.
-// Bố cục: nhãn 13px gray-500 (icon nếu có nằm ô 36px phẳng ở góc phải),
-// số 24px semibold tabular-nums gray-900, dòng phụ 13px gray-500.
-// Prop `tone` vẫn nhận để tương thích API cũ nhưng không còn nhuộm màu icon.
-export default function StatCard({ icon, label, value, sub, tone: _tone = 'blue', className = '' }) {
+export default function StatCard({ icon, label, value, sub, tone: _tone = 'slate', className = '' }) {
   return (
-    <div className={`rounded-xl border border-gray-200 bg-white p-5 shadow-card ${className}`}>
-      <div className="flex items-start justify-between gap-3">
-        <p className="pt-1.5 text-[13px] text-gray-500">{label}</p>
+    <div
+      className={`group rounded-xl border border-zinc-200/80 bg-white px-4 py-3.5 shadow-card transition-all duration-150 hover:border-zinc-300 hover:shadow-lift ${className}`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <p className="truncate text-[12px] font-medium text-zinc-500">{label}</p>
         {icon && (
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-100 bg-gray-50 text-gray-600">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-100/90 text-zinc-600 transition-colors group-hover:bg-zinc-900 group-hover:text-white">
             {icon}
           </div>
         )}
       </div>
-      <p className="mt-1 text-2xl font-semibold leading-8 tracking-[-0.01em] text-gray-900 tabular-nums">
+      <p className="mt-2 text-xl font-semibold leading-none tracking-[-0.025em] text-zinc-950 tabular-nums sm:text-[22px]">
         {typeof value === 'number' ? <AnimatedNumber value={value} /> : value}
       </p>
-      {sub && <p className="mt-1 text-[13px] leading-snug text-gray-500">{sub}</p>}
+      {sub && <p className="mt-1.5 truncate text-[11.5px] leading-snug text-zinc-500">{sub}</p>}
     </div>
   );
 }

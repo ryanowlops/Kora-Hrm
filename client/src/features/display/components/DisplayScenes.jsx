@@ -14,7 +14,7 @@ export function SceneShell({ eyebrow, title, children }) {
   return (
     <div className="flex h-full flex-col">
       <div className="mb-8">
-        <p className="text-sm font-semibold uppercase tracking-[0.3em] text-[#9DB8FF]">
+        <p className="text-sm font-semibold uppercase tracking-[0.3em] text-teal-300">
           {eyebrow}
         </p>
         <h2 className="mt-2 text-[44px] font-bold leading-tight text-white">{title}</h2>
@@ -28,7 +28,7 @@ export function EmptyScene({ eyebrow, title, message }) {
   return (
     <SceneShell eyebrow={eyebrow} title={title}>
       <div className="flex h-full flex-col items-center justify-center text-center">
-        <img src="/logo.svg" alt="" className="h-24 w-24 rounded-3xl bg-white p-3" />
+        <img src="/logo.jpg" alt="" className="h-24 w-24 rounded-3xl bg-white p-3" />
         <p className="mt-8 max-w-2xl text-2xl leading-relaxed text-white/70">{message}</p>
       </div>
     </SceneShell>
@@ -56,7 +56,7 @@ function Avatar({ name, size = 'lg' }) {
         : 'h-12 w-12 text-base';
   return (
     <span
-      className={`flex ${dims} shrink-0 items-center justify-center rounded-full bg-[#274FEA] font-bold text-white ring-4 ring-white/15`}
+      className={`flex ${dims} shrink-0 items-center justify-center rounded-full bg-teal-600 font-bold text-white ring-4 ring-white/15`}
     >
       {initials(name || '?')}
     </span>
@@ -91,7 +91,7 @@ export function SceneCelebration({ kudosQuery, leaderboardQuery }) {
       <EmptyScene
         eyebrow={eyebrow}
         title={title}
-        message="Chào mừng bạn đến với Web HRM AI — hãy gửi lời ghi nhận đầu tiên cho đồng nghiệp hôm nay."
+        message="Chào mừng bạn đến với Kora — hãy gửi lời ghi nhận đầu tiên cho đồng nghiệp hôm nay."
       />
     );
   }
@@ -112,7 +112,7 @@ export function SceneCelebration({ kudosQuery, leaderboardQuery }) {
                   </p>
                 </div>
                 {spotlight.badgeLabel ? (
-                  <span className="ml-auto shrink-0 rounded-full bg-[#274FEA] px-5 py-2 text-base font-semibold text-white">
+                  <span className="ml-auto shrink-0 rounded-full bg-teal-600 px-5 py-2 text-base font-semibold text-white">
                     {spotlight.badgeLabel}
                   </span>
                 ) : null}
@@ -141,7 +141,7 @@ export function SceneCelebration({ kudosQuery, leaderboardQuery }) {
           ))}
         </div>
         <div className="col-span-2 rounded-3xl bg-white/5 p-8 ring-1 ring-white/10">
-          <p className="text-sm font-semibold uppercase tracking-[0.25em] text-[#9DB8FF]">
+          <p className="text-sm font-semibold uppercase tracking-[0.25em] text-teal-300">
             Bảng xếp hạng điểm thưởng
           </p>
           {leaders.length > 0 ? (
@@ -196,7 +196,7 @@ function MilestoneCard({ item, rightText }) {
           {item.department ? ` · ${item.department}` : ''}
         </p>
       </div>
-      <span className="shrink-0 rounded-full bg-white/10 px-4 py-1.5 text-base font-medium text-[#9DB8FF]">
+      <span className="shrink-0 rounded-full bg-white/10 px-4 py-1.5 text-base font-medium text-teal-300">
         {rightText}
       </span>
     </div>
@@ -296,7 +296,7 @@ export function SceneAnnouncements({ announcementsQuery }) {
         {items.map((a) => (
           <article key={a.id} className="rounded-3xl bg-white/5 px-9 py-7 ring-1 ring-white/10">
             <div className="flex flex-wrap items-center gap-3">
-              <span className="rounded-full bg-[#274FEA] px-4 py-1 text-sm font-semibold uppercase tracking-wider text-white">
+              <span className="rounded-full bg-teal-600 px-4 py-1 text-sm font-semibold uppercase tracking-wider text-white">
                 {a.categoryLabel}
               </span>
               {a.isPinned ? (
@@ -325,7 +325,7 @@ export function SceneAnnouncements({ announcementsQuery }) {
 function BigStat({ label, value, sub }) {
   return (
     <div className="rounded-3xl bg-white/5 px-8 py-7 ring-1 ring-white/10">
-      <p className="text-base font-semibold uppercase tracking-[0.2em] text-[#9DB8FF]">{label}</p>
+      <p className="text-base font-semibold uppercase tracking-[0.2em] text-teal-300">{label}</p>
       <p className="mt-3 text-7xl font-bold tabular-nums leading-none text-white">{value}</p>
       {sub ? <p className="mt-3 text-lg text-white/55">{sub}</p> : null}
     </div>
@@ -368,14 +368,14 @@ export function ScenePulse({ overviewQuery, activityQuery }) {
           )}
         </div>
         <div className="col-span-2 rounded-3xl bg-white/5 p-8 ring-1 ring-white/10">
-          <p className="text-sm font-semibold uppercase tracking-[0.25em] text-[#9DB8FF]">
+          <p className="text-sm font-semibold uppercase tracking-[0.25em] text-teal-300">
             Hoạt động mới nhất
           </p>
           {activity.length > 0 ? (
             <ul className="mt-6 space-y-5">
               {activity.map((item) => (
                 <li key={item.key} className="flex items-start gap-4">
-                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#274FEA]/30 text-[#9DB8FF] ring-1 ring-white/10">
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-teal-500/20 text-teal-300 ring-1 ring-white/10">
                     <Icon name={ACTIVITY_ICON_NAMES[item.type] || 'bell'} size={22} />
                   </span>
                   <span className="min-w-0 flex-1">

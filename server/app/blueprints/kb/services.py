@@ -37,11 +37,15 @@ from app.extensions import db
 from app.models import KbChunk, KbDocument
 
 # --- Hằng số pipeline (A6.2) -------------------------------------------------
-CHUNK_MAX_CHARS = 1000      # chunk tối đa 1000 ký tự
-CHUNK_MIN_CHARS = 500       # khi cắt, ưu tiên ranh giới sau ít nhất 500 ký tự
-CHUNK_OVERLAP_CHARS = 100   # overlap giữa 2 chunk liên tiếp
+CHUNK_MAX_CHARS = 850       # chunk tối đa 850 ký tự để tăng độ chính xác truy hồi
+CHUNK_MIN_CHARS = 400       # khi cắt, ưu tiên ranh giới sau ít nhất 400 ký tự
+CHUNK_OVERLAP_CHARS = 120   # overlap giữa 2 chunk liên tiếp
 ALLOWED_EXTENSIONS = (".pdf", ".txt")
 PDF_MAGIC = b"%PDF-"
+_HEADING_BOUNDARY_RE = re.compile(
+    r"\n(?=(?:Điều|Chương|Mục|Phần)\s+\d+|\d+\.\s+[A-ZÀ-Ỹ])",
+    re.IGNORECASE,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -204,11 +208,11 @@ def split_chunks(text: str, max_chars: int = CHUNK_MAX_CHARS,
                  overlap: int = CHUNK_OVERLAP_CHARS) -> list[str]:
     """Chia text thành các chunk <= max_chars, overlap `overlap` ký tự.
 
-    Ưu tiên cắt ở cuối câu (. ) hoặc hết đoạn (\\n) trong vùng [min_chars,
-    max_chars] để chunk không bị đứt giữa câu — quan trọng cho chất lượng
-    truy hồi của chatbot.
+    Ưu tiên cắt theo thứ tự ngữ nghĩa: tiêu đề mục (Điều/Chương/Mục) ->
+    đoạn mới (\\n\\n) -> xuống dòng (\\n) -> kết thúc câu (. / ? / !).
     """
-    text = re.sub(r"[ \t]+", " ", (text or "").replace("\r\n", "\n")).strip()
+    text = re.sub(r"[ \t]+", " ", (text or "").replace("\r\n", "\n"))
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
     if not text:
         return []
     chunks: list[str] = []
@@ -217,9 +221,22 @@ def split_chunks(text: str, max_chars: int = CHUNK_MAX_CHARS,
         end = min(start + max_chars, length)
         if end < length:
             window = text[start + min_chars:end]
-            cut = max(window.rfind("\n"), window.rfind(". "))
-            if cut > 0:
-                end = start + min_chars + cut + 1
+            heading_matches = list(_HEADING_BOUNDARY_RE.finditer(window))
+            if heading_matches:
+                end = start + min_chars + heading_matches[-1].start() + 1
+            else:
+                para_cut = window.rfind("\n\n")
+                if para_cut > 0:
+                    end = start + min_chars + para_cut + 2
+                else:
+                    cut = max(
+                        window.rfind("\n"),
+                        window.rfind(". "),
+                        window.rfind("? "),
+                        window.rfind("! "),
+                    )
+                    if cut > 0:
+                        end = start + min_chars + cut + 1
         chunk = text[start:end].strip()
         if chunk:
             chunks.append(chunk)
@@ -337,6 +354,13 @@ def create_document(file_storage, title: str | None, uploaded_by: int) -> KbDocu
     return document
 
 
+def _iso_utc(dt) -> str | None:
+    if not dt:
+        return None
+    s = dt.isoformat()
+    return s if (s.endswith("Z") or "+" in s[10:]) else f"{s}Z"
+
+
 def serialize_document(document: KbDocument, chunks_count: int | None = None) -> dict:
     if chunks_count is None:
         chunks_count = (db.session.query(KbChunk)
@@ -354,8 +378,9 @@ def serialize_document(document: KbDocument, chunks_count: int | None = None) ->
         "status": document.status,
         "chunksCount": chunks_count,
         "searchMode": "embedding" if has_embedding else "keyword",
-        "createdAt": document.created_at.isoformat() if document.created_at else None,
-        "updatedAt": document.updated_at.isoformat() if document.updated_at else None,
+        "storage": "database",
+        "createdAt": _iso_utc(document.created_at),
+        "updatedAt": _iso_utc(document.updated_at),
     }
 
 
@@ -553,6 +578,84 @@ def reindex_document(document_id: int) -> dict:
     result["embeddedChunks"] = embedded
     result["failedChunks"] = failed
     return result
+
+
+def update_document(document_id: int, *, title: str | None = None,
+                    content: str | None = None, file_storage=None) -> KbDocument:
+    """Cập nhật tài liệu KB tại chỗ trong DB (sửa trực tiếp nội dung text hoặc thay file mới).
+
+    Giữ nguyên ID tài liệu, tự động tách lại chunk + tạo lại vector embedding
+    và cập nhật toàn bộ `kb_chunks` trong DB ngay lập tức.
+    """
+    document = db.session.get(KbDocument, document_id)
+    if document is None:
+        raise ApiError(404, "DOCUMENT_NOT_FOUND", "Không tìm thấy tài liệu.")
+
+    old_file_url = document.file_url
+    new_title = (title or "").strip()[:255]
+    if new_title:
+        document.title = new_title
+
+    pages: list[tuple[int | None, str]] | None = None
+    new_file_url: str | None = None
+
+    if file_storage is not None and (file_storage.filename or "").strip():
+        filename = file_storage.filename
+        ext = os.path.splitext(filename)[1].lower()
+        data = file_storage.read()
+        if len(data) > _max_upload_bytes():
+            raise ApiError(413, "FILE_TOO_LARGE",
+                           f"Tài liệu vượt quá giới hạn {current_app.config.get('MAX_KB_SIZE_MB', 10)}MB.")
+        if not data:
+            raise ApiError(400, "EMPTY_FILE", "Tệp tài liệu rỗng.")
+        pages = extract_pages(data, filename)
+        new_file_url = _save_original_file(data, ext)
+    elif content is not None:
+        cleaned = (content or "").strip()
+        if not cleaned:
+            raise ApiError(400, "EMPTY_CONTENT", "Nội dung tài liệu không được để trống.")
+        pages = [(None, cleaned)]
+        new_file_url = _save_original_file(cleaned.encode("utf-8"), ".txt")
+
+    if pages is not None:
+        pieces: list[tuple[int, int | None, str]] = []
+        index = 0
+        for page_no, page_text in pages:
+            for piece in split_chunks(page_text):
+                pieces.append((index, page_no, piece))
+                index += 1
+        if not pieces:
+            if new_file_url:
+                _remove_original_file(new_file_url)
+            raise ApiError(422, "TEXT_EXTRACT_FAILED",
+                           "Không trích xuất được nội dung chữ từ tài liệu mới.")
+        vectors = embed_texts([f"{document.title}\n{piece}" for _, _, piece in pieces])
+        KbChunk.query.filter_by(document_id=document.id).delete(
+            synchronize_session=False)
+        db.session.add_all([KbChunk(
+            document_id=document.id,
+            chunk_text=piece,
+            chunk_index=chunk_index,
+            page_no=page_no,
+            embedding=vectors[i] if i < len(vectors) else None,
+        ) for i, (chunk_index, page_no, piece) in enumerate(pieces)])
+        if new_file_url:
+            document.file_url = new_file_url
+        document.status = KbDocument.STATUS_READY
+        db.session.commit()
+        if new_file_url and old_file_url and old_file_url != new_file_url:
+            _remove_original_file(old_file_url)
+    else:
+        # Chỉ đổi tiêu đề -> re-embed lại các chunk kèm tiêu đề mới
+        chunks = KbChunk.query.filter_by(document_id=document.id).all()
+        if chunks and new_title:
+            vectors = embed_texts([f"{document.title}\n{c.chunk_text}" for c in chunks])
+            for chunk, vec in zip(chunks, vectors):
+                if vec:
+                    chunk.embedding = vec
+        db.session.commit()
+
+    return document
 
 
 def delete_document(document_id: int) -> None:

@@ -15,27 +15,27 @@ export default {
           300: '#D0D5DD', 400: '#98A2B3', 500: '#667085', 600: '#475467',
           700: '#344054', 800: '#1D2939', 900: '#101828', 950: '#0C111D',
         },
-        // Màu thương hiệu chính (xanh doanh nghiệp) — giữ nguyên từ v2/v3
+        // Màu thương hiệu chính — Deep Forest Teal (đồng bộ toàn hệ thống Kora)
         brand: {
-          50: '#EEF4FF', 100: '#DCE7FD', 200: '#C0D4FE', 300: '#94B8FD',
-          400: '#6193FA', 500: '#3D6EF5', 600: '#274FEA', 700: '#1F3FD8',
-          800: '#2134AE', 900: '#0F2160', 950: '#0A1638',
+          50: '#F0FDFA', 100: '#CCFBF1', 200: '#99F6E4', 300: '#5EEAD4',
+          400: '#2DD4BF', 500: '#14B8A6', 600: '#0F766E', 700: '#115E59',
+          800: '#134E4A', 900: '#042F2E', 950: '#022C22',
         },
         // Navy — v4 CHỈ còn dùng cho chữ/phụ, KHÔNG dùng làm nền sidebar/hero nữa.
         // Giữ token để không vỡ class cũ; không xoá.
         navy: {
-          700: '#1B3358', 800: '#12294D', 900: '#0C2144', 950: '#081A3A',
+          700: '#27272A', 800: '#18181B', 900: '#09090B', 950: '#09090B',
         },
-        ink: '#081A3A',
+        ink: '#18181B',
         // Amber cảnh báo / chờ duyệt (dùng tiết kiệm, đúng ngữ nghĩa)
-        signal: '#F59E0B',
+        signal: '#D97706',
         // Màu nhấn phụ (teal) cho AI / trạng thái tích cực
         accent: {
-          50: '#EFFDF9', 100: '#C9F7EA', 300: '#5FE3C3', 400: '#27CFA9',
-          500: '#0DB795', 600: '#02957B', 700: '#017763',
+          50: '#F0FDFA', 100: '#CCFBF1', 300: '#5EEAD4', 400: '#2DD4BF',
+          500: '#14B8A6', 600: '#0F766E', 700: '#115E59',
         },
-        // Nền ứng dụng — gray-50 Untitled UI
-        canvas: '#F9FAFB',
+        // Nền ứng dụng — Warm Stone
+        canvas: '#F7F7F5',
       },
       fontFamily: {
         sans: ['"Inter Variable"', 'Inter', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'sans-serif'],
@@ -43,14 +43,11 @@ export default {
         display: ['"Inter Variable"', 'Inter', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'sans-serif'],
       },
       boxShadow: {
-        // Thẻ: chỉ shadow-xs phẳng đúng Untitled UI
-        card: '0 1px 2px rgba(16,24,40,.05)',
-        // lift/pop/glow của v3 đã bị LOẠI khỏi hệ thống v4 — ánh xạ về mức nhẹ
-        // tương đương để class cũ không vỡ: lift ≈ shadow-lg nhẹ (modal/dropdown),
-        // pop = shadow vừa cho lớp phủ, glow = hạ về shadow-card.
-        lift: '0 10px 15px -3px rgba(16,24,40,.08), 0 4px 6px -4px rgba(16,24,40,.08)',
-        pop: '0 12px 24px -8px rgba(16,24,40,.12)',
-        glow: '0 1px 2px rgba(16,24,40,.05)',
+        // Thẻ doanh nghiệp: chiều sâu tinh tế, sạch sẽ
+        card: '0 1px 2px rgba(15,23,42,.04), 0 4px 12px -2px rgba(15,23,42,.04)',
+        lift: '0 10px 24px -6px rgba(15,23,42,.10), 0 4px 8px -4px rgba(15,23,42,.06)',
+        pop: '0 20px 38px -10px rgba(15,23,42,.18)',
+        glow: '0 4px 14px -2px rgba(15,118,110,.22)',
       },
       borderRadius: {
         xl2: '1.25rem',

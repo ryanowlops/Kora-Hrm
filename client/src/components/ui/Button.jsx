@@ -6,23 +6,23 @@ import { motion, useReducedMotion } from 'motion/react';
 // size: sm | md | lg — chiều cao 36–40px, rounded-lg, chữ 14px medium.
 const VARIANTS = {
   primary:
-    'bg-brand-600 text-white hover:bg-brand-700 active:bg-brand-800 focus-visible:ring-brand-600/25',
+    'bg-zinc-900 text-white shadow-card hover:bg-zinc-800 active:bg-zinc-950 focus-visible:ring-zinc-900/20',
   accent:
-    'bg-accent-500 text-white hover:bg-accent-600 active:bg-accent-700 focus-visible:ring-accent-500/30',
+    'bg-teal-700 text-white shadow-card hover:bg-teal-800 active:bg-teal-900 focus-visible:ring-teal-700/25',
   secondary:
-    'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 active:bg-gray-100 focus-visible:ring-brand-600/20',
+    'bg-white text-zinc-700 border border-zinc-200/90 shadow-card hover:bg-zinc-50 hover:border-zinc-300 active:bg-zinc-100 focus-visible:ring-zinc-900/15',
   ghost:
-    'bg-transparent text-gray-600 hover:bg-gray-100 hover:text-gray-900 active:bg-gray-200/60 focus-visible:ring-brand-600/20',
+    'bg-transparent text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 active:bg-zinc-200/60 focus-visible:ring-zinc-900/15',
   danger:
-    'bg-[#D92D20] text-white hover:bg-[#B42318] active:bg-[#912018] focus-visible:ring-[#F04438]/30',
+    'bg-red-600 text-white shadow-card hover:bg-red-700 active:bg-red-800 focus-visible:ring-red-600/25',
   dark:
-    'bg-gray-900 text-white hover:bg-gray-800 active:bg-gray-950 focus-visible:ring-gray-500/30',
+    'bg-zinc-950 text-white shadow-card hover:bg-zinc-800 active:bg-black focus-visible:ring-zinc-500/30',
 };
 
 const SIZES = {
-  sm: 'h-9 px-3.5 text-[13px] rounded-lg gap-1.5',
-  md: 'h-10 px-4 text-sm rounded-lg gap-2',
-  lg: 'h-10 px-5 text-sm rounded-lg gap-2',
+  sm: 'h-8 px-3 text-xs rounded-lg gap-1.5',
+  md: 'h-9 px-3.5 text-[13px] rounded-lg gap-1.5',
+  lg: 'h-10 px-4 text-sm rounded-lg gap-2',
 };
 
 export default function Button({

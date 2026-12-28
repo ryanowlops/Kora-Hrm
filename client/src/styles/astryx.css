@@ -46,8 +46,8 @@
     "Segoe UI", Roboto, sans-serif;
   --font-family-heading: "Inter Variable", Inter, system-ui, -apple-system,
     "Segoe UI", Roboto, sans-serif;
-  --color-accent: #274fea;
-  --color-text-accent: #274fea;
-  --color-icon-accent: #274fea;
-  --color-accent-muted: #eef4ff;
+  --color-accent: #0f766e;
+  --color-text-accent: #0f766e;
+  --color-icon-accent: #0f766e;
+  --color-accent-muted: #f0fdfa;
 }

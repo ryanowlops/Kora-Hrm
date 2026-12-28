@@ -41,10 +41,12 @@ from app.extensions import db
 from app.models import (
     Announcement,
     Attendance,
+    Candidate,
     Contract,
     Department,
     Employee,
     Holiday,
+    JobPosting,
     LeaveRequest,
     OvertimeRequest,
     PayrollItem,
@@ -760,6 +762,434 @@ def tool_probation_overview(user, **_args) -> str:
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# Tool 12: Báo cáo thống kê điều hành tổng hợp (DB thật theo quyền)
+# ---------------------------------------------------------------------------
+
+def _scoped_employee_ids(user) -> tuple[list[int] | None, list[int] | None, str]:
+    """Trả (employee_ids | None=toàn công ty, dept_ids | None=toàn công ty, nhãn phạm vi)."""
+    role = getattr(user, "role", None)
+    if role in ("admin", "hr"):
+        return None, None, "toàn công ty"
+    if role == "manager":
+        me = _employee_of(user)
+        if me is None:
+            return [], [], "phòng ban của bạn"
+        dept_ids = [d.id for d in Department.query.filter_by(manager_id=me.id).all()]
+        if not dept_ids and me.department_id:
+            dept_ids = [me.department_id]
+        q = Employee.query.filter(Employee.status != "resigned")
+        if dept_ids:
+            q = q.filter((Employee.department_id.in_(dept_ids)) | (Employee.manager_id == me.id))
+        else:
+            q = q.filter(Employee.manager_id == me.id)
+        return [e.id for e in q.all()], dept_ids, "phòng ban bạn quản lý"
+    return [], [], ""
+
+
+def tool_executive_report(user, question: str = "", **_) -> str:
+    """Báo cáo thống kê tổng hợp trực tiếp từ DB (nhân sự, chấm công, phép, hợp đồng, lương, tuyển dụng)."""
+    role = getattr(user, "role", None)
+    if role not in ("admin", "hr", "manager"):
+        return (
+            "Báo cáo thống kê tổng hợp chỉ dành cho Quản trị viên, phòng HR và Trưởng phòng. "
+            "Bạn có thể hỏi số ngày phép, chấm công hoặc phiếu lương của riêng mình nhé."
+        )
+    emp_ids, dept_ids, scope_label = _scoped_employee_ids(user)
+    today = _today()
+
+    # 1. Nhân sự & phòng ban (ép scope cho manager)
+    emp_q = Employee.query.filter(Employee.status != "resigned")
+    if emp_ids is not None:
+        emp_q = emp_q.filter(Employee.id.in_(emp_ids)) if emp_ids else emp_q.filter(False)
+    total_employees = emp_q.count()
+    total_departments = len(dept_ids) if dept_ids is not None else Department.query.count()
+
+    # 2. Chấm công hôm nay
+    att_q = (
+        db.session.query(Attendance.status, func.count(Attendance.id))
+        .filter(Attendance.work_date == today)
+    )
+    if emp_ids is not None:
+        att_q = att_q.filter(Attendance.employee_id.in_(emp_ids)) if emp_ids else att_q.filter(False)
+    att_counts = dict(att_q.group_by(Attendance.status).all())
+    present = att_counts.get("present", 0)
+    late = att_counts.get("late", 0)
+    on_leave = att_counts.get("on_leave", 0)
+    checked_in = present + late
+
+    # 3. Đơn phép chờ duyệt
+    leave_q = LeaveRequest.query.filter(
+        LeaveRequest.status.in_((LeaveRequest.STATUS_PENDING, LeaveRequest.STATUS_MANAGER_APPROVED))
+    )
+    if emp_ids is not None:
+        leave_q = leave_q.filter(LeaveRequest.employee_id.in_(emp_ids)) if emp_ids else leave_q.filter(False)
+    pending_leaves = leave_q.count()
+
+    # 4. Hợp đồng sắp hết hạn trong 30 ngày
+    soon = today + timedelta(days=30)
+    contract_q = Contract.query.filter(
+        Contract.end_date.isnot(None),
+        Contract.end_date >= today,
+        Contract.end_date <= soon,
+    )
+    if emp_ids is not None:
+        contract_q = contract_q.filter(Contract.employee_id.in_(emp_ids)) if emp_ids else contract_q.filter(False)
+    expiring_contracts = contract_q.count()
+
+    lines = [
+        f"**Báo cáo thống kê tổng hợp ({scope_label}) — ngày {_fmt_date(today)}**",
+        f"- **Tổng nhân sự hoạt động:** {total_employees} nhân viên ({total_departments} phòng ban)",
+        f"- **Chấm công hôm nay:** {checked_in}/{total_employees} đã check-in (đúng giờ: {present}, đi muộn: {late}, nghỉ phép: {on_leave})",
+        f"- **Đơn nghỉ phép chờ duyệt:** {pending_leaves} đơn",
+        f"- **Hợp đồng sắp hết hạn (30 ngày tới):** {expiring_contracts} hợp đồng",
+    ]
+
+    # 5. Quỹ lương kỳ gần nhất (chỉ HR/Admin)
+    if role in ("admin", "hr"):
+        latest_period = (
+            PayrollPeriod.query
+            .order_by(PayrollPeriod.year.desc(), PayrollPeriod.month.desc())
+            .first()
+        )
+        if latest_period:
+            total_payroll = (
+                db.session.query(func.coalesce(func.sum(PayrollItem.total_salary), 0))
+                .filter(PayrollItem.period_id == latest_period.id)
+                .scalar()
+            )
+            lines.append(
+                f"- **Quỹ lương kỳ gần nhất (T{latest_period.month}/{latest_period.year}):** "
+                f"{_fmt_money(total_payroll)}"
+            )
+
+    # 6. Tuyển dụng (ép theo phòng ban của manager nếu role=manager)
+    job_q = JobPosting.query.filter_by(status=JobPosting.STATUS_OPEN)
+    cand_q = Candidate.query
+    if dept_ids is not None:
+        if dept_ids:
+            job_q = job_q.filter(JobPosting.department_id.in_(dept_ids))
+            cand_q = cand_q.join(JobPosting, Candidate.job_id == JobPosting.id).filter(
+                JobPosting.department_id.in_(dept_ids)
+            )
+        else:
+            job_q = job_q.filter(False)
+            cand_q = cand_q.filter(False)
+    open_jobs = job_q.count()
+    total_candidates = cand_q.count()
+    lines.append(f"- **Tuyển dụng:** {open_jobs} vị trí đang mở · {total_candidates} hồ sơ ứng viên")
+
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Tool 13: Thống kê tuyển dụng từ DB
+# ---------------------------------------------------------------------------
+
+_CANDIDATE_STATUS_VI = {
+    "new": "Mới nộp",
+    "reviewing": "Đang sàng lọc",
+    "interview": "Phỏng vấn",
+    "passed": "Đạt / Đề nghị",
+    "rejected": "Từ chối",
+}
+
+
+def tool_recruitment_stats(user, question: str = "", **_) -> str:
+    """Thống kê vị trí đang tuyển & phễu ứng viên trực tiếp từ DB (ép scope theo role)."""
+    role = getattr(user, "role", None)
+    if role not in ("admin", "hr", "manager"):
+        return "Thống kê tuyển dụng chỉ hiển thị cho Quản trị viên, phòng HR và Trưởng phòng."
+
+    _, dept_ids, scope_label = _scoped_employee_ids(user)
+    open_q = JobPosting.query.filter_by(status=JobPosting.STATUS_OPEN)
+    closed_q = JobPosting.query.filter_by(status=JobPosting.STATUS_CLOSED)
+    status_q = db.session.query(Candidate.status, func.count(Candidate.id))
+    if dept_ids is not None:
+        if dept_ids:
+            open_q = open_q.filter(JobPosting.department_id.in_(dept_ids))
+            closed_q = closed_q.filter(JobPosting.department_id.in_(dept_ids))
+            status_q = status_q.join(JobPosting, Candidate.job_id == JobPosting.id).filter(
+                JobPosting.department_id.in_(dept_ids)
+            )
+        else:
+            open_q = open_q.filter(False)
+            closed_q = closed_q.filter(False)
+            status_q = status_q.filter(False)
+
+    open_jobs = open_q.order_by(JobPosting.created_at.desc()).all()
+    closed_count = closed_q.count()
+    status_rows = status_q.group_by(Candidate.status).all()
+    status_map = dict(status_rows)
+    total_candidates = sum(status_map.values())
+
+    lines = [
+        f"**Thống kê tuyển dụng ({scope_label})**",
+        f"- **Tin tuyển dụng:** {len(open_jobs)} đang mở · {closed_count} đã đóng",
+        f"- **Tổng ứng viên:** {total_candidates} hồ sơ",
+    ]
+    if total_candidates > 0:
+        funnel = " · ".join(
+            f"{_CANDIDATE_STATUS_VI.get(st, st)}: {cnt}"
+            for st, cnt in status_rows
+        )
+        lines.append(f"- **Phễu trạng thái:** {funnel}")
+    if open_jobs:
+        lines.append("- **Các vị trí đang mở:**")
+        for job in open_jobs[:6]:
+            lines.append(f"  - {job.title} (chỉ tiêu: {job.quantity})")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Tool 14: Báo cáo thống kê chấm công công ty / phòng ban
+# ---------------------------------------------------------------------------
+
+def tool_attendance_report(user, month: int | None = None, year: int | None = None,
+                           question: str = "", **_) -> str:
+    """Báo cáo thống kê chuyên cần (hôm nay hoặc theo tháng) trực tiếp từ DB."""
+    role = getattr(user, "role", None)
+    if role not in ("admin", "hr", "manager"):
+        return tool_my_attendance(user, month=month, year=year, question=question)
+
+    emp_ids, _, scope_label = _scoped_employee_ids(user)
+    today = _today()
+    q = db.session.query(Attendance.status, func.count(Attendance.id))
+    if emp_ids is not None:
+        q = q.filter(Attendance.employee_id.in_(emp_ids)) if emp_ids else q.filter(False)
+
+    if month is not None:
+        y = year or today.year
+        start = date(y, month, 1)
+        end = date(y + 1, 1, 1) if month == 12 else date(y, month + 1, 1)
+        q = q.filter(Attendance.work_date >= start, Attendance.work_date < end)
+        period_label = f"tháng {month:02d}/{y}"
+    else:
+        q = q.filter(Attendance.work_date == today)
+        period_label = f"hôm nay ({_fmt_date(today)})"
+
+    counts = dict(q.group_by(Attendance.status).all())
+    present = counts.get("present", 0)
+    late = counts.get("late", 0)
+    absent = counts.get("absent", 0)
+    on_leave = counts.get("on_leave", 0)
+    total_logs = present + late + absent + on_leave
+    on_time_rate = round((present / (present + late)) * 100, 1) if (present + late) > 0 else 0.0
+
+    return "\n".join([
+        f"**Báo cáo chấm công ({scope_label}) — {period_label}**",
+        f"- **Tổng lượt ghi nhận:** {total_logs} lượt",
+        f"- **Đúng giờ:** {present} · **Đi muộn:** {late} · **Nghỉ phép:** {on_leave} · **Vắng:** {absent}",
+        f"- **Tỷ lệ đúng giờ:** {on_time_rate}%",
+    ])
+
+
+def _build_executive_widget(user) -> dict | None:
+    """Dựng payload thẻ thống kê trực quan (KPI + bar phòng ban + bảng NV + link) từ DB thật."""
+    role = getattr(user, "role", None)
+    if role not in ("admin", "hr", "manager"):
+        return None
+    emp_ids, dept_ids, scope_label = _scoped_employee_ids(user)
+    today = _today()
+
+    emp_q = Employee.query.filter(Employee.status != "resigned")
+    if emp_ids is not None:
+        emp_q = emp_q.filter(Employee.id.in_(emp_ids)) if emp_ids else emp_q.filter(False)
+    total_employees = emp_q.count()
+    total_departments = len(dept_ids) if dept_ids is not None else Department.query.count()
+
+    dept_q = (
+        db.session.query(Department.name, func.count(Employee.id))
+        .outerjoin(
+            Employee,
+            (Employee.department_id == Department.id) & (Employee.status != "resigned"),
+        )
+    )
+    if emp_ids is not None:
+        dept_q = dept_q.filter(Employee.id.in_(emp_ids)) if emp_ids else dept_q.filter(False)
+    dept_rows = (
+        dept_q.group_by(Department.id, Department.name)
+        .order_by(func.count(Employee.id).desc())
+        .all()
+    )
+
+    att_q = (
+        db.session.query(Attendance.status, func.count(Attendance.id))
+        .filter(Attendance.work_date == today)
+    )
+    if emp_ids is not None:
+        att_q = att_q.filter(Attendance.employee_id.in_(emp_ids)) if emp_ids else att_q.filter(False)
+    att_counts = dict(att_q.group_by(Attendance.status).all())
+    checked_in = att_counts.get("present", 0) + att_counts.get("late", 0)
+
+    leave_q = LeaveRequest.query.filter(
+        LeaveRequest.status.in_((LeaveRequest.STATUS_PENDING, LeaveRequest.STATUS_MANAGER_APPROVED))
+    )
+    if emp_ids is not None:
+        leave_q = leave_q.filter(LeaveRequest.employee_id.in_(emp_ids)) if emp_ids else leave_q.filter(False)
+    pending_leaves = leave_q.count()
+
+    job_q = JobPosting.query.filter_by(status=JobPosting.STATUS_OPEN)
+    cand_q = Candidate.query
+    if dept_ids is not None:
+        if dept_ids:
+            job_q = job_q.filter(JobPosting.department_id.in_(dept_ids))
+            cand_q = cand_q.join(JobPosting, Candidate.job_id == JobPosting.id).filter(
+                JobPosting.department_id.in_(dept_ids)
+            )
+        else:
+            job_q = job_q.filter(False)
+            cand_q = cand_q.filter(False)
+    open_jobs = job_q.count()
+    total_candidates = cand_q.count()
+
+    sample_emps = (
+        emp_q.options(joinedload(Employee.department))
+        .order_by(Employee.id.desc())
+        .limit(6)
+        .all()
+    )
+
+    bars = []
+    for name, cnt in dept_rows:
+        if cnt <= 0:
+            continue
+        pct = round((cnt / total_employees) * 100) if total_employees > 0 else 0
+        bars.append({"label": name, "value": f"{cnt} NV", "pct": pct})
+
+    metrics = [
+        {"label": "Tổng nhân sự", "value": str(total_employees), "sub": f"{total_departments} phòng ban"},
+        {"label": "Check-in hôm nay", "value": f"{checked_in}/{total_employees}", "sub": f"Muộn {att_counts.get('late', 0)} · Phép {att_counts.get('on_leave', 0)}"},
+        {"label": "Đơn phép chờ", "value": str(pending_leaves), "sub": "Cần xem xét duyệt"},
+        {"label": "Tuyển dụng", "value": f"{open_jobs} vị trí", "sub": f"{total_candidates} hồ sơ ứng viên"},
+    ]
+
+    table_rows = [
+        [
+            e.code or f"NV#{e.id}",
+            e.full_name,
+            e.department.name if e.department else "—",
+            "Đang làm việc" if e.status == "active" else (e.status or "—"),
+        ]
+        for e in sample_emps
+    ]
+
+    return {
+        "kind": "analytics",
+        "title": f"Thống kê nhân sự ({scope_label})",
+        "subtitle": f"Truy vấn trực tiếp DB · {_fmt_date(today)}",
+        "metrics": metrics,
+        "barsTitle": "Phân bổ nhân sự theo phòng ban",
+        "bars": bars,
+        "tableTitle": f"Danh sách mẫu ({len(table_rows)}/{total_employees} nhân sự)",
+        "table": {
+            "columns": ["Mã NV", "Họ và tên", "Phòng ban", "Trạng thái"],
+            "rows": table_rows,
+        } if table_rows else None,
+        "link": {"label": "Xem toàn bộ nhân viên", "to": "/employees"},
+    }
+
+
+def _build_recruitment_widget(user) -> dict | None:
+    if getattr(user, "role", None) not in ("admin", "hr", "manager"):
+        return None
+    _, dept_ids, scope_label = _scoped_employee_ids(user)
+    open_q = JobPosting.query.filter_by(status=JobPosting.STATUS_OPEN)
+    closed_q = JobPosting.query.filter_by(status=JobPosting.STATUS_CLOSED)
+    status_q = db.session.query(Candidate.status, func.count(Candidate.id))
+    if dept_ids is not None:
+        if dept_ids:
+            open_q = open_q.filter(JobPosting.department_id.in_(dept_ids))
+            closed_q = closed_q.filter(JobPosting.department_id.in_(dept_ids))
+            status_q = status_q.join(JobPosting, Candidate.job_id == JobPosting.id).filter(
+                JobPosting.department_id.in_(dept_ids)
+            )
+        else:
+            open_q = open_q.filter(False)
+            closed_q = closed_q.filter(False)
+            status_q = status_q.filter(False)
+    open_jobs = open_q.order_by(JobPosting.created_at.desc()).all()
+    closed_count = closed_q.count()
+    status_rows = status_q.group_by(Candidate.status).all()
+    total = sum(cnt for _, cnt in status_rows)
+    bars = [
+        {
+            "label": _CANDIDATE_STATUS_VI.get(st, st),
+            "value": f"{cnt} UV",
+            "pct": round((cnt / total) * 100) if total > 0 else 0,
+        }
+        for st, cnt in status_rows
+    ]
+    return {
+        "kind": "analytics",
+        "title": f"Thống kê tuyển dụng ({scope_label})",
+        "subtitle": f"Truy vấn trực tiếp DB · {_fmt_date(_today())}",
+        "metrics": [
+            {"label": "Vị trí đang mở", "value": str(len(open_jobs)), "sub": f"{closed_count} tin đã đóng"},
+            {"label": "Tổng ứng viên", "value": str(total), "sub": "Toàn bộ hồ sơ đã nhận"},
+        ],
+        "barsTitle": "Phễu trạng thái ứng viên",
+        "bars": bars,
+        "tableTitle": "Vị trí đang tuyển" if open_jobs else None,
+        "table": {
+            "columns": ["Vị trí tuyển dụng", "Chỉ tiêu", "Trạng thái"],
+            "rows": [[j.title, str(j.quantity), "Đang mở"] for j in open_jobs[:5]],
+        } if open_jobs else None,
+        "link": {"label": "Mở trang Tuyển dụng", "to": "/recruitment"},
+    }
+
+
+def _build_attendance_widget(user, month: int | None = None, year: int | None = None) -> dict | None:
+    if getattr(user, "role", None) not in ("admin", "hr", "manager"):
+        return None
+    emp_ids, _, scope_label = _scoped_employee_ids(user)
+    today = _today()
+    q = db.session.query(Attendance.status, func.count(Attendance.id))
+    if emp_ids is not None:
+        q = q.filter(Attendance.employee_id.in_(emp_ids)) if emp_ids else q.filter(False)
+    if month is not None:
+        y = year or today.year
+        start = date(y, month, 1)
+        end = date(y + 1, 1, 1) if month == 12 else date(y, month + 1, 1)
+        q = q.filter(Attendance.work_date >= start, Attendance.work_date < end)
+        period_label = f"Tháng {month:02d}/{y}"
+    else:
+        q = q.filter(Attendance.work_date == today)
+        period_label = f"Hôm nay ({_fmt_date(today)})"
+    counts = dict(q.group_by(Attendance.status).all())
+    present = counts.get("present", 0)
+    late = counts.get("late", 0)
+    on_leave = counts.get("on_leave", 0)
+    absent = counts.get("absent", 0)
+    total = present + late + on_leave + absent
+    on_time_rate = round((present / (present + late)) * 100, 1) if (present + late) > 0 else 0.0
+    bars = [
+        {"label": "Đúng giờ", "value": str(present), "pct": round((present / total) * 100) if total else 0},
+        {"label": "Đi muộn", "value": str(late), "pct": round((late / total) * 100) if total else 0},
+        {"label": "Nghỉ phép", "value": str(on_leave), "pct": round((on_leave / total) * 100) if total else 0},
+        {"label": "Vắng", "value": str(absent), "pct": round((absent / total) * 100) if total else 0},
+    ]
+    return {
+        "kind": "analytics",
+        "title": f"Báo cáo chấm công ({scope_label})",
+        "subtitle": period_label,
+        "metrics": [
+            {"label": "Tổng lượt ghi nhận", "value": str(total), "sub": period_label},
+            {"label": "Tỷ lệ đúng giờ", "value": f"{on_time_rate}%", "sub": f"{present} đúng giờ · {late} đi muộn"},
+        ],
+        "barsTitle": "Phân bổ trạng thái chuyên cần",
+        "bars": bars,
+        "table": None,
+        "link": {"label": "Mở bảng Chấm công", "to": "/attendance"},
+    }
+
+
+from app.blueprints.chat.tools_extra import (
+    EXTRA_RICH_TOOLS,
+    build_leave_balance_widget,
+    build_payslip_widget,
+)
+
 TOOLS = {
     "leave_balance": tool_my_leave_balance,
     "payslip": tool_my_payslip,
@@ -772,7 +1202,12 @@ TOOLS = {
     "announcements": tool_announcements,
     "overtime_summary": tool_overtime_summary,
     "probation_overview": tool_probation_overview,
+    "executive_report": tool_executive_report,
+    "recruitment_stats": tool_recruitment_stats,
+    "attendance_report": tool_attendance_report,
 }
+
+ALL_INTENTS = set(TOOLS) | set(EXTRA_RICH_TOOLS)
 
 
 # ---------------------------------------------------------------------------
@@ -836,6 +1271,68 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
     folded = _fold(question)
     month, year = _parse_month_year(folded)
     tokens = set(folded.split())
+
+    if ("ban lam duoc gi" in folded or "lam duoc nhung gi" in folded
+            or "tinh nang cua ban" in folded or "kora lam duoc gi" in folded
+            or "ban co the lam gi" in folded or "ho tro duoc gi" in folded):
+        return "agent_capabilities", {}
+
+    if ("rui ro nghi viec" in folded or "nguy co nghi viec" in folded
+            or "attrition" in folded or "ai co nguy co nghi" in folded
+            or "phan tich nghi viec" in folded):
+        return "attrition_risk", {}
+
+    if ("hop dong sap het han" in folded or "hop dong het han" in folded
+            or "sap het han hop dong" in folded or "hop dong cua toi" in folded
+            or "xem hop dong" in folded or "tinh trang hop dong" in folded):
+        return "expiring_contracts", {}
+
+    if ("tra cuu nhan vien" in folded or "ho so nhan vien" in folded
+            or "thong tin nhan vien" in folded or "tim nhan vien" in folded
+            or "ho so cua toi" in folded or "thong tin ca nhan cua toi" in folded):
+        return "employee_lookup", {}
+
+    if ("tai san" in folded or "thiet bi duoc cap" in folded
+            or "thiet bi dang giu" in folded or "laptop cua toi" in folded
+            or "thong ke thiet bi" in folded):
+        return "assets_overview", {}
+
+    if ("khoa hoc" in folded or "dao tao" in folded or "tien do hoc" in folded):
+        return "training_overview", {}
+
+    if ("okr" in folded or "kpi" in folded or "diem danh gia" in folded
+            or "hieu suat" in folded or "muc tieu cua toi" in folded):
+        return "performance_overview", {}
+
+    if ("diem thuong" in folded or "bang xep hang" in folded
+            or "doi qua" in folded or "leaderboard" in folded or "bxh" in tokens):
+        return "rewards_leaderboard", {}
+
+    if ("sinh nhat" in folded or "nhan vien moi thang" in folded
+            or "cot moc thang" in folded):
+        return "birthdays_milestones", {}
+
+    if ("lich ca" in folded or "ca lam viec cua toi" in folded
+            or "tuan nay lam ca" in folded or "ca tuan nay" in folded):
+        return "my_schedule", {}
+
+    if ("bao cao thong ke" in folded or "thong ke tong hop" in folded
+            or "bao cao tong hop" in folded or "bao cao dieu hanh" in folded
+            or "thong ke nhan su" in folded or "thong ke toan cong ty" in folded
+            or "bao cao nhan su" in folded
+            or (("thong ke" in folded or "bao cao" in folded or "tong hop" in folded or "danh sach" in folded)
+                and ("nhan vien" in folded or "nhan su" in folded or "tat ca" in folded or "toan bo" in folded))):
+        return "executive_report", {}
+
+    if ("thong ke tuyen dung" in folded or "bao cao tuyen dung" in folded
+            or "tinh hinh tuyen dung" in folded or "bao nhieu ung vien" in folded
+            or "vi tri dang tuyen" in folded or "tin tuyen dung dang mo" in folded):
+        return "recruitment_stats", {}
+
+    if (("bao cao cham cong" in folded or "thong ke cham cong" in folded
+            or "ty le di muon" in folded or "chuyen can hom nay" in folded
+            or "chuyen can thang" in folded) and "cua toi" not in folded):
+        return "attendance_report", {"month": month, "year": year}
 
     if ("phieu luong" in folded or "thuc linh" in folded
             or "bang luong" in folded or "ai luong cao" in folded
@@ -902,10 +1399,63 @@ _CLASSIFY_SYSTEM_PROMPT = (
     "sĩ số/tổng quan nhân sự), \"department_headcount\" (hỏi sĩ số từng "
     "phòng ban), \"holidays\" (hỏi ngày lễ trong năm), \"announcements\" "
     "(hỏi thông báo mới của công ty), \"overtime_summary\" (hỏi tổng hợp "
-    "tăng ca), \"probation_overview\" (hỏi ai đang thử việc), \"none\" "
+    "tăng ca), \"probation_overview\" (hỏi ai đang thử việc), "
+    "\"executive_report\" (thống kê nhân viên/nhân sự/báo cáo tổng hợp công ty), "
+    "\"recruitment_stats\" (thống kê tuyển dụng/ứng viên), "
+    "\"attendance_report\" (báo cáo chấm công/chuyên cần), "
+    "\"attrition_risk\" (phân tích rủi ro/nguy cơ nghỉ việc), "
+    "\"expiring_contracts\" (hợp đồng sắp hết hạn hoặc hợp đồng của tôi), "
+    "\"employee_lookup\" (tra cứu hồ sơ/thông tin nhân viên theo tên/mã NV/phòng ban), "
+    "\"assets_overview\" (tài sản/thiết bị được cấp phát hoặc kho tài sản), "
+    "\"training_overview\" (khóa học/đào tạo), "
+    "\"performance_overview\" (OKR/KPI/đánh giá hiệu suất), "
+    "\"rewards_leaderboard\" (điểm thưởng/bảng xếp hạng/đổi quà), "
+    "\"birthdays_milestones\" (sinh nhật/nhân viên mới trong tháng), "
+    "\"my_schedule\" (lịch ca làm việc tuần này), "
+    "\"agent_capabilities\" (hỏi trợ lý/agent làm được gì), \"none\" "
     "(mọi câu hỏi khác, đặc biệt là hỏi chính sách/quy chế). month/year là "
     "tháng/năm được nhắc tới trong câu hỏi (số nguyên) hoặc null nếu không nhắc."
 )
+
+
+_WEEKDAY_VI = [
+    "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật",
+]
+
+_LIVE_HINT_TOKENS = (
+    "luong", "phep", "cham cong", "nghi", "don", "duyet", "si so",
+    "nhan vien", "phong", "ngay le", "thong bao", "tang ca", "thu viec",
+    "team", "cong ty", "cua toi", "cua minh", "bao cao", "thong ke",
+    "tuyen dung", "ung vien", "chuyen can", "hop dong", "rui ro",
+    "nguy co", "tai san", "thiet bi", "khoa hoc", "dao tao", "okr",
+    "kpi", "hieu suat", "diem thuong", "xep hang", "sinh nhat",
+    "lich ca", "ho so", "lam duoc gi",
+)
+
+_POLICY_HINT_TOKENS = (
+    "quy che", "chinh sach", "quy dinh", "huong dan", "phuc loi",
+    "phu cap", "bao hiem", "bhxh", "thu tuc", "quy trinh", "dieu khoan",
+)
+
+
+def _quick_datetime_answer(question: str) -> str | None:
+    """Trả lời tức thì (<5ms) câu hỏi ngày/thứ/giờ hiện tại theo giờ Việt Nam."""
+    folded = _fold(question).strip(" ?!.")
+    if any(p in folded for p in ("hom nay thu may", "nay thu may", "hom nay ngay may", "nay ngay may", "bay gio may gio", "may gio roi")):
+        from datetime import datetime
+        now = datetime.now(_TZ)
+        weekday = _WEEKDAY_VI[now.weekday()]
+        return f"Hôm nay là {weekday}, ngày {now.strftime('%d/%m/%Y')} (giờ hiện tại: {now.strftime('%H:%M')} GMT+7)."
+    return None
+
+
+def _should_use_llm_classifier(question: str) -> bool:
+    """Chỉ gọi LLM phân loại ý định tool khi câu hỏi có dấu hiệu tra dữ liệu thật,
+    tránh tốn thêm 1 vòng gọi AI (2-4s) cho mọi câu hỏi quy chế hoặc xã giao."""
+    folded = _fold(question)
+    if any(p in folded for p in _POLICY_HINT_TOKENS):
+        return False
+    return any(h in folded for h in _LIVE_HINT_TOKENS)
 
 
 def _classify_with_llm(question: str) -> tuple[str, dict] | None:
@@ -915,6 +1465,8 @@ def _classify_with_llm(question: str) -> tuple[str, dict] | None:
     chat_completion ép trả JSON nên dùng nó để phân loại. Model CHỈ chọn
     ý định; tool vẫn tự ép scope và tự lấy số liệu thật.
     """
+    if not _should_use_llm_classifier(question):
+        return None
     try:
         from app import ai_service
 
@@ -925,7 +1477,7 @@ def _classify_with_llm(question: str) -> tuple[str, dict] | None:
         return None
     try:
         raw = provider.chat_completion(
-            _CLASSIFY_SYSTEM_PROMPT, f"Câu hỏi: {question}")
+            _CLASSIFY_SYSTEM_PROMPT, f"Câu hỏi: {question}", max_tokens=128)
         parsed = json.loads(raw)
     except Exception:
         current_app.logger.warning(
@@ -935,7 +1487,7 @@ def _classify_with_llm(question: str) -> tuple[str, dict] | None:
     if not isinstance(parsed, dict):
         return None
     intent = parsed.get("intent")
-    if intent not in TOOLS:
+    if intent not in ALL_INTENTS:
         return None
     kwargs: dict = {}
     if intent in ("payslip", "attendance"):
@@ -955,15 +1507,34 @@ def _classify_with_llm(question: str) -> tuple[str, dict] | None:
 # ---------------------------------------------------------------------------
 
 def try_answer(user, question: str) -> str | None:
-    """Trả câu trả lời từ DỮ LIỆU THẬT (kèm dòng nguồn) hoặc None.
+    """Trả câu trả lời từ DỮ LIỆU THẬT (kèm dòng nguồn) hoặc None."""
+    rich = try_answer_rich(user, question)
+    return rich["answer"] if rich else None
 
-    None = câu hỏi không thuộc tool nào -> tầng trên đi luồng RAG như cũ.
-    Lỗi bất ngờ trong tool cũng trả None (đã log) để không làm hỏng chat.
-    """
+
+def try_answer_rich(user, question: str) -> dict | None:
+    """Trả {"answer": str, "widget": dict | None} hoặc None nếu không thuộc tool nào."""
+    quick_dt = _quick_datetime_answer(question)
+    if quick_dt is not None:
+        return {"answer": quick_dt, "widget": None}
     found = detect_intent(question) or _classify_with_llm(question)
     if not found:
         return None
     name, kwargs = found
+    if name in EXTRA_RICH_TOOLS:
+        try:
+            text, widget = EXTRA_RICH_TOOLS[name](user, question=question, **kwargs)
+        except Exception:
+            current_app.logger.warning(
+                "Chatbot: extra tool %s lỗi, chuyển sang luồng RAG.", name, exc_info=True)
+            return None
+        if not text or not str(text).strip():
+            return None
+        answer = str(text).strip()
+        if name != "agent_capabilities" and not answer.endswith(SOURCE_LINE):
+            answer = f"{answer}\n\n{SOURCE_LINE}"
+        return {"answer": answer, "widget": widget}
+
     handler = TOOLS.get(name)
     if handler is None:
         return None
@@ -978,4 +1549,21 @@ def try_answer(user, question: str) -> str | None:
     answer = str(text).strip()
     if not answer.endswith(SOURCE_LINE):
         answer = f"{answer}\n\n{SOURCE_LINE}"
-    return answer
+
+    widget = None
+    try:
+        if name in ("executive_report", "team_overview", "department_headcount"):
+            widget = _build_executive_widget(user)
+        elif name == "recruitment_stats":
+            widget = _build_recruitment_widget(user)
+        elif name == "attendance_report":
+            widget = _build_attendance_widget(user, month=kwargs.get("month"), year=kwargs.get("year"))
+        elif name == "payslip" and "chỉ xem được" not in answer:
+            widget = build_payslip_widget(user, month=kwargs.get("month"), year=kwargs.get("year"))
+        elif name == "leave_balance":
+            widget = build_leave_balance_widget(user)
+    except Exception:
+        current_app.logger.warning("Chatbot: dựng widget %s thất bại.", name, exc_info=True)
+        widget = None
+
+    return {"answer": answer, "widget": widget}

@@ -101,22 +101,22 @@ export default function Modal({ open = true, title, subtitle, onClose, children,
             exit={{ opacity: 0, scale: reduce ? 1 : 0.98 }}
             transition={fade}
           >
-            <header className="flex items-start justify-between gap-4 border-b border-gray-200 px-6 py-5">
+            <header className="flex items-start justify-between gap-3 border-b border-zinc-200/80 px-5 py-4">
               <div>
-                <h2 className="text-base font-semibold text-gray-900">{title}</h2>
-                {subtitle && <p className="mt-1 text-sm leading-relaxed text-gray-500">{subtitle}</p>}
+                <h2 className="text-[15px] font-semibold text-zinc-950">{title}</h2>
+                {subtitle && <p className="mt-0.5 text-xs leading-relaxed text-zinc-500">{subtitle}</p>}
               </div>
               <button
                 onClick={onClose}
                 aria-label="Đóng hộp thoại"
-                className="rounded-lg p-2 text-gray-400 transition hover:bg-gray-50 hover:text-gray-600"
+                className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
               >
-                <X size={18} aria-hidden="true" />
+                <X size={16} aria-hidden="true" />
               </button>
             </header>
-            <div className="nice-scroll max-h-[calc(92vh-170px)] overflow-y-auto px-6 py-5">{children}</div>
+            <div className="nice-scroll max-h-[calc(92vh-156px)] overflow-y-auto px-5 py-4">{children}</div>
             {actions && (
-              <footer className="flex flex-wrap items-center justify-end gap-2.5 border-t border-gray-200 bg-gray-50 px-6 py-4">
+              <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-200/80 bg-zinc-50/70 px-5 py-3">
                 {actions}
               </footer>
             )}

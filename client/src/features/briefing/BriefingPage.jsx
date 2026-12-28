@@ -146,10 +146,10 @@ export default function BriefingPage() {
         subtitle="Bản tin nhân sự theo tuần/tháng: số liệu gom trực tiếp từ các module nghiệp vụ, phần diễn giải do AI viết quanh đúng các số đó (hoặc bản mẫu tự động khi AI không khả dụng)."
       />
 
-      <Card className="mb-5">
-        <div className="flex flex-wrap items-end gap-3 px-5 py-4">
+      <Card className="mb-3.5">
+        <div className="flex flex-wrap items-end gap-3 px-4 py-3">
           <FormField label="Kỳ báo cáo">
-            <Select value={period} onChange={(e) => setPeriod(e.target.value)} className="w-44">
+            <Select value={period} onChange={(e) => setPeriod(e.target.value)} className="w-40">
               {PERIOD_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
@@ -162,15 +162,14 @@ export default function BriefingPage() {
               type="date"
               value={refDate}
               onChange={(e) => setRefDate(e.target.value)}
-              className="w-48"
+              className="w-44"
             />
           </FormField>
           <Button onClick={handleGenerate} disabled={generating}>
             {generating ? 'Đang tạo báo cáo…' : 'Tạo báo cáo'}
           </Button>
-          <p className="w-full text-xs text-gray-400">
-            Kỳ được tính theo ngày neo: tuần là tuần chứa ngày đó (thứ 2 – chủ nhật), tháng là
-            tháng chứa ngày đó.
+          <p className="text-xs text-zinc-400">
+            Tuần (T2–CN) hoặc tháng chứa ngày neo.
           </p>
         </div>
       </Card>
@@ -201,52 +200,51 @@ export default function BriefingPage() {
           </div>
         </Card>
       ) : (
-        <>
-          <Card className="mb-5">
-            <div className="flex flex-wrap items-center gap-3 border-b border-gray-200 px-5 py-4">
-              <h2 className="text-base font-semibold text-gray-900">
+        <div className="mb-3.5 grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+          <Card className="lg:col-span-7">
+            <div className="flex flex-wrap items-center gap-2.5 border-b border-zinc-100 px-4 py-3">
+              <h2 className="text-sm font-semibold text-zinc-950">
                 {current.period === 'week' ? 'Báo cáo tuần' : 'Báo cáo tháng'}
                 {current.period_start && current.period_end
                   ? ` · ${formatDate(current.period_start)} – ${formatDate(current.period_end)}`
                   : ''}
               </h2>
               {sourceMeta && <Badge tone={sourceMeta.tone}>{sourceMeta.label}</Badge>}
-              <span className="ml-auto text-xs text-gray-400">
-                {current.created_at ? `Tạo lúc ${formatDateTime(current.created_at)}` : ''}
-                {current.created_by_name ? ` · bởi ${current.created_by_name}` : ''}
+              <span className="ml-auto text-[11px] text-zinc-400">
+                {current.created_at ? formatDateTime(current.created_at) : ''}
+                {current.created_by_name ? ` · ${current.created_by_name}` : ''}
               </span>
             </div>
-            <div className="space-y-4 px-5 py-5">
+            <div className="space-y-3 px-4 py-4">
               {(current.prose || '').split(/\n\s*\n/).filter(Boolean).map((paragraph, idx) => (
-                <p key={idx} className="text-sm leading-relaxed text-gray-700">
+                <p key={idx} className="text-[13.5px] leading-relaxed text-zinc-700">
                   {paragraph}
                 </p>
               ))}
             </div>
           </Card>
 
-          <Card className="mb-5">
-            <div className="border-b border-gray-200 px-5 py-4">
-              <h3 className="text-sm font-semibold text-gray-900">Số liệu gốc để đối chiếu</h3>
-              <p className="mt-0.5 text-xs text-gray-400">
-                Toàn bộ con số phần diễn giải dựa vào — lấy trực tiếp từ dữ liệu nghiệp vụ tại
-                thời điểm tạo báo cáo.
+          <Card className="lg:col-span-5">
+            <div className="border-b border-zinc-100 px-4 py-3">
+              <h3 className="text-sm font-semibold text-zinc-950">Số liệu gốc đối chiếu</h3>
+              <p className="mt-0.5 text-[11.5px] text-zinc-400">
+                Dữ liệu nghiệp vụ tại thời điểm tạo báo cáo.
               </p>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <tbody className="divide-y divide-gray-100">
+              <table className="w-full text-left text-xs">
+                <tbody className="divide-y divide-zinc-100">
                   {rows.map((row) => (
-                    <tr key={row.label} className="hover:bg-gray-50">
-                      <td className="w-1/2 px-5 py-3 text-gray-500">{row.label}</td>
-                      <td className="px-5 py-3 font-medium text-gray-900">{row.value}</td>
+                    <tr key={row.label} className="hover:bg-zinc-50/70">
+                      <td className="px-4 py-2 text-zinc-500">{row.label}</td>
+                      <td className="px-4 py-2 text-right font-semibold tabular-nums text-zinc-900">{row.value}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           </Card>
-        </>
+        </div>
       )}
 
       <Card>

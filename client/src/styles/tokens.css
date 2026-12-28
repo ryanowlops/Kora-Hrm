@@ -1,48 +1,50 @@
-/* Design tokens v4 (shadcn-admin × Untitled UI) — biến CSS dùng cho biểu đồ
-   và các vùng không dùng Tailwind. Bảng màu đồng bộ với tailwind.config.js.
-   v4: không gradient, không shadow nổi, font Inter cho mọi thứ. */
+/* Modern Editorial / Swiss SaaS Design Tokens (Linear × Mercury × Attio) */
 :root {
-  /* Thang xám Untitled UI */
-  --gray-25: #fcfcfd;
-  --gray-50: #f9fafb;
-  --gray-100: #f2f4f7;
-  --gray-200: #eaecf0;
-  --gray-300: #d0d5dd;
-  --gray-400: #98a2b3;
-  --gray-500: #667085;
-  --gray-600: #475467;
-  --gray-700: #344054;
-  --gray-800: #1d2939;
-  --gray-900: #101828;
-  --gray-950: #0c111d;
-  /* Thương hiệu */
-  --brand-500: #3d6ef5;
-  --brand-600: #274fea;
-  --brand-700: #1f3fd8;
-  --brand-50: #eef4ff;
-  --accent-500: #0db795; /* teal */
-  --signal-500: #f59e0b; /* amber */
-  /* Navy/ink — v4 chỉ dùng cho chữ/phụ, không làm nền sidebar/hero */
-  --ink: #081a3a;
-  --navy-900: #0c2144;
-  --navy-950: #081a3a;
-  --canvas: #f9fafb; /* gray-50 */
-  --card-border: #eaecf0; /* gray-200 */
+  --gray-25: #fcfcfb;
+  --gray-50: #f7f7f5;
+  --gray-100: #f1f1ee;
+  --gray-200: #e5e5e0;
+  --gray-300: #d4d4ce;
+  --gray-400: #a1a19a;
+  --gray-500: #71716a;
+  --gray-600: #52524c;
+  --gray-700: #3f3f3a;
+  --gray-800: #272724;
+  --gray-900: #141413;
+  --gray-950: #0a0a09;
+
+  /* Restrained Corporate Accent — Deep Slate / Forest Teal */
+  --brand-50: #f0fdfa;
+  --brand-500: #0d9488;
+  --brand-600: #0f766e;
+  --brand-700: #115e59;
+
+  --accent-500: #0f766e;
+  --signal-500: #b45309;
+  --ink: #141413;
+  --navy-900: #18181b;
+  --navy-950: #09090b;
+  --canvas: #f7f7f5;
+  --card-border: #e5e5e0;
+
   --font-sans: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-display: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.05);
-  --shadow-lift: 0 10px 15px -3px rgba(16, 24, 40, 0.08), 0 4px 6px -4px rgba(16, 24, 40, 0.08);
-  --shadow-pop: 0 12px 24px -8px rgba(16, 24, 40, 0.12);
+  --shadow-card: 0 1px 2px rgba(20, 20, 19, 0.04);
+  --shadow-lift: 0 6px 18px -6px rgba(20, 20, 19, 0.08), 0 2px 6px -2px rgba(20, 20, 19, 0.04);
+  --shadow-pop: 0 16px 32px -12px rgba(20, 20, 19, 0.14);
+
   --radius-lg: 8px;
   --radius-xl: 12px;
-  --motion-fast: 150ms;
-  --motion-base: 250ms;
-  --motion-slow: 400ms;
+  --motion-fast: 140ms;
+  --motion-base: 220ms;
+  --motion-slow: 360ms;
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
-  /* Màu phẳng cho Recharts — brand-600, accent-500, gray-300, amber-500 */
-  --chart-1: #274fea;
-  --chart-2: #0db795;
-  --chart-3: #d0d5dd;
-  --chart-4: #f59e0b;
-  --chart-grid: #eaecf0; /* gray-200 */
+
+  /* Modern Editorial Chart Palette */
+  --chart-1: #18181b;
+  --chart-2: #0f766e;
+  --chart-3: #64748b;
+  --chart-4: #d97706;
+  --chart-5: #71717a;
+  --chart-grid: #ecece8;
 }

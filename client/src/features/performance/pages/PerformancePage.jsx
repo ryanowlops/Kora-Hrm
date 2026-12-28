@@ -93,10 +93,10 @@ function ObjectiveCard({ obj, isMine, onCheckin, onEdit, onSubmit, onDelete }) {
         <div className="flex items-start gap-4">
           <ProgressRing
             value={score}
-            size={76}
-            stroke={7}
-            color="#274FEA"
-            track="#EAECF0"
+            size={72}
+            stroke={6.5}
+            color="#0F766E"
+            track="#E4E4E7"
             label={`${Math.round(score)}%`}
             sub="tiến độ"
           />

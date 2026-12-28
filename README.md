@@ -1,204 +1,243 @@
 <p align="center">
-  <img src="docs/assets/logo.png" alt="Logo Web HRM AI" width="132" />
+  <img src="client/public/logo.jpg" alt="Kora — People Operations" width="112" style="border-radius: 20px;" />
 </p>
 
-<h1 align="center">Web HRM AI</h1>
+<h1 align="center">Kora — People Operations (Web HRM AI)</h1>
 
 <p align="center">
-  Hệ thống quản lý nhân sự (HRM) trên nền web, tích hợp AI sàng lọc CV, chatbot hỏi đáp
-  quy chế bằng RAG và chatbot tra cứu dữ liệu nhân sự trực tiếp theo phân quyền.
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Backend-Flask%20(Python)-000000" alt="Backend Flask" />
-  <img src="https://img.shields.io/badge/Frontend-React%20JS%20%2B%20Vite-61DAFB" alt="Frontend React" />
-  <img src="https://img.shields.io/badge/Database-PostgreSQL%20%2F%20SQLite-336791" alt="Database" />
-  <img src="https://img.shields.io/badge/Docker-Compose-2496ED" alt="Docker" />
+  Nền tảng quản trị nhân sự toàn diện tích hợp <strong>Kora AI</strong> — trợ lý RAG tra cứu quy chế nội bộ,
+  phân tích dữ liệu DB thời gian thực và thực thi tác vụ 2 bước theo phân quyền RBAC 4 vai trò.
 </p>
 
 <p align="center">
-  <strong>Demo trực tuyến:</strong>
-  <a href="https://hrm-ai-gray.vercel.app">hrm-ai-gray.vercel.app</a>
-  · API: <a href="https://hrm-ai-api.onrender.com/api/v1/health">hrm-ai-api.onrender.com</a>
-  (bản free nên lần mở đầu sau thời gian dài không dùng có thể cần chờ khoảng 1 phút để máy chủ "thức dậy")
+  <img src="https://img.shields.io/badge/Frontend-React%2019%20%2B%20Vite%205-18181B?style=flat-square" alt="Frontend React 19 + Vite 5" />
+  <img src="https://img.shields.io/badge/Backend-Flask%203%20%2B%20SQLAlchemy%202-0F766E?style=flat-square" alt="Backend Flask 3" />
+  <img src="https://img.shields.io/badge/Database-PostgreSQL%20%2F%20SQLite-336791?style=flat-square" alt="Database" />
+  <img src="https://img.shields.io/badge/AI-RAG%20Hybrid%20%2B%2024%20Tools%20%2B%2011%20Actions-0F766E?style=flat-square" alt="Kora AI" />
+  <img src="https://img.shields.io/badge/Deploy-Docker%20%7C%20Vercel%20%7C%20Render-2496ED?style=flat-square" alt="Deploy" />
+</p>
+
+<p align="center">
+  <a href="#tổng-quan-hệ-thống">Tổng quan</a> ·
+  <a href="#kora-ai--rag--agent-thực-thi">Kora AI</a> ·
+  <a href="#tài-khoản-demo--phân-quyền-rbac">Tài khoản demo</a> ·
+  <a href="#cài-đặt--chạy-local">Cài đặt</a> ·
+  <a href="#cấu-hình-ai">Cấu hình AI</a> ·
+  <a href="#kiểm-thử">Kiểm thử</a> ·
+  <a href="#cấu-trúc-dự-án">Cấu trúc</a>
 </p>
 
 ---
 
-## Tài khoản demo
+## Tổng quan hệ thống
 
-| Vai trò | Email | Mật khẩu | Quyền tiêu biểu |
+**Kora** bao phủ trọn vòng đời nhân sự trên một nền tảng duy nhất với giao diện tối giản chuẩn doanh nghiệp (Warm Stone `#F7F7F5` · Charcoal `#18181B` · Deep Forest Teal `#0F766E`), phân tách rõ không gian làm việc theo 4 vai trò (**Admin**, **HR**, **Manager**, **Employee**):
+
+| Nhóm nghiệp vụ | Module chính |
+|---|---|
+| **Nhân sự cốt lõi** | Hồ sơ nhân viên, hợp đồng lao động, phòng ban & chức vụ, sơ đồ tổ chức trực quan (zoom/tree/matrix), lịch team, ngày lễ |
+| **Chấm công & Lương** | Check-in/out web & **QR + GPS** (HMAC đổi hàng ngày + mã 6 số dự phòng), phân ca tuần, đơn tăng ca & giải trình chấm công (duyệt 2 cấp), đổi ca, nghỉ phép (duyệt 2 cấp), tính & khóa kỳ lương, phiếu lương cá nhân |
+| **Tuyển dụng & Thử việc** | Đăng tin tuyển dụng, trang nghề nghiệp công khai (`/jobs`), **AI sàng lọc CV PDF**, **AI tạo JD & bộ câu hỏi phỏng vấn 3 vòng**, phỏng vấn thử AI cho ứng viên, thư mời nhận việc (Offer Letter), quản lý thử việc |
+| **Hiệu suất & Phát triển** | Chu kỳ đánh giá **KPI / OKR**, check-in tiến độ, đào tạo nội bộ & khóa học bắt buộc, bản đồ năng lực (Skill Matrix + Radar chart), hội nhập (Onboarding) & nghỉ việc (Offboarding) có checklist bàn giao tự động |
+| **Vận hành & Hồ sơ** | Kho tài liệu & hồ sơ điện tử, yêu cầu cấp giấy xác nhận công tác/lương, quản lý tài sản/thiết bị, kỷ luật, báo cáo nhân sự xuất CSV (UTF-8 BOM), **Báo cáo điều hành AI** (`/briefing`), phân tích **rủi ro nghỉ việc 60 ngày** (`/attrition-risk`) |
+| **Văn hóa & Gắn kết** | Bảng tin nội bộ, Kudos & tường vinh danh, điểm thưởng & cửa hàng đổi quà (Gamification), huy hiệu thành tích, khảo sát xung & eNPS ẩn danh, Hành trình của tôi, Màn hình sảnh TV (`/display`) |
+
+---
+
+## Kora AI — RAG + Agent thực thi
+
+Kora AI hoạt động theo kiến trúc **3 tầng tách biệt**, luôn ép phân quyền RBAC tại tầng server và tuân thủ nguyên tắc **cấm tuyệt đối xoá dữ liệu DB** (kiểm chứng tự động bởi `tests/test_chat_no_delete.py`):
+
+### 1. RAG Hybrid + Rerank (Tra cứu quy chế nội bộ)
+- **Kho tri thức lưu DB (`KbDocument` / `KbChunk`)**: HR/Admin tải lên PDF/TXT, chỉnh sửa trực tiếp nội dung trong DB (`PUT /api/v1/kb/documents/<id>`) để tự động tách đoạn (`max_chars=850`, `overlap=120`, tôn trọng ranh giới `Điều/Chương/Mục`) và tái lập vector embedding.
+- **Truy hồi lai (Hybrid RRF)**: kết hợp Vector Cosine Similarity (`0.65`) + BM25 tiếng Việt ưu tiên tiêu đề (`0.35`) bằng Reciprocal Rank Fusion (`k=60`), xếp hạng lại có điều kiện bằng LLM, ghi nhớ ngữ cảnh 3 lượt gần nhất.
+- **Chống bịa nguồn**: tự động ẩn trích dẫn khi câu trả lời từ chối do thiếu thông tin; hiển thị đoạn trích nguyên văn mở rộng được ngay dưới câu trả lời.
+
+### 2. 24 công cụ tra cứu & phân tích DB thời gian thực
+Trả lời trực tiếp từ dữ liệu thật kèm thẻ thống kê trực quan (`AgentReportCard` — KPI, thanh tiến độ, bảng chi tiết, link mở nhanh module):
+
+- **Điều hành & Quản trị (Admin / HR / Manager theo scope)**: Thống kê nhân sự tổng hợp, phân tích rủi ro nghỉ việc (`people_ai`), phễu tuyển dụng & vị trí mở, báo cáo chấm công hôm nay / theo tháng, hợp đồng sắp hết hạn (60 ngày), tổng hợp bảng lương, danh sách thử việc, thống kê tăng ca, tài sản công ty, tiến độ đào tạo, hiệu suất & OKR, tra cứu hồ sơ theo mã NV / họ tên / phòng ban, đơn đang chờ duyệt.
+- **Cá nhân & Chung (Mọi vai trò)**: Số dư phép năm, phiếu lương cá nhân, chấm công tháng, lịch ca tuần này, thiết bị đang giữ, khóa học & OKR của tôi, điểm thưởng & Top 5 bảng xếp hạng, ngày lễ trong năm, sinh nhật & nhân sự mới tháng này, thông báo công ty, tra ngày/giờ Việt Nam tức thì (`<10ms`).
+
+### 3. 11 hành động thực thi 2 bước (Có thẻ xác nhận)
+Kora AI chỉ **đề xuất thẻ xác nhận** ở `POST /api/v1/chat/ask` và chỉ ghi DB khi người dùng bấm **"Xác nhận thực hiện"** tại `POST /api/v1/chat/actions/execute` (server kiểm tra lại toàn bộ quyền & nghiệp vụ):
+
+| Vai trò | Hành động hỗ trợ |
+|---|---|
+| **Mọi nhân viên có hồ sơ** | Chấm công vào (`check_in`), chấm công ra (`check_out`), tạo đơn nghỉ phép (`create_leave`), đăng ký tăng ca (`create_overtime`), xin đổi ca (`create_shift_swap`), giải trình chấm công (`create_correction`), xin giấy xác nhận công tác/lương (`create_certificate`), tặng kudos (`create_kudos`) |
+| **Manager / HR / Admin** | Duyệt hoặc từ chối đơn nghỉ phép đúng cấp (`decide_leave`) |
+| **Chỉ HR / Admin** | Đăng thông báo toàn công ty (`create_announcement`), khởi tạo Báo cáo điều hành tuần/tháng (`generate_briefing`) |
+
+---
+
+## Tài khoản demo & phân quyền RBAC
+
+Dữ liệu mẫu sinh bởi `server/seed.py` (chạy lại nhiều lần không trùng) gồm **50 nhân viên / 5 phòng ban** (Kinh doanh, Kỹ thuật, Nhân sự, Marketing, Kế toán):
+
+| Vai trò | Email | Mật khẩu | Phạm vi dữ liệu |
 |---|---|---|---|
-| Admin | `admin@hrm.local` | `Admin@123` | Toàn quyền, quản trị hệ thống — **không gắn hồ sơ nhân viên** (tài khoản thuần hệ thống) |
-| HR | `hr@hrm.local` | `Hr@12345` | Quản lý nhân sự, duyệt cấp cuối, cấp giấy xác nhận |
-| Manager | `manager@hrm.local` | `Manager@123` | Quản lý phòng ban của mình, duyệt cấp 1 |
-| Employee | `employee@hrm.local` | `Employee@123` | Tự phục vụ: chấm công, xin phép, xem phiếu lương |
+| **Admin** | `admin@hrm.local` | `Admin@123` | Toàn công ty + quản trị tài khoản hệ thống (tài khoản thuần quản trị, không gắn hồ sơ NV) |
+| **HR** | `hr@hrm.local` | `Hr@12345` | Toàn công ty: nhân sự, tuyển dụng, kho tri thức RAG, bảng lương, duyệt cấp cuối |
+| **Manager** | `manager@hrm.local` | `Manager@123` | Chỉ nhân sự thuộc phòng ban / nhóm mình quản lý, duyệt cấp 1 |
+| **Employee** | `employee@hrm.local` | `Employee@123` | Chỉ dữ liệu cá nhân (tự phục vụ: chấm công, nghỉ phép, phiếu lương, đào tạo, điểm thưởng) |
 
-Đội ngũ phòng Nhân sự (đều role HR, mật khẩu chung `Hr@12345`): Phạm Thu Hằng `hang.pt@hrm.local` (Trưởng phòng nhân sự), Vũ Minh Tuấn `tuan.vm@hrm.local` (tuyển dụng), Đặng Ngọc Linh `linh.dn@hrm.local` (nhân sự), Bùi Quốc Bảo `bao.bq@hrm.local` (C&B), Hồ Thanh Tâm `tam.ht@hrm.local` (đào tạo).
+- Nhóm HR mở rộng (mật khẩu `Hr@12345`): `hang.pt@hrm.local`, `tuan.vm@hrm.local`, `linh.dn@hrm.local`, `bao.bq@hrm.local`, `tam.ht@hrm.local`.
+- 40 nhân viên `NV0011`–`NV0050` đăng nhập theo mẫu `ten.ho@hrm.local` (trưởng nhóm: `Manager@123`, nhân viên: `Employee@123`).
+- Trang tuyển dụng công khai không cần đăng nhập: `http://localhost:5173/jobs`.
 
-Dữ liệu seed gồm **50 nhân viên / 5 phòng ban** (Kinh doanh, Kỹ thuật, Nhân sự, Marketing, Kế toán) — 40 nhân viên NV0011–NV0050 đều có tài khoản đăng nhập: trưởng phòng/nhóm dùng mật khẩu `Manager@123`, nhân viên dùng `Employee@123`, email theo mẫu `ten.ho@hrm.local` (ví dụ `nam.nh@hrm.local`).
+---
 
-Ứng viên bên ngoài có trang tuyển dụng công khai tại `/jobs` — nộp CV không cần tài khoản.
+## Công nghệ sử dụng
 
-## Tính năng
-
-### Quản lý nhân sự cốt lõi
-- **Nhân viên & phòng ban**: hồ sơ nhân viên, hợp đồng, sơ đồ tổ chức, lịch team.
-- **Chấm công QR + GPS**: HR mở trang "Chấm công QR" lấy mã QR theo ngày (token HMAC đổi mỗi ngày) kèm mã dự phòng 6 số; nhân viên quét QR bằng điện thoại, hệ thống đối chiếu GPS với toạ độ văn phòng (mặc định 150 m). Xem `docs/feature-expansion-v6.md`.
-- **Nghỉ phép**: số dư phép, gửi đơn và **duyệt 2 cấp** (quản lý trực tiếp → HR).
-- **Bảng lương**: kỳ lương, tính lương theo công thức cấu hình được, khoá kỳ và phát hành phiếu lương cá nhân.
-- **Tuyển dụng**: đăng tin, ứng viên nộp CV tại trang công khai, HR quản lý pipeline.
-
-### Hiệu suất & phát triển
-- **KPI/OKR**: chu kỳ đánh giá, mục tiêu (Objective), kết quả then chốt (Key Result), check-in tiến độ, đánh giá cuối kỳ, thư viện mục tiêu mẫu.
-- **Hội nhập (Onboarding)**: mẫu checklist theo phòng ban, tự sinh kế hoạch khi tạo nhân viên mới, theo dõi tiến độ.
-- **Đào tạo nội bộ**: khoá học, gán học viên, theo dõi % hoàn thành.
-- **Tài sản công ty**: cấp phát/thu hồi laptop, thiết bị… kèm thông báo tự động.
-- **Báo cáo nhân sự**: biểu đồ tổng quan + xuất CSV (UTF-8, mở đúng tiếng Việt trong Excel).
-
-### Nghiệp vụ HR hiện đại
-- **Ca làm việc**: định nghĩa ca, gán ca theo tuần cho từng phòng ban; đơn **tăng ca** và đơn **giải trình chấm công** duyệt 2 cấp — duyệt xong tự cập nhật bản ghi chấm công.
-- **Hồ sơ điện tử**: kho tài liệu của từng nhân viên (hợp đồng, giấy tờ tuỳ thân…), cảnh báo sắp/hết hạn; nhân viên tự xin **giấy xác nhận lương / xác nhận công tác**, HR duyệt và cấp file.
-- **Nghỉ việc (Offboarding)**: quy trình bàn giao có checklist tự sinh (gồm một mục riêng cho từng tài sản đang cấp phát), hoàn tất xong hệ thống tự chuyển trạng thái nhân viên và khoá tài khoản.
-
-### Gắn kết nhân viên
-- **Kudos**: tặng lời khen kèm huy hiệu cho đồng nghiệp, tường vinh danh, bảng xếp hạng tháng, tiện ích vinh danh mới nhất trên Dashboard.
-- **Khảo sát xung & eNPS**: HR tạo khảo sát (câu eNPS 0–10, thang 1–5, trắc nghiệm, tự luận); đáp án **ẩn danh ở mức dữ liệu** — hệ thống lưu riêng phần "đã tham gia" chỉ để chống trả lời trùng, kết quả tổng hợp không gắn với danh tính.
-- **Cột mốc**: sinh nhật và kỷ niệm ngày vào làm của toàn công ty theo tháng.
-- **Bảng tin nội bộ**: dòng bài viết kiểu mạng xã hội nội bộ — đăng bài, thả tim, bình luận, ghim bài quan trọng; cột hoạt động tổng hợp sự kiện mới nhất toàn công ty và hiển thị ngay trên Dashboard.
-- **Hành trình của tôi**: trang cá nhân nhìn lại chặng đường làm việc — bản đồ nhiệt chấm công cả năm kiểu GitHub, chuỗi ngày đi làm đúng giờ, điểm thưởng và huy hiệu của chính mình.
-- **Chatbot hành động**: chatbot không chỉ trả lời mà còn soạn sẵn đơn nghỉ phép / quyết định duyệt đơn ngay trong khung chat — chỉ thực thi khi người dùng bấm xác nhận, quyền được kiểm tra lại ở server.
-- **Phỏng vấn thử với AI**: ứng viên chọn vị trí đang tuyển, AI đặt 5 câu hỏi theo đúng mô tả công việc, chấm điểm và nhận xét từng câu, tổng kết điểm mạnh / cần cải thiện cuối buổi.
-- **Màn hình sảnh (chế độ TV)**: trang toàn màn hình tự luân chuyển để treo ở sảnh — vinh danh & bảng xếp hạng, sinh nhật và cột mốc, thông báo mới, nhịp hoạt động của công ty.
-- **Bản đồ năng lực**: ma trận kỹ năng toàn công ty (phòng ban × kỹ năng), hồ sơ năng lực từng nhân viên kèm biểu đồ radar, gợi ý khoá học lấp khoảng trống kỹ năng.
-- **AI kiểm tra CV công khai**: ngay trên trang tuyển dụng, ứng viên dán hoặc tải CV lên để nhận điểm phù hợp với vị trí và góp ý cải thiện trong vài giây — CV không được lưu lại.
-
-### Game hoá & phúc lợi
-- **Điểm thưởng**: tự tích lũy từ hoạt động thật — nhận kudos (+10), hoàn thành khoá học (+50), mỗi ngày đi làm đúng giờ (+2); sổ điểm minh bạch, chống cộng trùng.
-- **Cửa hàng quà**: đổi điểm lấy quà (voucher, áo thun, thiết bị, thêm ngày phép…); HR quản lý danh mục và duyệt yêu cầu, điểm chỉ trừ khi duyệt thành công.
-- **Huy hiệu thành tích**: các cột mốc như "Đúng giờ 7 ngày liên tiếp", "Chiến binh học tập", "Ngôi sao gắn kết" tự sáng lên từ dữ liệu thật, kèm bảng xếp hạng điểm toàn công ty.
-
-### Trí tuệ nhân tạo
-- **Sàng lọc CV**: đọc PDF, trích xuất kỹ năng/kinh nghiệm, chấm điểm phù hợp với mô tả công việc và xếp hạng ứng viên. AI chỉ gợi ý — quyết định cuối luôn thuộc về HR.
-- **Chatbot quy chế (RAG)**: trả lời từ tài liệu nội bộ do HR tải lên, luôn kèm trích dẫn nguồn. Truy hồi lai (vector embedding + từ khoá, hợp nhất 0.7/0.3) và xếp hạng lại bằng LLM để chọn đoạn liên quan nhất.
-- **Chatbot tra dữ liệu thật**: hỏi bằng tiếng Việt tự nhiên — "Tôi còn bao nhiêu ngày phép?", "Phiếu lương tháng này của tôi", "Hôm nay ai đang nghỉ phép?" — chatbot tra trực tiếp dữ liệu hệ thống **theo đúng quyền của người hỏi** (nhân viên chỉ thấy của mình, quản lý thấy phòng mình, HR/Admin toàn công ty) và ghi rõ nguồn dữ liệu. Không có khoá AI vẫn chạy được nhờ bộ nhận diện ý định tất định.
-- **AI tạo mô tả công việc (JD) + bộ câu hỏi phỏng vấn (InterviewKit)**: HR nhập gợi ý, AI soạn JD có cấu trúc và bộ câu hỏi 3 vòng kèm rubric chấm điểm; JD chỉ là bản nháp, HR duyệt mới đăng tin.
-- **AI briefing điều hành**: tóm tắt tuần/tháng cho HR/Admin từ số liệu thật của hệ thống, mọi con số trong bài viết đều được kiểm chứng lại với dữ liệu gốc trước khi hiển thị.
-- **Dự báo nguy cơ nghỉ việc**: chấm điểm theo luật minh bạch (đi muộn, vắng không phép, biến động nghỉ phép, điểm hiệu suất, thâm niên — cửa sổ 60 ngày), liệt kê rõ từng yếu tố cộng điểm để HR chủ động chăm sóc nhân viên; điểm chỉ mang tính tham khảo.
-
-Chưa cấu hình `AI_API_KEY`: các tính năng AI dùng LLM trả về thông báo rõ ràng, toàn bộ nghiệp vụ HRM còn lại vẫn hoạt động bình thường.
-
-## Ảnh chụp màn hình
-
-| Dashboard tổng quan | Ca làm việc theo tuần |
+| Tầng | Stack chính |
 |---|---|
-| ![Dashboard](docs/assets/screen-dashboard.png) | ![Ca làm](docs/assets/screen-shifts.png) |
+| **Frontend** (`client/`) | React 19, Vite 5, React Router 6, TanStack Query 5, Tailwind CSS 3.4, Motion (`motion/react`), Lucide Icons, Recharts, `qrcode.react` |
+| **Backend** (`server/`) | Python 3.11+, Flask 3, SQLAlchemy 2, Flask-Migrate, Flask-JWT-Extended 4, Marshmallow 3, Flask-Limiter 3, `pypdf` |
+| **Cơ sở dữ liệu** | SQLite (dev local mặc định) / PostgreSQL + `psycopg2-binary` (production) |
+| **Mobile** (`mobile/`) | Android (Kotlin / Gradle) kết nối chung REST API `/api/v1` — xem [docs/mobile-app.md](docs/mobile-app.md) |
+| **AI Provider** | Giao thức OpenAI-compatible (Google AI Studio Gemini hoặc OpenAI) cho Chat & Embedding |
 
-Chatbot trả lời số ngày phép thật của người hỏi, kèm nhãn "Dữ liệu trực tiếp":
+---
 
-![Chatbot tra dữ liệu thật](docs/assets/screen-chatbot.png)
+## Cài đặt & chạy local
 
-## Kiến trúc & công nghệ
+Yêu cầu tối thiểu: **Git**, **Python 3.11+**, **Node.js 18+** (hoặc chỉ **Docker** nếu dùng Compose).
 
-| Tầng | Công nghệ |
-|---|---|
-| Frontend | React JS + Vite, React Router, TanStack Query, Tailwind CSS, Recharts |
-| Backend | Flask (blueprint theo module), Flask-JWT-Extended, SQLAlchemy, Marshmallow |
-| Dữ liệu | PostgreSQL (production) / SQLite (chạy local nhanh) |
-| AI | API tương thích OpenAI cho chat + embedding; RAG lai + rerank; bộ công cụ tra dữ liệu có kiểm soát phân quyền |
-| Triển khai | Docker Compose (local), Vercel (frontend) + Render (backend) + Neon PostgreSQL |
+### Cách 1 — Khởi động tự động 1 lệnh
 
-Tài liệu chi tiết trong thư mục `docs/`:
-
-- [Kiến trúc hiện tại](docs/architecture-current.md) · [Phân tích & kiến trúc gốc (21/10/2026)](docs/architecture.md)
-- [Triển khai production](docs/deployment.md) · [Biến môi trường](docs/env.md) · [Trạng thái vận hành](docs/operations-status.md)
-- [Mở rộng v2 — KPI/OKR, Onboarding, Tài sản, Đào tạo, Báo cáo](docs/feature-expansion-v2.md)
-- [Mở rộng v3 — Ca làm, Hồ sơ điện tử, Offboarding, Gắn kết, AI dữ liệu thật](docs/feature-expansion-v3.md)
-- [Nâng cấp RAG — embedding, truy hồi lai, rerank](docs/rag-upgrade.md)
-- [Bảo mật & kế hoạch kiểm thử Strix](docs/security.md)
-
-## Chạy trên máy cá nhân
-
-Yêu cầu tối thiểu: Git, Python 3.10+, Node.js 18+ (hoặc chỉ Docker nếu dùng Compose).
-
-### Cách 1 — Một lệnh duy nhất
-
-**Windows** (PowerShell):
-
+**Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/ryanowlops/web-hrm-ai/main/run.ps1 | iex
+.\run.ps1
 ```
+*(hoặc chạy trực tiếp `run.bat` / `CHAY-DU-AN.bat`)*
 
-hoặc tải repo về rồi chạy `run.bat`. **macOS / Linux:**
-
+**macOS / Linux:**
 ```bash
-git clone https://github.com/ryanowlops/web-hrm-ai.git && cd web-hrm-ai && ./run.sh
+./run.sh
 ```
 
-Script tự làm toàn bộ: tải code → cài thư viện backend + frontend → tạo dữ liệu mẫu → chạy Flask (cổng 5000) + React (cổng 5173) → mở trình duyệt tại http://localhost:5173. Dừng bằng `Ctrl+C`; những lần sau chỉ cần chạy lại `run.bat` / `./run.sh` trong thư mục dự án.
+Script tự tạo virtualenv, cài thư viện, chạy `seed.py`, khởi động Flask (`:5000`) và Vite (`:5173`).
 
 ### Cách 2 — Docker Compose
 
 ```bash
-git clone https://github.com/ryanowlops/web-hrm-ai.git && cd web-hrm-ai && docker compose up --build
+docker compose up --build
 ```
 
 ### Cách 3 — Chạy thủ công từng phần
 
+**Backend (cổng `5000`):**
 ```bash
-# Backend — cổng 5000
 cd server
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+python -m venv .venv
+# Windows (PowerShell): .venv\Scripts\Activate.ps1
+# macOS / Linux:        source .venv/bin/activate
 pip install -r requirements.txt
-python seed.py        # tạo cơ sở dữ liệu + dữ liệu mẫu (chạy 1 lần, chạy lại vẫn an toàn)
+pip install tzdata   # cần thiết trên Windows để hỗ trợ múi giờ Asia/Ho_Chi_Minh
+python seed.py       # khởi tạo DB + dữ liệu mẫu (idempotent)
 python run.py
+```
 
-# Frontend — cổng 5173, tự chuyển tiếp /api sang backend
+**Frontend (cổng `5173`, tự proxy `/api` sang `http://127.0.0.1:5000`):**
+```bash
 cd client
 npm install
 npm run dev
 ```
 
-## Bật tính năng AI
+Mở trình duyệt tại **`http://localhost:5173`**.
 
-Tạo file `server/.env` từ mẫu `server/.env.example` và điền (bảng đầy đủ xem `docs/env.md`):
+---
 
-- `AI_API_KEY` — khoá API của nhà cung cấp tương thích OpenAI (ví dụ OpenAI, hoặc Gemini qua đầu mối tương thích của Google AI Studio).
-- `AI_BASE_URL` — base URL của đầu mối tương thích OpenAI; bắt buộc khi dùng Gemini, ví dụ `https://generativelanguage.googleapis.com/v1beta/openai/`.
-- `AI_MODEL` — model chat. Production đang dùng `gemini-3.5-flash-lite` (mặc định code là `gpt-4o-mini`).
-- `AI_EMBEDDING_MODEL` — model embedding. Production đang dùng `gemini-embedding-001` (mặc định code là `text-embedding-3-small`).
+## Cấu hình AI
 
-Sau khi có khoá, mở trang Chatbot HR → panel "Tài liệu quy chế (KB)" → bấm **Bổ sung embedding còn thiếu** để chuyển các tài liệu đã tải từ chế độ từ khoá sang truy hồi lai.
+Sao chép `server/.env.example` thành `server/.env` (tuyệt đối không commit `.env`):
 
-## Cấu trúc thư mục
-
+### Dùng Google AI Studio (Gemini — khuyến nghị)
+```env
+AI_PROVIDER=openai
+AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+AI_MODEL=gemini-3.5-flash-lite
+AI_EMBEDDING_MODEL=gemini-embedding-001
+AI_API_KEY=<khoa-api-google-ai-studio>
 ```
+
+### Dùng OpenAI
+```env
+AI_PROVIDER=openai
+AI_MODEL=gpt-4o-mini
+AI_EMBEDDING_MODEL=text-embedding-3-small
+AI_API_KEY=<khoa-api-openai>
+```
+
+> Khi chưa đặt `AI_API_KEY`: toàn bộ nghiệp vụ HRM, 24 tool tra cứu DB (nhận diện ý định tất định), 11 hành động 2 bước và tìm kiếm RAG BM25 vẫn chạy bình thường. Sau khi thêm key, mở **Kora AI → Kho tri thức → Bổ sung Vector** để tạo embedding cho các tài liệu sẵn có.
+
+Chi tiết toàn bộ biến môi trường xem tại [docs/env.md](docs/env.md).
+
+---
+
+## Kiểm thử
+
+**Backend (`pytest`):**
+```bash
+cd server
+# Kiểm thử trọng tâm Kora AI (RAG, RBAC, 24 tools, 11 actions, chống N+1, cấm xoá DB)
+.venv/Scripts/python -m pytest tests/test_agent_capabilities.py tests/test_rag_optimization.py tests/test_chat_no_delete.py tests/test_chat_query_counts.py -q
+
+# Chạy toàn bộ test suite
+.venv/Scripts/python -m pytest -q
+```
+
+**Frontend (production build check):**
+```bash
+cd client
+npm run build
+```
+
+---
+
+## Cấu trúc dự án
+
+```text
 web-hrm-ai/
-├── client/            # Frontend React JS (Vite)
-│   ├── public/        # Logo, favicon
+├── client/                         # Frontend React 19 + Vite 5 + Tailwind CSS
+│   ├── public/                     # logo.jpg, agent-avatar.jpg
 │   └── src/
-│       ├── app/       # Router + đăng ký trang (nạp lười theo route)
-│       ├── features/  # Mỗi nghiệp vụ một thư mục (dashboard, shifts, kudos, ...)
-│       ├── components/# UI kit dùng chung + hiệu ứng chuyển động
-│       └── layouts/   # Khung ứng dụng (sidebar, thanh trên, tìm kiếm ⌘K)
-├── server/            # Backend Flask
+│       ├── app/                    # AuthContext, router (lazy-loaded 40+ pages)
+│       ├── components/             # UI Kit (Card, StatCard, Modal, Button...) + motion
+│       ├── features/               # Module theo nghiệp vụ (dashboard, chatbot, orgchart, ...)
+│       ├── layouts/                # AppLayout (sidebar RBAC 4 vai trò, topbar, tìm kiếm ⌘K)
+│       └── styles/                 # tokens.css, base.css, astryx.css, tailwind.css
+├── server/                         # Backend Flask 3 + SQLAlchemy 2
 │   ├── app/
-│   │   ├── blueprints/  # Mỗi module một blueprint (auth, leave, shifts, engagement, ...)
-│   │   ├── models/      # Mô hình SQLAlchemy theo miền nghiệp vụ
-│   │   └── ai_service/  # Lớp trừu tượng gọi nhà cung cấp AI
-│   └── seed.py          # Dữ liệu mẫu (idempotent — chạy lại không trùng)
-├── docs/              # Tài liệu phân tích, kiến trúc, triển khai + ảnh minh hoạ
-├── run.bat / run.sh / run.ps1   # Khởi động 1 lệnh
-└── docker-compose.yml
+│   │   ├── ai_service/             # Provider abstraction (Chat + Embedding + Retry)
+│   │   ├── blueprints/             # 35+ module API REST (/api/v1/*)
+│   │   │   └── chat/               # RAG hybrid (services.py), 24 tools, 11 actions
+│   │   └── models/                 # SQLAlchemy models theo miền nghiệp vụ
+│   ├── tests/                      # Pytest suite (RBAC, RAG, actions, query counts, no-delete)
+│   ├── seed.py                     # Seed 50 NV / 5 phòng ban / 4 vai trò (idempotent)
+│   └── run.py                      # Entrypoint dev server (port 5000)
+├── mobile/                         # Ứng dụng Android (Kotlin/Gradle)
+├── docs/                           # Tài liệu kiến trúc, mở rộng, triển khai, bảo mật
+├── docker-compose.yml              # Chạy full-stack bằng Docker
+└── run.ps1 / run.bat / run.sh      # Script khởi động nhanh 1 lệnh
 ```
 
-## Lưu ý bảo mật
+---
 
-- Không commit file `.env`, khoá API hay mật khẩu thật — repo chỉ chứa `.env.example` với giá trị mẫu rỗng.
-- Mật khẩu tài khoản demo ở trên chỉ dùng cho môi trường trình diễn.
-- Phân quyền được kiểm tra ở backend theo vai trò **và** phạm vi dữ liệu (cá nhân / phòng ban / toàn công ty); giao diện chỉ ẩn/hiện theo quyền, không phải nơi thực thi quyền.
-- File tải lên ở module Hồ sơ điện tử được kiểm tra định dạng và giới hạn dung lượng; giấy tờ nhân viên chỉ tải xuống được trong đúng phạm vi quyền.
+## Tài liệu tham khảo (`docs/`)
 
-## Giấy phép & mục đích
+- Kiến trúc & thiết kế: [architecture-current.md](docs/architecture-current.md) · [architecture.md](docs/architecture.md) · [frontend-design-v4.md](docs/frontend-design-v4.md)
+- Nâng cấp AI & RAG: [rag-upgrade.md](docs/rag-upgrade.md) · [feature-expansion-v6.md](docs/feature-expansion-v6.md)
+- Mở rộng tính năng: [feature-expansion-v2.md](docs/feature-expansion-v2.md) · [feature-expansion-v3.md](docs/feature-expansion-v3.md) · [feature-expansion-v4.md](docs/feature-expansion-v4.md) · [feature-expansion-v5.md](docs/feature-expansion-v5.md)
+- Triển khai & vận hành: [deployment.md](docs/deployment.md) · [env.md](docs/env.md) · [operations-status.md](docs/operations-status.md) · [security.md](docs/security.md)
+- Ứng dụng di động: [mobile-app.md](docs/mobile-app.md) · [mobile-api-map.md](docs/mobile-api-map.md)
 
-Dự án học tập (đồ án môn học) — xây dựng nhằm mục đích nghiên cứu và trình diễn kỹ thuật.
+---
+
+## Bảo mật & nguyên tắc thiết kế
+
+- **RBAC thực thi tại Backend**: mọi route và mọi tool của Kora AI tự giới hạn phạm vi dữ liệu (`employee` / `manager` / `hr` / `admin`); UI chỉ điều hướng hiển thị.
+- **AI không bao giờ xoá dữ liệu DB**: guard test `tests/test_chat_no_delete.py` quét toàn bộ `chat/`, `people_ai/`, `ai/` và fail nếu có bất kỳ lệnh xoá bản ghi nào.
+- **Bảo vệ bí mật**: khóa API AI chỉ nằm trên server (`server/.env`), không truyền xuống trình duyệt; mật khẩu demo chỉ dùng cho môi trường dev/demo.
+- **Upload an toàn**: kiểm tra allowlist định dạng và giới hạn dung lượng cho CV, tài liệu quy chế và hồ sơ điện tử.

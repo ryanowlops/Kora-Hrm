@@ -28,7 +28,7 @@ const PayrollPieChart = lazy(() =>
   import('../components/ReportsCharts.jsx').then((m) => ({ default: m.PayrollPieChart })),
 );
 
-const CHART_COLORS = ['#274FEA', '#0DB795', '#F59E0B', '#D0D5DD', '#7C8DB0', '#B54708'];
+const CHART_COLORS = ['#18181B', '#0F766E', '#D97706', '#52525B', '#0D9488', '#A1A1AA'];
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
 
@@ -125,15 +125,15 @@ export default function ReportsPage() {
       )}
 
       {loading ? (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {[1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-28" />)}
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+            {[1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-24" />)}
           </div>
-          <Skeleton className="h-80" />
+          <Skeleton className="h-72" />
         </div>
       ) : data ? (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
               label="Tổng nhân viên"
               value={data.headcount?.total ?? 0}
@@ -158,7 +158,7 @@ export default function ReportsPage() {
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <Card>
               <CardHeader title="Nhân sự theo phòng ban" subtitle="Số nhân viên đang làm việc (chưa nghỉ việc)" />
               <CardBody>
@@ -208,7 +208,7 @@ export default function ReportsPage() {
             </Card>
           </div>
 
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <Card>
               <CardHeader title="Chấm công trong tháng" subtitle="Tổng hợp theo bản ghi công ngày" />
               <CardBody>

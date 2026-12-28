@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Pencil, Pin, Trash2 } from 'lucide-react';
 import { useAuth } from '../../../app/AuthContext.jsx';
 import {
   Alert,
@@ -206,42 +207,57 @@ export default function AnnouncementsPage() {
           />
         </Card>
       ) : (
-        <div className="space-y-4">
+        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
           {items.map((item) => {
             const category = CATEGORY_META[item.category] || CATEGORY_META.general;
             return (
-              <Card key={item.id}>
-                <CardBody className="py-4">
-                  <div className="flex flex-wrap items-center gap-2">
+              <Card key={item.id} hover className="flex flex-col">
+                <CardBody className="flex flex-1 flex-col py-3.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <Badge tone={category.tone} dot>
                       {category.label}
                     </Badge>
                     {item.isPinned ? (
-                      <Badge tone="amber" dot>
+                      <Badge tone="amber">
+                        <Pin className="h-3 w-3" />
                         Đã ghim
                       </Badge>
                     ) : null}
-                    <span className="ml-auto text-[13px] tabular-nums text-gray-400">
+                    <span className="ml-auto text-[11.5px] tabular-nums text-zinc-400">
                       {formatDateTime(item.createdAt)}
                     </span>
                   </div>
-                  <h2 className="mt-2.5 text-base font-semibold text-gray-900">{item.title}</h2>
-                  <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-gray-600">
+                  <h2 className="mt-2 text-[14.5px] font-semibold leading-snug text-zinc-950">
+                    {item.title}
+                  </h2>
+                  <p className="mt-1.5 flex-1 whitespace-pre-line text-[13px] leading-relaxed text-zinc-600">
                     {item.content}
                   </p>
-                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-3">
-                    <span className="text-[13px] text-gray-500">
-                      Người đăng: {item.authorName || 'Phòng nhân sự'}
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-zinc-100 pt-2.5">
+                    <span className="truncate text-[11.5px] text-zinc-500">
+                      {item.authorName || 'Phòng nhân sự'}
                     </span>
                     {canWrite ? (
-                      <span className="ml-auto flex gap-2">
-                        <Button variant="secondary" size="sm" onClick={() => openEdit(item)}>
-                          Sửa
-                        </Button>
-                        <Button variant="danger" size="sm" onClick={() => setDeleting(item)}>
-                          Xoá
-                        </Button>
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(item)}
+                          title="Sửa thông báo"
+                          aria-label="Sửa thông báo"
+                          className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-800"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleting(item)}
+                          title="Xoá thông báo"
+                          aria-label="Xoá thông báo"
+                          className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     ) : null}
                   </div>
                 </CardBody>

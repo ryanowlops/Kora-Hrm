@@ -46,6 +46,7 @@ export default function NotificationsPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [markingAll, setMarkingAll] = useState(false);
+  const [filter, setFilter] = useState('all');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -99,13 +100,33 @@ export default function NotificationsPage() {
           unreadCount > 0 ? `Bạn có ${unreadCount} thông báo chưa đọc.` : 'Tất cả thông báo của bạn ở một nơi.'
         }
         actions={
-          <Button
-            variant="secondary"
-            onClick={handleMarkAll}
-            disabled={markingAll || unreadCount === 0}
-          >
-            {markingAll ? 'Đang đánh dấu...' : 'Đánh dấu tất cả đã đọc'}
-          </Button>
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-lg border border-zinc-200/90 bg-zinc-50 p-0.5 text-xs">
+              {[
+                { id: 'all', label: `Tất cả (${items.length})` },
+                { id: 'unread', label: `Chưa đọc (${unreadCount})` },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setFilter(t.id)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    filter === t.id ? 'bg-white text-zinc-950 shadow-card' : 'text-zinc-500 hover:text-zinc-900'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleMarkAll}
+              disabled={markingAll || unreadCount === 0}
+            >
+              {markingAll ? 'Đang đánh dấu...' : 'Đọc tất cả'}
+            </Button>
+          </div>
         }
       />
 
@@ -138,40 +159,40 @@ export default function NotificationsPage() {
         </Card>
       ) : (
         <Card>
-          <ul className="divide-y divide-gray-100">
-            {items.map((item) => (
+          <ul className="divide-y divide-zinc-100">
+            {(filter === 'unread' ? items.filter((n) => !n.isRead) : items).map((item) => (
               <li key={item.id}>
                 <button
                   type="button"
                   onClick={() => handleMarkRead(item)}
-                  className={`flex w-full items-start gap-3 px-5 py-4 text-left transition-colors ${
-                    item.isRead ? 'bg-white hover:bg-gray-50' : 'bg-brand-50/60 hover:bg-brand-50'
+                  className={`flex w-full items-start gap-2.5 px-4 py-3 text-left transition-colors ${
+                    item.isRead ? 'bg-white hover:bg-zinc-50/70' : 'bg-teal-50/40 hover:bg-teal-50/70'
                   }`}
                 >
                   <span
                     aria-hidden="true"
-                    className={`mt-[7px] h-2 w-2 shrink-0 rounded-full ${
-                      item.isRead ? 'bg-transparent' : 'bg-brand-600'
+                    className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                      item.isRead ? 'bg-transparent' : 'bg-teal-600'
                     }`}
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                    <span className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                       <span
-                        className={`text-sm text-gray-900 ${item.isRead ? 'font-medium' : 'font-semibold'}`}
+                        className={`text-[13.5px] text-zinc-950 ${item.isRead ? 'font-medium' : 'font-semibold'}`}
                       >
                         {item.title}
                       </span>
                       {!item.isRead ? (
-                        <Badge tone="blue" dot>
+                        <Badge tone="teal" dot>
                           Mới
                         </Badge>
                       ) : null}
-                      <span className="ml-auto shrink-0 text-[13px] tabular-nums text-gray-400">
+                      <span className="ml-auto shrink-0 text-[11.5px] tabular-nums text-zinc-400">
                         {formatDateTime(item.createdAt)}
                       </span>
                     </span>
                     {item.content ? (
-                      <span className="mt-0.5 block text-sm leading-relaxed text-gray-500">
+                      <span className="mt-0.5 block text-[13px] leading-relaxed text-zinc-500">
                         {item.content}
                       </span>
                     ) : null}

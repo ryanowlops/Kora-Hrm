@@ -119,7 +119,8 @@ class AIProvider(ABC):
     @abstractmethod
     def chat_completion(self, system_prompt: str, user_prompt: str, *,
                         temperature: float | None = None,
-                        json_mode: bool = True) -> str:
+                        json_mode: bool = True,
+                        max_tokens: int | None = None) -> str:
         """Gửi 1 lượt chat, trả về nội dung text của câu trả lời.
 
         `temperature=None` giữ mặc định nghiêm (0.2) cho các tác vụ cấu
@@ -155,7 +156,8 @@ class UnavailableProvider(AIProvider):
 
     def chat_completion(self, system_prompt: str, user_prompt: str, *,
                         temperature: float | None = None,
-                        json_mode: bool = True) -> str:
+                        json_mode: bool = True,
+                        max_tokens: int | None = None) -> str:
         self.ensure_available()
         raise AIUnavailableError("AI chưa được cấu hình.")  # không bao giờ tới đây
 
@@ -223,7 +225,8 @@ class OpenAICompatibleProvider(AIProvider):
 
     def chat_completion(self, system_prompt: str, user_prompt: str, *,
                         temperature: float | None = None,
-                        json_mode: bool = True) -> str:
+                        json_mode: bool = True,
+                        max_tokens: int | None = None) -> str:
         self.ensure_available()
         payload = {
             "model": self.model,
@@ -235,6 +238,8 @@ class OpenAICompatibleProvider(AIProvider):
             # temperature cao hơn để câu trả lời tự nhiên.
             "temperature": 0.2 if temperature is None else temperature,
         }
+        if max_tokens is not None and max_tokens > 0:
+            payload["max_tokens"] = int(max_tokens)
         if json_mode:
             # Ép định dạng JSON ở mức API khi provider hỗ trợ; cv_analysis
             # vẫn validate lại toàn bộ ở phía server, không tin tưởng
@@ -305,11 +310,13 @@ class FallbackProvider(AIProvider):
 
     def chat_completion(self, system_prompt: str, user_prompt: str, *,
                         temperature: float | None = None,
-                        json_mode: bool = True) -> str:
+                        json_mode: bool = True,
+                        max_tokens: int | None = None) -> str:
         try:
             return self.primary.chat_completion(
                 system_prompt, user_prompt,
-                temperature=temperature, json_mode=json_mode)
+                temperature=temperature, json_mode=json_mode,
+                max_tokens=max_tokens)
         except AIError as exc:
             if not self.fallback.is_available:
                 raise
@@ -318,7 +325,8 @@ class FallbackProvider(AIProvider):
                 self.primary.name, exc, self.fallback.name, self.fallback.model)
             return self.fallback.chat_completion(
                 system_prompt, user_prompt,
-                temperature=temperature, json_mode=json_mode)
+                temperature=temperature, json_mode=json_mode,
+                max_tokens=max_tokens)
 
     def create_embeddings(self, inputs) -> list[list[float]]:
         return self.primary.create_embeddings(inputs)

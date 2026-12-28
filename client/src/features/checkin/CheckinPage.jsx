@@ -130,22 +130,24 @@ export default function CheckinPage() {
   return (
     <div className="flex min-h-screen items-start justify-center bg-gray-50 px-4 py-10">
       <div className="w-full max-w-md">
-        <div className="mb-6 flex items-center justify-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#274FEA] text-lg font-bold text-white">
-            H
-          </div>
+        <div className="mb-5 flex items-center justify-center gap-3">
+          <img
+            src="/logo.jpg"
+            alt="Kora"
+            className="h-11 w-11 rounded-xl bg-white object-cover ring-1 ring-zinc-200/80 shadow-card"
+          />
           <div>
-            <p className="text-lg font-semibold leading-tight text-gray-900">HRM AI</p>
-            <p className="text-sm leading-tight text-gray-500">Chấm công QR + GPS</p>
+            <p className="text-lg font-semibold leading-tight text-zinc-950">Kora</p>
+            <p className="text-xs leading-tight text-zinc-500">Chấm công QR + GPS</p>
           </div>
         </div>
 
-        <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl border border-gray-200 bg-white p-1">
+        <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl border border-zinc-200/80 bg-white p-1">
           <button
             type="button"
             onClick={() => setTab('scan')}
-            className={`rounded-lg px-3 py-2 text-sm font-medium ${
-              tab === 'scan' ? 'bg-[#274FEA] text-white' : 'text-gray-600 hover:bg-gray-50'
+            className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+              tab === 'scan' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-50'
             }`}
           >
             Quét QR
@@ -153,8 +155,8 @@ export default function CheckinPage() {
           <button
             type="button"
             onClick={() => setTab('code')}
-            className={`rounded-lg px-3 py-2 text-sm font-medium ${
-              tab === 'code' ? 'bg-[#274FEA] text-white' : 'text-gray-600 hover:bg-gray-50'
+            className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+              tab === 'code' ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-50'
             }`}
           >
             Nhập mã 6 số
@@ -176,7 +178,7 @@ export default function CheckinPage() {
                 </div>
                 <Link
                   to="/"
-                  className="mt-6 inline-block text-sm font-medium text-[#274FEA] hover:underline"
+                  className="mt-5 inline-block text-sm font-medium text-teal-700 hover:underline"
                 >
                   Về trang tổng quan
                 </Link>

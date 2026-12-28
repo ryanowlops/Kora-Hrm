@@ -60,6 +60,7 @@ export async function askChatbot(question) {
     // { type, title, summary, details: [{label, value}], payload }.
     // ask KHÔNG thay đổi dữ liệu; thực thi qua executeChatAction().
     action: payload.action || null,
+    widget: payload.widget || null,
   };
 }
 
@@ -112,6 +113,28 @@ export async function uploadKbDocument({ title, file }) {
   const body = bodyOf(
     await api.post('/kb/documents', form, {
       headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+  );
+  return body?.data ?? body;
+}
+
+/** Cập nhật tài liệu KB tại chỗ trong DB (sửa text trực tiếp hoặc thay file mới). */
+export async function updateKbDocument(documentId, { title, content, file } = {}) {
+  if (file) {
+    const form = new FormData();
+    form.append('file', file);
+    if (title && title.trim()) form.append('title', title.trim());
+    const body = bodyOf(
+      await api.put(`/kb/documents/${documentId}`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      }),
+    );
+    return body?.data ?? body;
+  }
+  const body = bodyOf(
+    await api.put(`/kb/documents/${documentId}`, {
+      ...(title !== undefined ? { title } : {}),
+      ...(content !== undefined ? { content } : {}),
     }),
   );
   return body?.data ?? body;

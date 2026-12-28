@@ -1,24 +1,19 @@
 import { motion, useReducedMotion } from 'motion/react';
 
-// StaggerList + StaggerItem (v4) — danh sách xuất hiện nối tiếp NHẸ theo hợp
-// đồng v4 mục 6: step 25ms/phần tử và CHỈ animate tối đa 6 phần tử đầu
-// (StaggerItem có index >= 6 hiển thị tĩnh ngay) để danh sách dài không bị
-// chậm/khoe hiệu ứng. Cách dùng giữ nguyên v3: <StaggerList> bọc ngoài,
-// mỗi phần tử con là <StaggerItem index={i}>.
-// Tôn trọng prefers-reduced-motion: hiển thị tĩnh.
-const MAX_ANIMATED = 6;
+const MAX_ANIMATED = 8;
 
 const container = {
   hidden: {},
-  show: { transition: { staggerChildren: 0.025 } },
+  show: { transition: { staggerChildren: 0.045, delayChildren: 0.02 } },
 };
 
 const item = {
-  hidden: { opacity: 0, y: 6 },
+  hidden: { opacity: 0, y: 12, scale: 0.985 },
   show: {
     opacity: 1,
     y: 0,
-    transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+    scale: 1,
+    transition: { duration: 0.28, ease: [0.22, 1, 0.36, 1] },
   },
 };
 

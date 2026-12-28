@@ -22,9 +22,9 @@ export default function SkillRadar({ data }) {
         <Radar
           name="Mức kỹ năng"
           dataKey="level"
-          stroke="#274FEA"
-          fill="#274FEA"
-          fillOpacity={0.22}
+          stroke="#0F766E"
+          fill="#0F766E"
+          fillOpacity={0.2}
           isAnimationActive
           animationDuration={400}
         />

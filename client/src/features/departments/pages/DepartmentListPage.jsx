@@ -391,10 +391,10 @@ export default function DepartmentListPage() {
         </Card>
       ) : (
         <>
-          <StaggerList className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+          <StaggerList className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
             {departments.map((dept, i) => (
               <StaggerItem key={dept.id} index={i} className="h-full">
-              <Card className="flex h-full flex-col p-5">
+              <Card className="flex h-full flex-col p-4">
                 <div className="flex items-start justify-between gap-2">
                   <h2 className="min-w-0 truncate text-base font-semibold text-gray-900">{dept.name}</h2>
                   {canWrite && (
@@ -446,7 +446,7 @@ export default function DepartmentListPage() {
             ))}
           </StaggerList>
 
-          <Card className="mt-6">
+          <Card className="mt-4">
             <CardHeader
               title="Danh sách chức vụ"
               subtitle={`${positions.length} chức vụ thuộc ${departments.length} phòng ban`}

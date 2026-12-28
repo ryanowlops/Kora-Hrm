@@ -1,0 +1,854 @@
+"""Mở rộng tầng tool tra cứu dữ liệu thật cho Kora AI (chỉ ĐỌC, tuyệt đối không xoá).
+
+Mọi hàm nhận (user, **kwargs) và tự ép phạm vi RBAC theo role:
+- employee: chỉ dữ liệu cá nhân (và dữ liệu công khai toàn công ty như sinh nhật, BXH).
+- manager: nhân sự trong phòng ban/nhóm mình quản lý + chính mình.
+- hr / admin: toàn công ty.
+"""
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+from sqlalchemy import func
+from sqlalchemy.orm import joinedload, selectinload
+
+from app.extensions import db
+from app.models import (
+    Asset,
+    AssetAssignment,
+    Contract,
+    Course,
+    CourseEnrollment,
+    Department,
+    Employee,
+    Objective,
+    PayrollItem,
+    PayrollPeriod,
+    PerformanceCycle,
+    PerformanceReview,
+    Reward,
+    ShiftAssignment,
+    ShiftDefinition,
+)
+
+
+def _helpers():
+    from app.blueprints.chat import tools as base
+    return base
+
+
+# ---------------------------------------------------------------------------
+# 1. Rủi ro nghỉ việc (Attrition Risk — gọi thẳng people_ai.services)
+# ---------------------------------------------------------------------------
+
+def tool_attrition_risk(user, **_args) -> tuple[str, dict | None]:
+    base = _helpers()
+    role = getattr(user, "role", "employee")
+    if role not in ("admin", "hr", "manager"):
+        return (
+            "Phân tích rủi ro nghỉ việc chỉ dành cho Trưởng phòng, phòng HR và Quản trị viên. "
+            "Bạn có thể hỏi về phép năm, chấm công, khóa học hoặc điểm thưởng của mình nhé.",
+            None,
+        )
+    from app.blueprints.people_ai import services as people_ai_services
+
+    result = people_ai_services.get_attrition_risk(user)
+    summary = result.get("summary") or {}
+    items = result.get("items") or []
+    high = summary.get("high", 0)
+    medium = summary.get("medium", 0)
+    low = summary.get("low", 0)
+    total = high + medium + low
+    scope_label = "phòng ban quản lý" if role == "manager" else "toàn công ty"
+
+    lines = [
+        f"**Phân tích rủi ro nghỉ việc ({scope_label}) — cửa sổ {result.get('window_days', 60)} ngày**",
+        f"- **Nguy cơ cao:** {high} nhân sự · **Trung bình:** {medium} · **Thấp:** {low} (tổng {total} người)",
+    ]
+    top_risk = [it for it in items if it.get("level") in ("high", "medium")][:5]
+    if top_risk:
+        lines.append("- **Nhân sự cần lưu ý:**")
+        for it in top_risk:
+            emp = it.get("employee") or {}
+            name = emp.get("full_name") or "—"
+            dept = emp.get("department_name") or "—"
+            score = it.get("score", 0)
+            level_vi = "Cao" if it.get("level") == "high" else "Trung bình"
+            factor = (it.get("factors") or ["Tín hiệu tổng hợp"])[0]
+            lines.append(f"  - {name} ({dept}) — **{score} điểm ({level_vi})**: {factor}")
+    else:
+        lines.append("- Không ghi nhận nhân sự nào ở mức nguy cơ trung bình/cao.")
+
+    bars = [
+        {"label": "Nguy cơ cao", "value": f"{high} NV", "pct": round(high * 100 / total) if total else 0},
+        {"label": "Trung bình", "value": f"{medium} NV", "pct": round(medium * 100 / total) if total else 0},
+        {"label": "Thấp / Ổn định", "value": f"{low} NV", "pct": round(low * 100 / total) if total else 0},
+    ]
+    table_rows = [
+        [
+            (it.get("employee") or {}).get("code") or "—",
+            (it.get("employee") or {}).get("full_name") or "—",
+            f"{it.get('score', 0)}/100",
+            "Cao" if it.get("level") == "high" else "Trung bình",
+        ]
+        for it in top_risk
+    ]
+    widget = {
+        "kind": "analytics",
+        "title": f"Rủi ro nghỉ việc ({scope_label})",
+        "subtitle": f"Phân tích {result.get('window_days', 60)} ngày gần nhất",
+        "metrics": [
+            {"label": "Nguy cơ cao", "value": str(high), "sub": "Cần HR/Manager trao đổi"},
+            {"label": "Trung bình", "value": str(medium), "sub": "Cần theo dõi thêm"},
+            {"label": "Ổn định (Thấp)", "value": str(low), "sub": f"Trên tổng {total} nhân sự"},
+            {"label": "Tỷ lệ an toàn", "value": f"{round(low * 100 / total) if total else 0}%", "sub": "Mức rủi ro thấp"},
+        ],
+        "barsTitle": "Phân bổ mức độ rủi ro",
+        "bars": bars,
+        "tableTitle": "Top nhân sự cần chú ý" if table_rows else None,
+        "table": {
+            "columns": ["Mã NV", "Nhân viên", "Điểm rủi ro", "Mức"],
+            "rows": table_rows,
+        } if table_rows else None,
+        "link": {"label": "Mở trang Rủi ro nghỉ việc", "to": "/attrition-risk"},
+    }
+    return "\n".join(lines), widget
+
+
+# ---------------------------------------------------------------------------
+# 2. Hợp đồng sắp hết hạn (Expiring Contracts)
+# ---------------------------------------------------------------------------
+
+def tool_expiring_contracts(user, **_args) -> tuple[str, dict | None]:
+    base = _helpers()
+    role = getattr(user, "role", "employee")
+    today = base._today()
+
+    if role == "employee":
+        me = base._employee_of(user)
+        if me is None:
+            return base._NO_PROFILE_TEXT, None
+        contracts = (
+            Contract.query
+            .filter_by(employee_id=me.id, status=Contract.STATUS_ACTIVE)
+            .order_by(Contract.start_date.desc())
+            .all()
+        )
+        if not contracts:
+            return "Hiện bạn chưa có hợp đồng lao động đang hiệu lực nào trong hệ thống.", None
+        c = contracts[0]
+        if c.end_date is None:
+            return (
+                f"Hợp đồng hiện tại của bạn ({c.contract_type or 'Không xác định thời hạn'}) "
+                f"có hiệu lực từ {base._fmt_date(c.start_date)}, không thời hạn.",
+                None,
+            )
+        days_left = (c.end_date - today).days
+        status_note = f"còn {days_left} ngày" if days_left >= 0 else f"đã quá hạn {-days_left} ngày"
+        return (
+            f"Hợp đồng hiện tại của bạn ({c.contract_type or 'HĐLĐ'}): hiệu lực "
+            f"{base._fmt_date(c.start_date)} – {base._fmt_date(c.end_date)} ({status_note}).",
+            None,
+        )
+
+    emp_ids, _, scope_label = base._scoped_employee_ids(user)
+    soon = today + timedelta(days=60)
+    q = (
+        Contract.query
+        .options(joinedload(Contract.employee).joinedload(Employee.department))
+        .filter(
+            Contract.status == Contract.STATUS_ACTIVE,
+            Contract.end_date.isnot(None),
+            Contract.end_date <= soon,
+        )
+    )
+    if emp_ids is not None:
+        q = q.filter(Contract.employee_id.in_(emp_ids)) if emp_ids else q.filter(False)
+    rows = q.order_by(Contract.end_date.asc()).all()
+
+    overdue = [c for c in rows if c.end_date < today]
+    in_30 = [c for c in rows if today <= c.end_date <= today + timedelta(days=30)]
+    in_60 = [c for c in rows if today + timedelta(days=30) < c.end_date <= soon]
+
+    if not rows:
+        return f"Trong 60 ngày tới không có hợp đồng nào sắp hết hạn ({scope_label}).", None
+
+    lines = [
+        f"**Hợp đồng sắp hết hạn / quá hạn ({scope_label}) — cửa sổ 60 ngày**",
+        f"- **Quá hạn:** {len(overdue)} · **Trong 30 ngày:** {len(in_30)} · **31–60 ngày:** {len(in_60)}",
+    ]
+    for c in rows[:8]:
+        emp_name = c.employee.full_name if c.employee else f"NV#{c.employee_id}"
+        days = (c.end_date - today).days
+        badge = f"quá hạn {-days} ngày" if days < 0 else f"còn {days} ngày"
+        lines.append(f"- {emp_name} ({c.contract_type or 'HĐLĐ'}) — hết hạn {base._fmt_date(c.end_date)} ({badge})")
+
+    table_rows = [
+        [
+            c.employee.code if c.employee else "—",
+            c.employee.full_name if c.employee else "—",
+            c.contract_type or "HĐLĐ",
+            base._fmt_date(c.end_date),
+        ]
+        for c in rows[:6]
+    ]
+    widget = {
+        "kind": "analytics",
+        "title": f"Hợp đồng sắp hết hạn ({scope_label})",
+        "subtitle": f"Kiểm tra đến {base._fmt_date(soon)}",
+        "metrics": [
+            {"label": "Tổng cần xử lý", "value": str(len(rows)), "sub": "Trong 60 ngày tới"},
+            {"label": "Trong 30 ngày", "value": str(len(in_30)), "sub": "Ưu tiên gia hạn"},
+            {"label": "Đã quá hạn", "value": str(len(overdue)), "sub": "Cần rà soát ngay"},
+            {"label": "31–60 ngày", "value": str(len(in_60)), "sub": "Chuẩn bị kế hoạch"},
+        ],
+        "tableTitle": f"Danh sách gần nhất ({len(table_rows)}/{len(rows)})",
+        "table": {
+            "columns": ["Mã NV", "Nhân viên", "Loại HĐ", "Ngày hết hạn"],
+            "rows": table_rows,
+        },
+        "link": {"label": "Mở Hồ sơ & Hợp đồng", "to": "/documents"},
+    }
+    return "\n".join(lines), widget
+
+
+# ---------------------------------------------------------------------------
+# 3. Tra cứu hồ sơ nhân viên (Employee Lookup — RBAC nghiêm ngặt)
+# ---------------------------------------------------------------------------
+
+def tool_employee_lookup(user, question: str = "", **_args) -> tuple[str, dict | None]:
+    base = _helpers()
+    role = getattr(user, "role", "employee")
+    me = base._employee_of(user)
+    folded = base._fold(question)
+    q_low = (question or "").lower()
+
+    # Nhân viên hỏi hồ sơ của mình hoặc của người khác
+    if role == "employee":
+        if me is None:
+            return base._NO_PROFILE_TEXT, None
+        # Nếu nhắc mã/tên người khác -> từ chối rõ ràng
+        other_rows = (
+            Employee.query
+            .with_entities(Employee.id, Employee.code, Employee.full_name)
+            .filter(Employee.id != me.id)
+            .all()
+        )
+        for _id, code, full_name in other_rows:
+            c_low = (code or "").strip().lower()
+            f_fold = base._fold(full_name or "")
+            if (c_low and c_low in q_low) or (f_fold and f_fold in folded):
+                return (
+                    "Vì bảo mật thông tin nội bộ, bạn chỉ tra cứu được hồ sơ chi tiết của chính mình. "
+                    "Để xem cơ cấu phòng ban, bạn hãy mở trang Sơ đồ tổ chức nhé.",
+                    None,
+                )
+        dept_name = me.department.name if me.department else "Chưa phân bổ"
+        pos_title = me.position.title if me.position else "—"
+        lines = [
+            f"**Hồ sơ nhân viên của bạn — {me.full_name} ({me.code})**",
+            f"- **Phòng ban:** {dept_name} · **Chức vụ:** {pos_title}",
+            f"- **Email:** {me.email or '—'} · **SĐT:** {me.phone or '—'}",
+            f"- **Ngày vào làm:** {base._fmt_date(me.start_date) if me.start_date else '—'} · **Trạng thái:** {me.status}",
+        ]
+        return "\n".join(lines), None
+
+    # Manager / HR / Admin
+    emp_ids, _, scope_label = base._scoped_employee_ids(user)
+    pool_q = Employee.query.options(
+        joinedload(Employee.department),
+        joinedload(Employee.position),
+    )
+    if emp_ids is not None:
+        ids = set(emp_ids)
+        if me is not None:
+            ids.add(me.id)
+        pool_q = pool_q.filter(Employee.id.in_(sorted(ids) or [-1]))
+    pool = pool_q.order_by(Employee.id.asc()).all()
+
+    matches = []
+    for emp in pool:
+        code = (emp.code or "").strip().lower()
+        full = base._fold(emp.full_name or "")
+        if (code and code in q_low) or (full and full in folded):
+            matches.append(emp)
+
+    # Nếu không khớp họ tên đầy đủ, thử khớp phòng ban được nhắc trong câu hỏi
+    if not matches:
+        depts = Department.query.all()
+        for d in depts:
+            if d.name and base._fold(d.name) in folded:
+                matches = [e for e in pool if e.department_id == d.id and e.status != Employee.STATUS_RESIGNED]
+                if matches:
+                    rows_tbl = [
+                        [e.code or "—", e.full_name, e.position.title if e.position else "—", e.email or "—"]
+                        for e in matches[:8]
+                    ]
+                    widget = {
+                        "kind": "analytics",
+                        "title": f"Nhân sự phòng {d.name}",
+                        "subtitle": f"{len(matches)} nhân viên đang làm việc",
+                        "table": {
+                            "columns": ["Mã NV", "Họ tên", "Chức vụ", "Email"],
+                            "rows": rows_tbl,
+                        },
+                        "link": {"label": "Mở danh sách nhân viên", "to": "/employees"},
+                    }
+                    text = f"**Phòng {d.name}** hiện có **{len(matches)} nhân viên** đang làm việc ({scope_label})."
+                    return text, widget
+
+    if not matches:
+        # Kiểm tra nếu manager hỏi nhân viên ngoài phạm vi
+        if role == "manager":
+            pool_id_set = {e.id for e in pool}
+            outside = (
+                Employee.query
+                .with_entities(Employee.id, Employee.code, Employee.full_name)
+                .filter(~Employee.id.in_(pool_id_set or [-1]))
+                .all()
+            )
+            for _id, code, full_name in outside:
+                c_low = (code or "").strip().lower()
+                f_fold = base._fold(full_name or "")
+                if (c_low and c_low in q_low) or (f_fold and f_fold in folded):
+                    return "Bạn chỉ có quyền tra cứu hồ sơ nhân viên trong phòng ban/nhóm bạn quản lý.", None
+        return (
+            "Mình chưa tìm thấy nhân viên khớp trong phạm vi của bạn. "
+            "Bạn hãy nhập rõ **mã NV** (vd: `NV0001`), **họ tên đầy đủ**, hoặc **tên phòng ban** nhé.",
+            None,
+        )
+
+    emp = matches[0]
+    dept_name = emp.department.name if emp.department else "Chưa phân bổ"
+    pos_title = emp.position.title if emp.position else "—"
+    lines = [
+        f"**Hồ sơ nhân viên: {emp.full_name} ({emp.code})**",
+        f"- **Phòng ban:** {dept_name} · **Chức vụ:** {pos_title}",
+        f"- **Email:** {emp.email or '—'} · **SĐT:** {emp.phone or '—'}",
+        f"- **Ngày vào làm:** {base._fmt_date(emp.start_date) if emp.start_date else '—'} · **Trạng thái:** {emp.status}",
+    ]
+    widget = {
+        "kind": "analytics",
+        "title": f"{emp.full_name} ({emp.code})",
+        "subtitle": f"{pos_title} · {dept_name}",
+        "metrics": [
+            {"label": "Phòng ban", "value": dept_name, "sub": pos_title},
+            {"label": "Trạng thái", "value": "Đang làm việc" if emp.status == "active" else (emp.status or "—"), "sub": f"Vào làm {base._fmt_date(emp.start_date) if emp.start_date else '—'}"},
+        ],
+        "link": {"label": "Xem chi tiết hồ sơ", "to": f"/employees/{emp.id}"},
+    }
+    return "\n".join(lines), widget
+
+
+# ---------------------------------------------------------------------------
+# 4. Tài sản / Thiết bị công ty (Assets Overview)
+# ---------------------------------------------------------------------------
+
+def tool_assets_overview(user, **_args) -> tuple[str, dict | None]:
+    base = _helpers()
+    role = getattr(user, "role", "employee")
+    me = base._employee_of(user)
+
+    if role == "employee":
+        if me is None:
+            return base._NO_PROFILE_TEXT, None
+        assigns = (
+            AssetAssignment.query
+            .options(joinedload(AssetAssignment.asset))
+            .filter(
+                AssetAssignment.employee_id == me.id,
+                AssetAssignment.returned_at.is_(None),
+            )
+            .all()
+        )
+        if not assigns:
+            return "Hiện bạn chưa được cấp phát tài sản/thiết bị nào từ công ty.", None
+        lines = [f"Bạn hiện đang giữ **{len(assigns)} tài sản/thiết bị**:"]
+        rows_tbl = []
+        for a in assigns:
+            asset = a.asset
+            name = asset.name if asset else f"TS#{a.asset_id}"
+            code = asset.code if asset else "—"
+            cat = asset.category if asset else "—"
+            lines.append(f"- **{name}** ({code}) — loại: {cat}")
+            asg_d = a.assigned_at.date() if hasattr(a.assigned_at, "date") else a.assigned_at
+            rows_tbl.append([code, name, cat, base._fmt_date(asg_d) if asg_d else "—"])
+        widget = {
+            "kind": "analytics",
+            "title": "Tài sản được cấp phát cho bạn",
+            "subtitle": f"Đang sử dụng {len(assigns)} thiết bị",
+            "table": {
+                "columns": ["Mã TS", "Tên thiết bị", "Danh mục", "Ngày cấp"],
+                "rows": rows_tbl[:6],
+            },
+            "link": {"label": "Mở trang Tài sản", "to": "/assets"},
+        }
+        return "\n".join(lines), widget
+
+    # Admin / HR / Manager
+    status_rows = db.session.query(Asset.status, func.count(Asset.id)).group_by(Asset.status).all()
+    status_map = dict(status_rows)
+    total = sum(status_map.values())
+    if total == 0:
+        return "Hệ thống chưa có dữ liệu tài sản/thiết bị nào.", None
+
+    assigned_cnt = status_map.get("assigned", 0)
+    avail_cnt = status_map.get("available", 0)
+    maint_cnt = status_map.get("maintenance", 0) + status_map.get("broken", 0)
+
+    lines = [
+        f"**Thống kê tài sản & thiết bị công ty ({total} thiết bị)**",
+        f"- **Đang cấp phát:** {assigned_cnt} · **Sẵn sàng trong kho:** {avail_cnt} · **Bảo trì / khác:** {total - assigned_cnt - avail_cnt}",
+    ]
+    bars = [
+        {"label": "Đang cấp phát", "value": str(assigned_cnt), "pct": round(assigned_cnt * 100 / total)},
+        {"label": "Sẵn sàng", "value": str(avail_cnt), "pct": round(avail_cnt * 100 / total)},
+        {"label": "Bảo trì / khác", "value": str(max(0, total - assigned_cnt - avail_cnt)), "pct": round(max(0, total - assigned_cnt - avail_cnt) * 100 / total)},
+    ]
+    widget = {
+        "kind": "analytics",
+        "title": "Thống kê tài sản & thiết bị",
+        "subtitle": f"Tổng {total} tài sản quản lý",
+        "metrics": [
+            {"label": "Tổng tài sản", "value": str(total), "sub": "Toàn bộ danh mục"},
+            {"label": "Đang cấp phát", "value": str(assigned_cnt), "sub": f"{round(assigned_cnt * 100 / total)}% đang sử dụng"},
+            {"label": "Sẵn sàng cấp", "value": str(avail_cnt), "sub": "Có thể giao ngay"},
+            {"label": "Bảo trì / Hỏng", "value": str(maint_cnt), "sub": "Cần kiểm tra"},
+        ],
+        "barsTitle": "Trạng thái sử dụng tài sản",
+        "bars": bars,
+        "link": {"label": "Mở quản lý Tài sản", "to": "/assets"},
+    }
+    return "\n".join(lines), widget
+
+
+# ---------------------------------------------------------------------------
+# 5. Đào tạo & Khóa học (Training Overview)
+# ---------------------------------------------------------------------------
+
+def tool_training_overview(user, **_args) -> tuple[str, dict | None]:
+    base = _helpers()
+    role = getattr(user, "role", "employee")
+    me = base._employee_of(user)
+
+    if role == "employee":
+        if me is None:
+            return base._NO_PROFILE_TEXT, None
+        enrolls = (
+            CourseEnrollment.query
+            .options(joinedload(CourseEnrollment.course))
+            .filter_by(employee_id=me.id)
+            .all()
+        )
+        if not enrolls:
+            active_courses = Course.query.filter_by(is_active=True).count()
+            return f"Bạn chưa đăng ký khóa học nào. Hiện công ty có **{active_courses} khóa đào tạo** đang mở tại trang Đào tạo.", None
+        done = sum(1 for e in enrolls if e.status == "completed")
+        avg_prog = round(sum(float(e.progress or 0) for e in enrolls) / len(enrolls))
+        lines = [
+            f"**Khóa học của bạn:** {len(enrolls)} khóa ({done} đã hoàn thành, tiến độ TB {avg_prog}%)",
+        ]
+        rows_tbl = []
+        for e in enrolls[:6]:
+            title = e.course.title if e.course else f"Khóa #{e.course_id}"
+            status_vi = {"completed": "Hoàn thành", "in_progress": "Đang học", "enrolled": "Đã ghi danh"}.get(e.status, e.status)
+            lines.append(f"- {title}: **{int(e.progress or 0)}%** ({status_vi})")
+            rows_tbl.append([title, f"{int(e.progress or 0)}%", status_vi])
+        widget = {
+            "kind": "analytics",
+            "title": "Đào tạo & Khóa học của bạn",
+            "subtitle": f"Tiến độ trung bình {avg_prog}%",
+            "metrics": [
+                {"label": "Khóa đã ghi danh", "value": str(len(enrolls)), "sub": f"{done} hoàn thành"},
+                {"label": "Tiến độ TB", "value": f"{avg_prog}%", "sub": "Tổng hợp các khóa"},
+            ],
+            "table": {"columns": ["Khóa học", "Tiến độ", "Trạng thái"], "rows": rows_tbl},
+            "link": {"label": "Mở trang Đào tạo", "to": "/training"},
+        }
+        return "\n".join(lines), widget
+
+    emp_ids, _, scope_label = base._scoped_employee_ids(user)
+    eq = CourseEnrollment.query
+    if emp_ids is not None:
+        eq = eq.filter(CourseEnrollment.employee_id.in_(emp_ids)) if emp_ids else eq.filter(False)
+    enrolls = eq.all()
+    total_courses = Course.query.filter_by(is_active=True).count()
+    total_e = len(enrolls)
+    completed = sum(1 for e in enrolls if e.status == "completed")
+    in_prog = sum(1 for e in enrolls if e.status == "in_progress")
+    rate = round(completed * 100 / total_e) if total_e else 0
+
+    lines = [
+        f"**Thống kê đào tạo ({scope_label})**",
+        f"- **Khóa học đang mở:** {total_courses} khóa",
+        f"- **Lượt ghi danh:** {total_e} lượt · **Hoàn thành:** {completed} ({rate}%) · **Đang học:** {in_prog}",
+    ]
+    widget = {
+        "kind": "analytics",
+        "title": f"Thống kê đào tạo ({scope_label})",
+        "subtitle": f"{total_courses} khóa học đang hoạt động",
+        "metrics": [
+            {"label": "Khóa đang mở", "value": str(total_courses), "sub": "Danh mục đào tạo"},
+            {"label": "Lượt ghi danh", "value": str(total_e), "sub": f"{in_prog} đang học"},
+            {"label": "Đã hoàn thành", "value": str(completed), "sub": f"Tỷ lệ {rate}%"},
+            {"label": "Chưa hoàn thành", "value": str(total_e - completed), "sub": "Cần nhắc tiến độ"},
+        ],
+        "barsTitle": "Tiến độ đào tạo",
+        "bars": [
+            {"label": "Hoàn thành", "value": str(completed), "pct": rate},
+            {"label": "Đang học", "value": str(in_prog), "pct": round(in_prog * 100 / total_e) if total_e else 0},
+            {"label": "Mới ghi danh", "value": str(max(0, total_e - completed - in_prog)), "pct": round(max(0, total_e - completed - in_prog) * 100 / total_e) if total_e else 0},
+        ],
+        "link": {"label": "Mở quản lý Đào tạo", "to": "/training"},
+    }
+    return "\n".join(lines), widget
+
+
+# ---------------------------------------------------------------------------
+# 6. Hiệu suất & OKR (Performance Overview)
+# ---------------------------------------------------------------------------
+
+def tool_performance_overview(user, **_args) -> tuple[str, dict | None]:
+    base = _helpers()
+    role = getattr(user, "role", "employee")
+    me = base._employee_of(user)
+
+    cycle = PerformanceCycle.query.order_by(PerformanceCycle.end_date.desc()).first()
+    cycle_name = cycle.name if cycle else "Chưa có kỳ đánh giá"
+
+    if role == "employee":
+        if me is None:
+            return base._NO_PROFILE_TEXT, None
+        objs = Objective.query.filter_by(employee_id=me.id).order_by(Objective.id.desc()).limit(5).all()
+        reviews = (
+            PerformanceReview.query
+            .filter_by(employee_id=me.id)
+            .filter(PerformanceReview.score.isnot(None))
+            .order_by(PerformanceReview.id.desc())
+            .limit(3)
+            .all()
+        )
+        latest_score = f"{reviews[0].score:.1f}/100" if reviews else "Chưa có điểm"
+        lines = [
+            f"**Hiệu suất & OKR của bạn** (kỳ gần nhất: {cycle_name})",
+            f"- **Mục tiêu (OKR):** {len(objs)} mục tiêu · **Điểm đánh giá gần nhất:** {latest_score}",
+        ]
+        for o in objs:
+            lines.append(f"  - {o.title} (trạng thái: {o.status})")
+        widget = {
+            "kind": "analytics",
+            "title": "OKR & Đánh giá của bạn",
+            "subtitle": cycle_name,
+            "metrics": [
+                {"label": "Mục tiêu OKR", "value": str(len(objs)), "sub": "Đang theo dõi"},
+                {"label": "Điểm gần nhất", "value": latest_score, "sub": "Thang điểm 100"},
+            ],
+            "link": {"label": "Mở trang Đánh giá", "to": "/performance"},
+        }
+        return "\n".join(lines), widget
+
+    emp_ids, _, scope_label = base._scoped_employee_ids(user)
+    obj_q = Objective.query
+    rev_q = PerformanceReview.query.filter(PerformanceReview.score.isnot(None))
+    if cycle:
+        obj_q = obj_q.filter_by(cycle_id=cycle.id)
+        rev_q = rev_q.filter_by(cycle_id=cycle.id)
+    if emp_ids is not None:
+        obj_q = obj_q.filter(Objective.employee_id.in_(emp_ids)) if emp_ids else obj_q.filter(False)
+        rev_q = rev_q.filter(PerformanceReview.employee_id.in_(emp_ids)) if emp_ids else rev_q.filter(False)
+    objs = obj_q.all()
+    revs = rev_q.all()
+    avg_score = round(sum(float(r.score) for r in revs) / len(revs), 1) if revs else 0.0
+    completed_objs = sum(1 for o in objs if o.status == "completed")
+
+    lines = [
+        f"**Tổng quan hiệu suất & OKR ({scope_label}) — {cycle_name}**",
+        f"- **Tổng OKR:** {len(objs)} mục tiêu ({completed_objs} hoàn thành)",
+        f"- **Bài đánh giá đã chấm:** {len(revs)} · **Điểm trung bình:** {avg_score}/100",
+    ]
+    widget = {
+        "kind": "analytics",
+        "title": f"Hiệu suất & OKR ({scope_label})",
+        "subtitle": cycle_name,
+        "metrics": [
+            {"label": "Tổng OKR", "value": str(len(objs)), "sub": f"{completed_objs} hoàn thành"},
+            {"label": "Điểm TB kỳ", "value": f"{avg_score}/100" if revs else "—", "sub": f"{len(revs)} bài đánh giá"},
+        ],
+        "link": {"label": "Mở trang KPI & OKR", "to": "/performance"},
+    }
+    return "\n".join(lines), widget
+
+
+# ---------------------------------------------------------------------------
+# 7. Điểm thưởng & Bảng xếp hạng (Rewards & Leaderboard — mọi role)
+# ---------------------------------------------------------------------------
+
+def tool_rewards_leaderboard(user, **_args) -> tuple[str, dict | None]:
+    base = _helpers()
+    from app.blueprints.gamification import services as gam_services
+
+    me = base._employee_of(user)
+    my_pts = None
+    if me is not None:
+        try:
+            my_pts = gam_services.my_points(user)
+        except Exception:
+            my_pts = None
+    leaders = gam_services.leaderboard(limit=5)
+    active_rewards = Reward.query.filter_by(is_active=True).count()
+
+    lines = ["**Điểm thưởng & Bảng xếp hạng Kora**"]
+    if my_pts is not None:
+        lines.append(
+            f"- **Điểm của bạn:** hiện có **{my_pts.get('balance', 0)} điểm** "
+            f"(tổng tích lũy {my_pts.get('total_earned', 0)} điểm)"
+        )
+    lines.append(f"- **Quà đổi thưởng đang mở:** {active_rewards} phần quà")
+    if leaders:
+        lines.append("- **Top 5 bảng xếp hạng:**")
+        for idx, row in enumerate(leaders, 1):
+            lines.append(f"  {idx}. {row.get('full_name', '—')} — **{row.get('total_earned', 0)} điểm**")
+
+    table_rows = [
+        [f"#{idx}", row.get("full_name", "—"), row.get("department_name") or "—", f"{row.get('total_earned', 0)} đ"]
+        for idx, row in enumerate(leaders, 1)
+    ]
+    metrics = [
+        {"label": "Điểm hiện có", "value": str(my_pts.get("balance", 0)) if my_pts else "—", "sub": f"Tích lũy {my_pts.get('total_earned', 0)}" if my_pts else "Chưa gắn hồ sơ"},
+        {"label": "Quà đổi thưởng", "value": str(active_rewards), "sub": "Đang sẵn sàng đổi"},
+    ]
+    widget = {
+        "kind": "analytics",
+        "title": "Điểm thưởng & Bảng xếp hạng",
+        "subtitle": "Cập nhật trực tiếp từ hệ thống gamification",
+        "metrics": metrics,
+        "tableTitle": "Top 5 dẫn đầu" if table_rows else None,
+        "table": {"columns": ["Hạng", "Nhân viên", "Phòng ban", "Tích lũy"], "rows": table_rows} if table_rows else None,
+        "link": {"label": "Mở Cửa hàng điểm thưởng", "to": "/rewards"},
+    }
+    return "\n".join(lines), widget
+
+
+# ---------------------------------------------------------------------------
+# 8. Sinh nhật & Nhân viên mới tháng này (mọi role)
+# ---------------------------------------------------------------------------
+
+def tool_birthdays_milestones(user, **_args) -> tuple[str, dict | None]:
+    base = _helpers()
+    today = base._today()
+    emps = (
+        Employee.query
+        .options(joinedload(Employee.department))
+        .filter(Employee.status != Employee.STATUS_RESIGNED)
+        .all()
+    )
+    birthdays = sorted(
+        [e for e in emps if e.date_of_birth and e.date_of_birth.month == today.month],
+        key=lambda e: e.date_of_birth.day,
+    )
+    joiners = sorted(
+        [e for e in emps if e.start_date and e.start_date.month == today.month and e.start_date.year == today.year],
+        key=lambda e: e.start_date,
+    )
+
+    lines = [
+        f"**Cột mốc tháng {today.month:02d}/{today.year}**",
+        f"- **Sinh nhật tháng này:** {len(birthdays)} đồng nghiệp",
+    ]
+    for e in birthdays[:8]:
+        dept = f" ({e.department.name})" if e.department else ""
+        lines.append(f"  - {e.date_of_birth.day:02d}/{today.month:02d}: {e.full_name}{dept}")
+    lines.append(f"- **Nhân viên mới gia nhập tháng này:** {len(joiners)} người")
+    for e in joiners[:5]:
+        lines.append(f"  - {base._fmt_date(e.start_date)}: {e.full_name}")
+
+    rows_tbl = [
+        [
+            f"{e.date_of_birth.day:02d}/{today.month:02d}",
+            e.full_name,
+            e.department.name if e.department else "—",
+            "Sinh nhật",
+        ]
+        for e in birthdays[:6]
+    ]
+    widget = {
+        "kind": "analytics",
+        "title": f"Cột mốc tháng {today.month:02d}/{today.year}",
+        "subtitle": f"{len(birthdays)} sinh nhật · {len(joiners)} nhân sự mới",
+        "metrics": [
+            {"label": "Sinh nhật tháng", "value": str(len(birthdays)), "sub": f"Tháng {today.month}/{today.year}"},
+            {"label": "Nhân viên mới", "value": str(len(joiners)), "sub": "Gia nhập trong tháng"},
+        ],
+        "tableTitle": "Danh sách sinh nhật" if rows_tbl else None,
+        "table": {"columns": ["Ngày", "Nhân viên", "Phòng ban", "Sự kiện"], "rows": rows_tbl} if rows_tbl else None,
+        "link": {"label": "Xem Sơ đồ tổ chức", "to": "/org-chart"},
+    }
+    return "\n".join(lines), widget
+
+
+# ---------------------------------------------------------------------------
+# 9. Lịch ca làm việc của tôi (My Shift Schedule)
+# ---------------------------------------------------------------------------
+
+def tool_my_schedule(user, **_args) -> tuple[str, dict | None]:
+    base = _helpers()
+    me = base._employee_of(user)
+    if me is None:
+        return base._NO_PROFILE_TEXT, None
+    today = base._today()
+    week_start = today - timedelta(days=today.weekday())
+    week_end = week_start + timedelta(days=6)
+    assigns = (
+        ShiftAssignment.query
+        .options(joinedload(ShiftAssignment.shift))
+        .filter(
+            ShiftAssignment.employee_id == me.id,
+            ShiftAssignment.work_date >= week_start,
+            ShiftAssignment.work_date <= week_end,
+        )
+        .order_by(ShiftAssignment.work_date.asc())
+        .all()
+    )
+    if not assigns:
+        return (
+            f"Tuần này ({base._fmt_date(week_start)} – {base._fmt_date(week_end)}) "
+            "bạn chưa được phân ca riêng — áp dụng giờ hành chính mặc định của công ty.",
+            None,
+        )
+    lines = [f"**Lịch ca của bạn tuần {base._fmt_date(week_start)} – {base._fmt_date(week_end)}:**"]
+    rows_tbl = []
+    for a in assigns:
+        sh = a.shift
+        sh_name = sh.name if sh else f"Ca #{a.shift_id}"
+        time_range = f"{sh.start_time.strftime('%H:%M')}–{sh.end_time.strftime('%H:%M')}" if sh and sh.start_time and sh.end_time else "—"
+        lines.append(f"- {base._fmt_date(a.work_date)}: **{sh_name}** ({time_range})")
+        rows_tbl.append([base._fmt_date(a.work_date), sh_name, time_range])
+    widget = {
+        "kind": "analytics",
+        "title": "Lịch ca làm việc tuần này",
+        "subtitle": f"{base._fmt_date(week_start)} – {base._fmt_date(week_end)}",
+        "table": {"columns": ["Ngày", "Ca làm", "Khung giờ"], "rows": rows_tbl},
+        "link": {"label": "Mở trang Ca làm việc", "to": "/shifts"},
+    }
+    return "\n".join(lines), widget
+
+
+# ---------------------------------------------------------------------------
+# 10. Trợ giúp năng lực Kora AI theo đúng role (Capabilities Directory)
+# ---------------------------------------------------------------------------
+
+def tool_agent_capabilities(user, **_args) -> tuple[str, dict | None]:
+    role = getattr(user, "role", "employee")
+    common_read = [
+        "**Tra cứu cá nhân:** số phép còn lại, phiếu lương, chấm công tháng, lịch ca tuần, tài sản đang giữ, khóa học, OKR, điểm thưởng & BXH, ngày lễ, sinh nhật tháng.",
+        "**Hỏi quy chế (RAG):** tra cứu tài liệu nội bộ kèm trích dẫn nguyên văn.",
+    ]
+    common_actions = [
+        "**Thực thi 2 bước (có thẻ xác nhận):** Chấm công vào/ra (`check-in` / `check-out`), tạo đơn xin nghỉ phép, tạo đơn tăng ca, xin đổi ca, giải trình chấm công, xin giấy xác nhận công tác/lương, tặng kudos cho đồng nghiệp.",
+    ]
+    extra = []
+    if role == "manager":
+        extra.append("**Quyền Trưởng phòng:** thống kê nhân sự & chấm công phòng ban, phân tích rủi ro nghỉ việc của team, hợp đồng sắp hết hạn trong phòng, tra cứu hồ sơ nhân viên team, duyệt/từ chối đơn nghỉ của team ngay trong chat.")
+    elif role in ("hr", "admin"):
+        extra.append("**Quyền HR / Admin:** thống kê toàn công ty, phễu tuyển dụng, phân tích rủi ro nghỉ việc toàn công ty, hợp đồng sắp hết hạn, tài sản & đào tạo, tra cứu hồ sơ bất kỳ nhân viên/phòng ban, duyệt đơn nghỉ cấp HR, đăng thông báo công ty, tạo báo cáo điều hành tuần/tháng.")
+
+    lines = [
+        "**Kora AI có thể hỗ trợ bạn những việc sau:**",
+        *(f"- {x}" for x in common_read),
+        *(f"- {x}" for x in common_actions),
+        *(f"- {x}" for x in extra),
+        "\nMẹo: bấm nút **Năng lực** ngay cạnh ô nhập liệu để chọn nhanh lệnh theo vai trò của bạn.",
+    ]
+    return "\n".join(lines), None
+
+
+# ---------------------------------------------------------------------------
+# Widget bổ sung cho tool có sẵn (Payslip summary & Leave balance)
+# ---------------------------------------------------------------------------
+
+def build_payslip_widget(user, month=None, year=None) -> dict | None:
+    base = _helpers()
+    role = getattr(user, "role", "employee")
+    if role not in ("admin", "hr", "manager"):
+        return None
+    today = base._today()
+    m = int(month) if month else today.month
+    y = int(year) if year else today.year
+    period = PayrollPeriod.query.filter_by(month=m, year=y).first()
+    if period is None:
+        return None
+    q = PayrollItem.query.options(selectinload(PayrollItem.employee)).filter_by(period_id=period.id)
+    if role == "manager":
+        emp_ids, _, _ = base._scoped_employee_ids(user)
+        me = base._employee_of(user)
+        ids = set(emp_ids or [])
+        if me:
+            ids.add(me.id)
+        q = q.filter(PayrollItem.employee_id.in_(sorted(ids) or [-1]))
+    items = q.order_by(PayrollItem.total_salary.desc()).all()
+    if not items:
+        return None
+    total_salary = sum(int(it.total_salary or 0) for it in items)
+    avg_salary = round(total_salary / len(items))
+    rows_tbl = [
+        [
+            it.employee.code if it.employee else "—",
+            it.employee.full_name if it.employee else f"NV#{it.employee_id}",
+            f"{base._fmt_days(it.workdays_paid)} công",
+            base._fmt_money(it.total_salary),
+        ]
+        for it in items[:5]
+    ]
+    return {
+        "kind": "analytics",
+        "title": f"Tổng hợp bảng lương T{m:02d}/{y}",
+        "subtitle": "Đã chốt" if period.status == PayrollPeriod.STATUS_LOCKED else "Tạm tính — chưa chốt",
+        "metrics": [
+            {"label": "Tổng thực lĩnh", "value": base._fmt_money(total_salary), "sub": f"{len(items)} nhân sự"},
+            {"label": "Bình quân / người", "value": base._fmt_money(avg_salary), "sub": f"Kỳ T{m:02d}/{y}"},
+        ],
+        "tableTitle": "Top 5 thực lĩnh kỳ này",
+        "table": {"columns": ["Mã NV", "Nhân viên", "Công", "Thực lĩnh"], "rows": rows_tbl},
+        "link": {"label": "Mở trang Bảng lương", "to": "/payroll"},
+    }
+
+
+def build_leave_balance_widget(user) -> dict | None:
+    base = _helpers()
+    me = base._employee_of(user)
+    if me is None:
+        return None
+    from app.blueprints.leave import services as leave_services
+
+    balances = leave_services.get_my_balances(me)
+    if not balances:
+        return None
+    bars = []
+    for lt, bal in balances:
+        total = float(bal.total_days or 0)
+        used = float(bal.used_days or 0)
+        rem = max(0.0, total - used)
+        pct = round(rem * 100 / total) if total > 0 else 0
+        bars.append({"label": lt.name, "value": f"Còn {base._fmt_days(rem)}/{base._fmt_days(total)} ngày", "pct": pct})
+    return {
+        "kind": "analytics",
+        "title": f"Số dư phép năm {base._today().year}",
+        "subtitle": me.full_name,
+        "barsTitle": "Quỹ phép còn lại",
+        "bars": bars,
+        "link": {"label": "Mở trang Nghỉ phép", "to": "/leave"},
+    }
+
+
+EXTRA_RICH_TOOLS = {
+    "attrition_risk": tool_attrition_risk,
+    "expiring_contracts": tool_expiring_contracts,
+    "employee_lookup": tool_employee_lookup,
+    "assets_overview": tool_assets_overview,
+    "training_overview": tool_training_overview,
+    "performance_overview": tool_performance_overview,
+    "rewards_leaderboard": tool_rewards_leaderboard,
+    "birthdays_milestones": tool_birthdays_milestones,
+    "my_schedule": tool_my_schedule,
+    "agent_capabilities": tool_agent_capabilities,
+}

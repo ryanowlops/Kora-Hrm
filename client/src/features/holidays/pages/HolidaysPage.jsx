@@ -230,42 +230,66 @@ export default function HolidaysPage() {
           />
         </Card>
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {grouped.map((group) => (
-            <div key={group.month}>
-              <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500">
-                {group.month}
-              </h2>
-              <div className="space-y-3">
-                {group.items.map((item) => (
-                  <Card key={item.id}>
-                    <CardBody className="py-4">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <div className="min-w-0">
-                          <p className="text-base font-semibold text-gray-900">{item.name}</p>
-                          <p className="mt-0.5 text-sm text-gray-500">{formatFullDate(item.date)}</p>
+            <section key={group.month}>
+              <div className="mb-2.5 flex items-center gap-2">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                  {group.month}
+                </h2>
+                <span className="rounded-full bg-zinc-200/70 px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-zinc-600">
+                  {group.items.length}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {group.items.map((item) => {
+                  const d = parseLocalDate(item.date);
+                  const dayNum = d ? String(d.getDate()).padStart(2, '0') : '--';
+                  const monthShort = d ? `T${d.getMonth() + 1}` : '';
+                  return (
+                    <Card key={item.id} hover className="p-3.5">
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-lg border border-zinc-200/90 bg-zinc-50 text-center">
+                          <span className="text-[10px] font-semibold uppercase leading-none text-zinc-400">
+                            {monthShort}
+                          </span>
+                          <span className="mt-0.5 text-base font-bold leading-none tabular-nums text-zinc-900">
+                            {dayNum}
+                          </span>
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="truncate text-[13.5px] font-semibold text-zinc-950">
+                              {item.name}
+                            </p>
+                            {canWrite ? (
+                              <button
+                                type="button"
+                                onClick={() => setDeleting(item)}
+                                className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                              >
+                                Xoá
+                              </button>
+                            ) : null}
+                          </div>
+                          <p className="mt-0.5 text-xs text-zinc-500">{formatFullDate(item.date)}</p>
+                          <div className="mt-2 flex items-center gap-2">
+                            <Badge tone={item.isNational ? 'blue' : 'teal'} dot>
+                              {item.isNational ? 'Lễ quốc gia' : 'Lễ công ty'}
+                            </Badge>
+                          </div>
                           {item.description ? (
-                            <p className="mt-1 text-sm leading-relaxed text-gray-600">
+                            <p className="mt-1.5 line-clamp-2 text-xs text-zinc-500">
                               {item.description}
                             </p>
                           ) : null}
                         </div>
-                        <span className="ml-auto flex items-center gap-2">
-                          <Badge tone={item.isNational ? 'blue' : 'teal'} dot>
-                            {item.isNational ? 'Lễ quốc gia' : 'Lễ công ty'}
-                          </Badge>
-                          {canWrite ? (
-                            <Button variant="danger" size="sm" onClick={() => setDeleting(item)}>
-                              Xoá
-                            </Button>
-                          ) : null}
-                        </span>
                       </div>
-                    </CardBody>
-                  </Card>
-                ))}
+                    </Card>
+                  );
+                })}
               </div>
-            </div>
+            </section>
           ))}
         </div>
       )}

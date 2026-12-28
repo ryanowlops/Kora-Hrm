@@ -4,10 +4,7 @@ import { Card, CardHeader, Skeleton } from '../../../components/ui';
 import { Icon } from '../../../components/icons.jsx';
 import { ACTIVITY_ICON_NAMES, getActivity, timeAgo } from '../services';
 
-// Widget Dashboard "Hoạt động mới nhất" (mở rộng v4 mục 1): 5 sự kiện
-// tổng hợp mới nhất (kudos, thông báo, nhân viên mới, chấm công, bài
-// viết). Lỗi tải thì ẩn hẳn để không ảnh hưởng trang Tổng quan.
-export default function LatestActivityWidget() {
+export default function LatestActivityWidget({ embedded = false }) {
   const { data, isLoading, isError } = useQuery({
     queryKey: ['feed', 'activity-latest'],
     queryFn: () => getActivity({ limit: 5 }),
@@ -15,11 +12,53 @@ export default function LatestActivityWidget() {
     retry: 1,
   });
 
-  if (isError) return null;
+  if (isError) {
+    return embedded ? (
+      <p className="px-4 py-6 text-center text-xs text-zinc-400">Không tải được hoạt động gần đây.</p>
+    ) : null;
+  }
+
   const items = Array.isArray(data) ? data : [];
 
+  const body = isLoading ? (
+    <div className="space-y-2.5 px-4 py-3" aria-hidden="true">
+      {[0, 1, 2].map((i) => (
+        <Skeleton key={i} className="h-9 w-full rounded-lg" />
+      ))}
+    </div>
+  ) : items.length > 0 ? (
+    <ul className="nice-scroll max-h-[212px] divide-y divide-zinc-100 overflow-y-auto">
+      {items.map((item, idx) => (
+        <li key={`${item.type}-${item.at || idx}-${idx}`}>
+          <Link
+            to={item.link || '/feed'}
+            className="flex items-start gap-2.5 px-4 py-2.5 transition-colors hover:bg-zinc-50/80"
+          >
+            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-600">
+              <Icon name={ACTIVITY_ICON_NAMES[item.type] || 'bell'} size={14} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-xs font-medium text-zinc-800">
+                {item.text}
+              </span>
+              <span className="mt-0.5 block text-[11px] text-zinc-400">
+                {timeAgo(item.at)}
+              </span>
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  ) : (
+    <p className="px-4 py-6 text-center text-xs text-zinc-400">
+      Chưa có hoạt động nào gần đây.
+    </p>
+  );
+
+  if (embedded) return body;
+
   return (
-    <section className="mt-5">
+    <section className="mt-4">
       <Card>
         <CardHeader
           title="Hoạt động mới nhất"
@@ -27,46 +66,13 @@ export default function LatestActivityWidget() {
           actions={
             <Link
               to="/feed"
-              className="text-sm font-medium text-brand-600 transition-colors hover:text-brand-700"
+              className="text-xs font-medium text-teal-700 transition-colors hover:text-teal-800"
             >
-              Xem bảng tin
+              Xem bảng tin →
             </Link>
           }
         />
-        {isLoading ? (
-          <div className="space-y-3 px-5 py-4" aria-hidden="true">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-4 w-full" />
-            ))}
-          </div>
-        ) : items.length > 0 ? (
-          <ul className="divide-y divide-gray-100">
-            {items.map((item, idx) => (
-              <li key={`${item.type}-${item.at || idx}-${idx}`}>
-                <Link
-                  to={item.link || '/feed'}
-                  className="flex items-start gap-3 px-5 py-3.5 transition-colors hover:bg-gray-50"
-                >
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600 ring-1 ring-inset ring-brand-100">
-                    <Icon name={ACTIVITY_ICON_NAMES[item.type] || 'bell'} size={18} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm text-gray-700">
-                      {item.text}
-                    </span>
-                    <span className="mt-0.5 block text-[13px] text-gray-400">
-                      {timeAgo(item.at)}
-                    </span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="px-5 py-4 text-sm text-gray-500">
-            Chưa có hoạt động nào gần đây.
-          </p>
-        )}
+        {body}
       </Card>
     </section>
   );

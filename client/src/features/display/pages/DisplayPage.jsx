@@ -164,29 +164,29 @@ export default function DisplayPage() {
 
   return (
     <div
-      className="fixed inset-0 z-[60] overflow-hidden bg-[#0B1B3A] text-white"
+      className="fixed inset-0 z-[60] overflow-hidden bg-zinc-950 text-white"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onClick={tryFullscreen}
     >
-      {/* Điểm nhấn trang trí tĩnh: hai quầng sáng brand rất mờ ở góc */}
+      {/* Điểm nhấn trang trí tĩnh: hai quầng sáng teal rất mờ ở góc */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -right-40 -top-40 h-[480px] w-[480px] rounded-full bg-[#274FEA] opacity-20 blur-3xl"
+        className="pointer-events-none absolute -right-40 -top-40 h-[480px] w-[480px] rounded-full bg-teal-600 opacity-15 blur-3xl"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -bottom-56 -left-40 h-[520px] w-[520px] rounded-full bg-[#274FEA] opacity-10 blur-3xl"
+        className="pointer-events-none absolute -bottom-56 -left-40 h-[520px] w-[520px] rounded-full bg-teal-600 opacity-10 blur-3xl"
       />
 
       <div className="relative flex h-full flex-col px-14 py-9">
         {/* Đầu trang: logo + tên công ty | đồng hồ ICT */}
         <header className="flex items-start justify-between gap-8">
           <div className="flex items-center gap-5">
-            <img src="/logo.svg" alt="Logo Web HRM AI" className="h-16 w-16 rounded-2xl bg-white p-2" />
+            <img src="/logo.jpg" alt="Logo Kora" className="h-16 w-16 rounded-2xl bg-white object-cover p-1" />
             <div>
-              <p className="text-[32px] font-bold leading-tight">Web HRM AI</p>
-              <p className="text-base text-white/55">Hệ thống quản lý nhân sự · Màn hình sảnh</p>
+              <p className="text-[32px] font-bold leading-tight">Kora</p>
+              <p className="text-base text-white/55">People Operations · Màn hình sảnh</p>
             </div>
           </div>
           <div className="text-right">
