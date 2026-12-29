@@ -1,6 +1,7 @@
 name: CD
 
-# Triển khai backend lên Render sau khi CI xanh trên nhánh main.
+# Triển khai backend lên Render sau khi CI API xanh trên nhánh main
+# (CI API chỉ chạy khi server/ đổi — web/mobile không đụng backend).
 #
 # Vì sao cần workflow này: Render Auto-Deploy (On Commit) không kích hoạt
 # được trên service hrm-ai-api (đã kiểm chứng 2026-10-21: hai commit liên
@@ -15,7 +16,7 @@ name: CD
 
 on:
   workflow_run:
-    workflows: ["CI"]
+    workflows: ["CI API"]
     branches: [main]
     types: [completed]
   workflow_dispatch:

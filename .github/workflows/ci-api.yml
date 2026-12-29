@@ -1,15 +1,20 @@
-name: CI
+name: CI API
 
-# Kiểm tra tự động mỗi lần push lên main và mỗi Pull Request:
-# - Backend Flask: cài được dependencies + biên dịch được toàn bộ mã Python (+ chạy pytest nếu đã có test)
-# - Frontend React JS: cài được dependencies + build production thành công
-# Mục tiêu theo docs/architecture.md mục B7: nhánh main luôn ở trạng thái chạy được để demo.
-
+# Chỉ chạy khi backend đổi. CD (deploy Render) nghe theo workflow này,
+# nên sửa web/mobile không bao giờ làm backend khởi động lại.
 on:
   push:
     branches: [main]
+    paths:
+      - "server/**"
+      - "render.yaml"
+      - ".github/workflows/ci-api.yml"
   pull_request:
     branches: [main]
+    paths:
+      - "server/**"
+      - "render.yaml"
+      - ".github/workflows/ci-api.yml"
 
 jobs:
   backend:
@@ -46,23 +51,3 @@ jobs:
             echo "Chưa có server/tests — bỏ qua bước pytest."
           fi
 
-  frontend:
-    name: Frontend (React JS)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: npm
-          cache-dependency-path: client/package-lock.json
-
-      - name: Install dependencies
-        working-directory: client
-        run: npm ci
-
-      - name: Build production
-        working-directory: client
-        run: npm run build

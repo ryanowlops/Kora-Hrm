@@ -11,6 +11,9 @@ services:
     rootDir: server
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/v1/health
+    # Chỉ deploy qua CD hook khi server/ đổi (xem .github/workflows/cd.yml),
+    # sửa web/mobile không làm backend khởi động lại.
+    autoDeploy: false
     envVars:
       - key: AUTO_CREATE_TABLES
         value: "1"

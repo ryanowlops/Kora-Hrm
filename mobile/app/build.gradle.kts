@@ -12,8 +12,8 @@ android {
         applicationId = "com.hrmai.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         // Địa chỉ API mặc định (production). Người dùng đổi được trong app.
         buildConfigField(
@@ -38,12 +38,9 @@ android {
 
     buildTypes {
         debug {
-            // Ban debug (MuMu/emulator qua adb reverse tcp:5000) dong bo thang voi Flask local.
-            buildConfigField(
-                "String",
-                "DEFAULT_BASE_URL",
-                "\"http://127.0.0.1:5000/api/v1/\""
-            )
+            // APK debug là bản phát hành cho người dùng (CI assembleDebug) nên
+            // GIỮ địa chỉ production mặc định ở trên. Muốn test server local
+            // thì đổi địa chỉ ngay trong màn đăng nhập của app.
         }
         release {
             isMinifyEnabled = false

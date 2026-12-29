@@ -1,0 +1,37 @@
+name: CI Web
+
+# Chỉ chạy khi frontend đổi — sửa server/mobile không tốn CI web và
+# không kích hoạt deploy web (Vercel còn có ignoreCommand riêng).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "client/**"
+      - ".github/workflows/ci-web.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "client/**"
+      - ".github/workflows/ci-web.yml"
+
+jobs:
+  frontend:
+    name: Frontend (React JS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install dependencies
+        working-directory: client
+        run: npm ci
+
+      - name: Build production
+        working-directory: client
+        run: npm run build

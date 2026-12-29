@@ -37,6 +37,32 @@ jobs:
           set -o pipefail
           gradle assembleDebug --build-cache --stacktrace 2>&1 | tee ../mobile-build.log
 
+      - name: Generate version.json (app tự kiểm tra bản mới)
+        if: success()
+        id: version
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, re
+          gradle = open('mobile/app/build.gradle.kts').read()
+          code = int(re.search(r'versionCode = (\d+)', gradle).group(1))
+          name = re.search(r'versionName = "([^"]+)"', gradle).group(1)
+          notes = (os.environ.get('COMMIT_MESSAGE') or '').splitlines()
+          manifest = {
+              'versionCode': code,
+              'versionName': name,
+              'apkUrl': 'https://github.com/ryanowlops/Kora-Hrm/releases/download/mobile-latest/hrm-ai.apk',
+              'minSupportedVersionCode': 1,
+              'notes': notes[0] if notes else '',
+          }
+          os.makedirs('out', exist_ok=True)
+          json.dump(manifest, open('out/version.json', 'w'), ensure_ascii=False)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as fh:
+              fh.write(f'version_name={name}\n')
+          print(manifest)
+          EOF
+
       - name: Collect artifacts
         if: always()
         run: |
@@ -57,3 +83,17 @@ jobs:
           fail_on_unmatched_files: false
 
 # Build cache duoc bat trong mobile/gradle.properties (org.gradle.caching=true)
+
+      # Bản theo phiên bản để quay lui được; mobile-latest vẫn là link ổn định
+      # mà app dùng để kiểm tra/tải bản mới.
+      - name: Publish versioned release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-v${{ steps.version.outputs.version_name }}
+          name: Kora Android v${{ steps.version.outputs.version_name }}
+          body: APK Kora Android v${{ steps.version.outputs.version_name }} (debug, cài đè giữ dữ liệu).
+          files: |
+            out/hrm-ai.apk
+            out/version.json
+          fail_on_unmatched_files: false

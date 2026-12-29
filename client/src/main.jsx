@@ -6,6 +6,7 @@ import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persi
 import { RouterProvider } from 'react-router-dom';
 import { AuthProvider } from './app/AuthContext.jsx';
 import router from './app/router.jsx';
+import UpdateNotice from './components/UpdateNotice.jsx';
 import { ToastProvider } from './components/ui';
 import { Theme } from '@astryxdesign/core/theme';
 import { LinkProvider } from '@astryxdesign/core/Link';
@@ -79,6 +80,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           <Theme theme={neutralTheme} mode="light">
             <LinkProvider component={RouterLink}>
               <RouterProvider router={router} />
+              <UpdateNotice />
             </LinkProvider>
           </Theme>
         </ToastProvider>

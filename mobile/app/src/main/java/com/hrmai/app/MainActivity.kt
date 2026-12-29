@@ -7,6 +7,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.hrmai.app.core.ui.theme.HrmTheme
+import com.hrmai.app.core.update.UpdateNotice
 import com.hrmai.app.navigation.HrmNavHost
 
 class MainActivity : ComponentActivity() {
@@ -20,6 +21,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             HrmTheme {
                 HrmNavHost(container = container)
+                UpdateNotice()
             }
         }
     }

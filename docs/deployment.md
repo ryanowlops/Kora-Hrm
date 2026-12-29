@@ -98,3 +98,15 @@ DATABASE_URL="<chuỗi Neon>" python seed.py
 Backend ban đầu định deploy lên Koyeb (combo Vercel + Koyeb + Neon). Ngày 21/10/2026, sau khi Koyeb sáp nhập Mistral, Koyeb đã gỡ toàn bộ giao diện deploy và cả trang tạo API token (trang `user/settings/api` chỉ còn thông báo), CLI cũng không đăng nhập được nếu không có token — không deploy mới được. Backend chuyển sang **Render (Docker)** như mô tả ở trên; Neon + Vercel giữ nguyên.
 
 Dấu vết còn lại trong repo: `server/Procfile` (lệnh gunicorn cũ cho Koyeb, `--workers 2`) — **không còn được dùng**; Render chạy theo `server/Dockerfile` (1 worker × 8 threads). Đừng làm theo hướng dẫn Koyeb trong các bản docs cũ.
+
+## 7. Thông báo bản mới + cách ly CI/CD theo kênh (29/12/2026)
+
+Mỗi kênh release độc lập, người dùng chỉ nghe tin của kênh mình dùng:
+
+| Kênh | Điều kiện chạy | Thông báo cho người dùng |
+|---|---|---|
+| Web (`client/**`) | Vercel `ignoreCommand` (`client/scripts/vercel-ignore.mjs`) bỏ qua build khi `client/` không đổi; CI Web chỉ chạy khi `client/**` đổi | App so `__BUILD_ID__` (commit lúc build) với `/version.json` (no-store) mỗi 15 phút/khi quay lại tab → toast "Có bản cập nhật mới / Tải lại / Để sau", không tự reload, "Để sau" không nhắc lại bản đó |
+| API (`server/**`) | CI API chỉ chạy khi `server/**` đổi; CD nghe CI API nên sửa web/mobile không deploy lại Render; `render.yaml` đặt `autoDeploy: false` | Không thông báo — API phải tương thích ngược để web/app cũ không vỡ |
+| Android (`mobile/**`) | Workflow Mobile APK chỉ chạy khi `mobile/**` đổi; publish `mobile-latest` + tag `android-v<version>` để quay lui | App kiểm tra `version.json` đính kèm release `mobile-latest` tối đa 1 lần/6 giờ → hộp thoại nhẹ, "Để sau" hoãn 24 giờ; chỉ bắt buộc khi `versionCode < minSupportedVersionCode` |
+
+Nguyên tắc không làm phiền: im lặng (bản vá) → nhắc nhẹ tắt được (tính năng mới) → bắt buộc (chỉ khi breaking/bảo mật). Không push notification cho bản thường.
