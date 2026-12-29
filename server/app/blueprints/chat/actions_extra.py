@@ -307,9 +307,120 @@ def _detect_generate_briefing(user, _question: str, folded: str) -> dict:
     }
 
 
+_NOTIFY_TRIGGERS = (
+    "gui thong bao", "thong bao toi", "thong bao cho",
+    "nhac nho", "gui nhac nho", "nhac nhan vien",
+)
+
+
+def _extract_notify_content(question: str) -> str:
+    raw = (question or "").strip()
+    if ":" in raw:
+        after = raw.split(":", 1)[1].strip()
+        if after:
+            return after
+    for marker in (" nội dung ", " rằng ", " về việc ", " để "):
+        low = raw.lower()
+        idx = low.find(marker)
+        if idx != -1:
+            part = raw[idx + len(marker):].strip()
+            if len(part) >= 4:
+                return part
+    return raw
+
+
+def _resolve_notify_targets(user, question: str, folded: str):
+    """Trả (scope_label, list[User]) theo đúng RBAC (Manager chỉ phòng mình, HR/Admin toàn công ty)."""
+    from app.blueprints.chat import tools as base
+    from app.models import Department, Employee, User
+
+    role = getattr(user, "role", "employee")
+    emp_ids, dept_ids, _ = base._scoped_employee_ids(user)
+    scoped_emp_q = Employee.query.filter(Employee.status != "resigned")
+    if emp_ids is not None:
+        scoped_emp_q = scoped_emp_q.filter(Employee.id.in_(emp_ids)) if emp_ids else scoped_emp_q.filter(False)
+    scoped_emps = scoped_emp_q.all()
+    scoped_emp_ids = {e.id for e in scoped_emps}
+
+    # 1) Khớp tên phòng ban cụ thể
+    depts = Department.query.all()
+    for d in depts:
+        dn = base._fold(d.name or "")
+        if dn and dn in folded:
+            if dept_ids is not None and d.id not in dept_ids:
+                return None, "Bạn chỉ được gửi thông báo tới nhân sự trong phòng ban mình quản lý."
+            e_ids = [e.id for e in scoped_emps if e.department_id == d.id]
+            users = User.query.filter(User.is_active.is_(True), User.employee_id.in_(e_ids or [-1])).all()
+            return f"Phòng {d.name}", users
+
+    # 2) Khớp mã NV hoặc họ tên đầy đủ
+    q_low = (question or "").lower()
+    for e in scoped_emps:
+        code = (e.code or "").strip().lower()
+        fname = base._fold(e.full_name or "")
+        if (code and code in q_low) or (fname and fname in folded):
+            u = User.query.filter_by(employee_id=e.id, is_active=True).first()
+            return f"{e.full_name} ({e.code})", ([u] if u else [])
+
+    # 3) Toàn công ty (HR/Admin) hoặc toàn phòng (Manager)
+    if role in ("admin", "hr"):
+        users = User.query.filter(User.is_active.is_(True), User.id != user.id).all()
+        return "Toàn công ty", users
+    users = User.query.filter(
+        User.is_active.is_(True),
+        User.employee_id.in_(sorted(scoped_emp_ids) or [-1]),
+        User.id != user.id,
+    ).all()
+    return "Toàn bộ phòng ban bạn quản lý", users
+
+
+def _detect_send_notification(user, question: str, folded: str) -> dict:
+    role = getattr(user, "role", "employee")
+    if role not in ("admin", "hr", "manager"):
+        return {
+            "answer": "Tính năng gửi thông báo đẩy tới nhân viên chỉ dành cho Trưởng phòng, phòng HR và Quản trị viên.",
+            "action": None,
+        }
+    scope_label, targets = _resolve_notify_targets(user, question, folded)
+    if scope_label is None:
+        return {"answer": str(targets), "action": None}
+    if not targets:
+        return {
+            "answer": f"Không tìm thấy tài khoản nhân viên đang hoạt động trong phạm vi **{scope_label}** để gửi thông báo.",
+            "action": None,
+        }
+    content = _extract_notify_content(question)
+    title = f"Thông báo từ {getattr(user, 'full_name', None) or 'Kora AI'}"
+    user_ids = [u.id for u in targets]
+    return {
+        "answer": (
+            f"Mình đã soạn thông báo đẩy gửi tới **{len(user_ids)} nhân viên** ({scope_label}). "
+            "Nhân viên sẽ thấy thông báo ngay khi mở app Web/Mobile. Bạn kiểm tra nội dung rồi bấm **Xác nhận** nhé:"
+        ),
+        "action": {
+            "type": "send_notification",
+            "title": "Gửi thông báo tới nhân viên (Kora Agent)",
+            "summary": f"Gửi thông báo tức thời tới {len(user_ids)} tài khoản ({scope_label}).",
+            "details": [
+                {"label": "Người nhận", "value": f"{scope_label} ({len(user_ids)} tài khoản)"},
+                {"label": "Tiêu đề", "value": title},
+                {"label": "Nội dung", "value": content[:240]},
+            ],
+            "payload": {
+                "scope_label": scope_label,
+                "user_ids": user_ids,
+                "title": title,
+                "content": content[:500],
+            },
+        },
+    }
+
+
 def detect_extra_action(user, question: str, folded: str) -> dict | None:
     if any(ex in folded for ex in _ACTION_EXCLUDES):
         return None
+    if any(t in folded for t in _NOTIFY_TRIGGERS):
+        return _detect_send_notification(user, question, folded)
     if any(t in folded for t in _BRIEFING_TRIGGERS):
         return _detect_generate_briefing(user, question, folded)
     if any(t in folded for t in _CORRECTION_TRIGGERS):
@@ -441,6 +552,47 @@ def execute_extra_action(user, action_type: str, payload: dict) -> dict | None:
                 "Xem bản đầy đủ và bảng số liệu gốc tại trang Báo cáo điều hành (/briefing)."
             ),
             "briefing_id": briefing.id,
+        }
+
+    if action_type == "send_notification":
+        role = getattr(user, "role", "employee")
+        if role not in ("admin", "hr", "manager"):
+            raise ApiError(403, "FORBIDDEN", "Chỉ Trưởng phòng, HR và Admin mới được gửi thông báo tới nhân viên.")
+        from app.extensions import db
+        from app.models.misc import AuditLog, Notification
+
+        user_ids = [int(uid) for uid in (payload.get("user_ids") or []) if str(uid).isdigit()]
+        title = (payload.get("title") or "Thông báo từ Kora AI").strip()[:250]
+        content = (payload.get("content") or "").strip()[:1000]
+        scope_label = (payload.get("scope_label") or "Nhân viên").strip()
+        if not user_ids or not content:
+            raise ApiError(400, "VALIDATION_ERROR", "Thiếu danh sách người nhận hoặc nội dung thông báo.")
+        for uid in set(user_ids):
+            db.session.add(
+                Notification(
+                    user_id=uid,
+                    type="kora_agent",
+                    title=title,
+                    content=content,
+                    is_read=False,
+                    related_type="kora_agent",
+                )
+            )
+        db.session.add(
+            AuditLog(
+                user_id=user.id,
+                action="kora.notify.send",
+                entity_type="notification",
+                detail={"scope": scope_label, "recipientCount": len(set(user_ids))},
+            )
+        )
+        db.session.commit()
+        return {
+            "result_text": (
+                f"Đã gửi thành công thông báo tới **{len(set(user_ids))} nhân viên** ({scope_label}). "
+                "Thông báo sẽ tự động bật lên ngay khi nhân viên mở ứng dụng Web hoặc Mobile."
+            ),
+            "sent_count": len(set(user_ids)),
         }
 
     return None

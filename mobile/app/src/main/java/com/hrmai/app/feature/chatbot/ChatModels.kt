@@ -1,10 +1,51 @@
 package com.hrmai.app.feature.chatbot
 
-/** Một nguồn trích dẫn hiển thị dưới câu trả lời của chatbot. */
+/** Một nguồn trích dẫn hiển thị dưới câu trả lời của Kora AI. */
 data class ChatSource(
     val title: String,
     val page: Int? = null,
     val excerpt: String = "",
+)
+
+/** 1 chỉ số KPI trên thẻ thống kê Kora AI (widget.metrics). */
+data class WidgetMetric(
+    val label: String,
+    val value: String,
+    val sub: String = "",
+)
+
+/** 1 thanh tiến độ ngang trên thẻ thống kê Kora AI (widget.bars). */
+data class WidgetBar(
+    val label: String,
+    val value: String,
+    val pct: Int = 0,
+)
+
+/** Bảng dữ liệu rút gọn trên thẻ thống kê Kora AI (widget.table). */
+data class WidgetTable(
+    val columns: List<String> = emptyList(),
+    val rows: List<List<String>> = emptyList(),
+)
+
+/** Thông tin xuất/xem trước file Office gắn trên widget thống kê Kora AI. */
+data class WidgetExport(
+    val dataset: String,
+    val defaultFormat: String = "excel",
+    val month: Int? = null,
+    val year: Int? = null,
+)
+
+/** Thẻ báo cáo phân tích trực tiếp (widget từ tool layer của Kora AI). */
+data class ChatWidget(
+    val kind: String = "analytics",
+    val title: String = "",
+    val subtitle: String = "",
+    val metrics: List<WidgetMetric> = emptyList(),
+    val barsTitle: String = "",
+    val bars: List<WidgetBar> = emptyList(),
+    val tableTitle: String = "",
+    val table: WidgetTable? = null,
+    val export: WidgetExport? = null,
 )
 
 /** 1 dòng chi tiết trên thẻ hành động (nhãn + giá trị, do server soạn sẵn). */
@@ -14,11 +55,9 @@ data class ActionDetail(
 )
 
 /**
- * Thẻ hành động chatbot ĐỀ XUẤT (mode = "action"). ask chỉ đề xuất,
+ * Thẻ hành động Kora AI ĐỀ XUẤT (mode = "action"). ask chỉ đề xuất,
  * không thay đổi dữ liệu — thực thi qua POST chat/actions/execute sau
- * khi người dùng bấm xác nhận.
- * [payloadJson]: payload gốc dạng chuỗi JSON, giữ nguyên để gửi lại
- * nguyên vẹn khi execute (server kiểm tra lại toàn bộ ở tầng leave).
+ * khi người dùng bấm xác nhận (2 bước an toàn, tuyệt đối không xoá dữ liệu).
  */
 data class ChatAction(
     val type: String,
@@ -27,12 +66,21 @@ data class ChatAction(
     val details: List<ActionDetail> = emptyList(),
     val payloadJson: String = "{}",
 ) {
-    /** Tiêu đề dự phòng theo type khi server không gửi title. */
+    /** Tiêu đề dự phòng theo type cho toàn bộ 11 hành động 2 bước. */
     val displayTitle: String
         get() = title.ifBlank {
             when (type) {
+                "check_in" -> "Chấm công vào ca"
+                "check_out" -> "Chấm công ra ca"
                 "create_leave" -> "Soạn đơn nghỉ phép"
                 "decide_leave" -> "Duyệt đơn nghỉ phép"
+                "create_overtime" -> "Đăng ký làm thêm giờ (OT)"
+                "create_kudos" -> "Gửi lời khen (Kudos)"
+                "create_shift_swap" -> "Đề xuất đổi ca làm việc"
+                "create_certificate" -> "Yêu cầu giấy xác nhận"
+                "create_correction" -> "Khiếu nại / điều chỉnh chấm công"
+                "create_announcement" -> "Đăng thông báo công ty"
+                "generate_briefing" -> "Tạo báo cáo điều hành"
                 else -> "Hành động chờ xác nhận"
             }
         }
@@ -40,53 +88,37 @@ data class ChatAction(
 
 /** Trạng thái vòng đời của 1 thẻ hành động trong luồng chat. */
 enum class ActionStatus {
-    /** Mới đề xuất, chờ người dùng xác nhận/huỷ. */
     PENDING,
-
-    /** Đang gọi execute. */
     EXECUTING,
-
-    /** Đã thực hiện xong (nút khoá). */
     DONE,
-
-    /** Đã bấm xác nhận nhưng server từ chối (nút khoá, lỗi hiện trên thẻ). */
     FAILED,
-
-    /** Người dùng đã huỷ (nút khoá, không gọi API). */
     CANCELLED,
-
-    /** Khôi phục từ lịch sử — chỉ đọc, không thực thi lại. */
     HISTORY,
 }
 
-/** 1 tin nhắn trong luồng hội thoại. */
+/** 1 tin nhắn trong luồng hội thoại Kora AI. */
 data class ChatMessage(
     val id: String,
     val fromUser: Boolean,
     val text: String = "",
     val sources: List<ChatSource> = emptyList(),
-    /** "live_data" | "rag" | "action" (chỉ với tin của chatbot). */
     val mode: String? = null,
-    /** Chế độ truy hồi chi tiết của luồng RAG (hybrid_rerank/hybrid/…). */
     val retrievalMode: String? = null,
+    val widget: ChatWidget? = null,
     val action: ChatAction? = null,
     val actionStatus: ActionStatus? = null,
-    /** Lỗi nghiệp vụ của execute — hiện nguyên văn message server trên thẻ. */
     val actionError: String? = null,
-    /** Tin lỗi khi gửi câu hỏi thất bại (bong bóng đỏ + nút thử lại). */
     val isError: Boolean = false,
-    /** Bong bóng "đang soạn…" chờ response của ask. */
     val isTyping: Boolean = false,
-    /** Chuỗi thời gian gốc từ server (ISO) để Format hiển thị. */
+    /** True chỉ với câu trả lời vừa nhận (chạy hiệu ứng gõ chữ mượt), false với lịch sử. */
+    val isFresh: Boolean = false,
     val createdAt: String? = null,
 )
 
 data class ChatUiState(
     val messages: List<ChatMessage> = emptyList(),
     val historyLoading: Boolean = true,
-    /** Lỗi khi tải lịch sử trò chuyện (hiện ErrorState + nút tải lại). */
     val historyError: String? = null,
     val sending: Boolean = false,
-    /** Câu hỏi gửi gần nhất bị lỗi — phục vụ nút "Thử lại". */
     val lastFailedQuestion: String? = null,
 )

@@ -1,7 +1,9 @@
 package com.hrmai.app.feature.profile
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,8 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -43,9 +46,13 @@ import com.hrmai.app.core.ui.StatusChip
 import com.hrmai.app.core.ui.theme.BrandBlue
 import com.hrmai.app.core.ui.theme.BrandBlueSoft
 import com.hrmai.app.core.ui.theme.CanvasGray
+import com.hrmai.app.core.ui.theme.CharcoalElevated
+import com.hrmai.app.core.ui.theme.CharcoalPrimary
 import com.hrmai.app.core.ui.theme.DangerRed
+import com.hrmai.app.core.ui.theme.DangerSoft
 import com.hrmai.app.core.ui.theme.InkMuted
 import com.hrmai.app.core.ui.theme.SuccessGreen
+import com.hrmai.app.core.ui.theme.TealGlow
 import com.hrmai.app.core.util.Format
 
 @Composable
@@ -115,13 +122,17 @@ private fun ProfileScreen(
         Spacer(Modifier.height(4.dp))
         Button(
             onClick = { showLogoutDialog = true },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .border(1.dp, DangerRed.copy(alpha = 0.25f), RoundedCornerShape(16.dp)),
+            shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color.White,
+                containerColor = DangerSoft,
                 contentColor = DangerRed,
             ),
         ) {
-            Text("Đăng xuất")
+            Text("Đăng xuất tài khoản", fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(8.dp))
     }
@@ -153,28 +164,47 @@ private fun ProfileHeaderCard(state: ProfileUiState) {
     val name = employee?.fullName ?: user?.fullName
     val position = employee?.positionTitle ?: user?.positionName
     val department = employee?.departmentName ?: user?.departmentName
-    HrmCard(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(Brush.linearGradient(listOf(CharcoalPrimary, CharcoalElevated)))
+            .padding(vertical = 22.dp, horizontal = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            InitialAvatar(name, 72)
+            InitialAvatar(name, 76)
             Spacer(Modifier.height(12.dp))
             Text(
                 text = name ?: "—",
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
             )
             val sub = listOfNotNull(position, department)
                 .filter { it.isNotBlank() }
                 .joinToString(" · ")
             if (sub.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = sub,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = InkMuted,
+                    color = Color.White.copy(alpha = 0.72f),
+                )
+            }
+            val code = employee?.code
+            if (!code.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "MÃ NV · $code",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TealGlow,
                 )
             }
             val status = employee?.status
             if (status != null) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 val (label, bg, fg) = statusPresentation(status)
                 StatusChip(text = label, bg = bg, fg = fg)
             }

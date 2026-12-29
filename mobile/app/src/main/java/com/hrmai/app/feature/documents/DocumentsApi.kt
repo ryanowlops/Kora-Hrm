@@ -2,6 +2,7 @@ package com.hrmai.app.feature.documents
 
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
+import okhttp3.ResponseBody
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
@@ -121,4 +122,9 @@ interface DocumentsApi {
         @Path("id") id: Int,
         @Body body: CertificateDecisionBody,
     ): CertificateSingleResponse
+
+    @GET("documents/{id}/preview")
+    suspend fun previewDocument(
+        @Path("id") id: Int,
+    ): ResponseBody
 }

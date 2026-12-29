@@ -3,7 +3,8 @@
 // (tải lên/tải xuống/xoá theo scope, badge cảnh báo hết hạn), (2) Giấy xác
 // nhận — nhân viên xin giấy xác nhận lương/công tác, HR/Admin cấp phép và
 // tải file .txt đã sinh. Trình bày theo hợp đồng thiết kế v4 (phẳng).
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Printer } from 'lucide-react';
 import { useAuth } from '../../../app/AuthContext.jsx';
 import {
   Button,
@@ -31,11 +32,14 @@ import {
   uploadDocument,
   deleteDocument,
   downloadDocument,
+  fetchDocumentBlob,
+  fetchDocumentPreviewHtml,
   getExpiringDocuments,
   getCertificates,
   createCertificate,
   decideCertificate,
   downloadCertificate,
+  fetchCertificateHtml,
   parseApiError,
 } from '../services';
 import { getEmployees } from '../../employees/services';
@@ -148,8 +152,10 @@ export default function DocumentsPage() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [certFormOpen, setCertFormOpen] = useState(false);
   const [decisionTarget, setDecisionTarget] = useState(null); // { req, decision }
-  const [preview, setPreview] = useState(null); // { id, content }
+  const [preview, setPreview] = useState(null); // { id, html, content, loading }
+  const [docPreview, setDocPreview] = useState(null); // { doc, kind, url, text, loading, error }
   const [actionError, setActionError] = useState('');
+  const certFrameRef = useRef(null);
 
   const loadEmployees = useCallback(async () => {
     if (role === 'employee' || !showDocVault) return;
@@ -232,6 +238,65 @@ export default function DocumentsPage() {
     }
   };
 
+  const closeDocPreview = () => {
+    if (docPreview?.url) window.URL.revokeObjectURL(docPreview.url);
+    setDocPreview(null);
+  };
+
+  const handlePreviewDoc = async (doc) => {
+    if (docPreview?.url) window.URL.revokeObjectURL(docPreview.url);
+    const filename = String(doc.original_filename || '').toLowerCase();
+    const ext = filename.includes('.') ? filename.split('.').pop() : '';
+    setDocPreview({ doc, kind: 'loading', url: '', text: '', loading: true, error: '' });
+    try {
+      if (['docx', 'doc', 'xlsx', 'xls'].includes(ext)) {
+        const html = await fetchDocumentPreviewHtml(doc.id);
+        setDocPreview({ doc, kind: 'html', url: '', text: html, loading: false, error: '' });
+        return;
+      }
+      const blob = await fetchDocumentBlob(doc.id);
+      const mime = String(blob.type || '').toLowerCase();
+      if (ext === 'pdf' || mime.includes('pdf')) {
+        const pdfBlob = mime.includes('pdf') ? blob : new Blob([blob], { type: 'application/pdf' });
+        setDocPreview({ doc, kind: 'pdf', url: window.URL.createObjectURL(pdfBlob), text: '', loading: false, error: '' });
+      } else if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext) || mime.startsWith('image/')) {
+        setDocPreview({ doc, kind: 'image', url: window.URL.createObjectURL(blob), text: '', loading: false, error: '' });
+      } else if (['txt', 'csv', 'html', 'htm'].includes(ext) || mime.startsWith('text/')) {
+        const text = await blob.text();
+        setDocPreview({ doc, kind: ext === 'html' || ext === 'htm' ? 'html' : 'text', url: '', text, loading: false, error: '' });
+      } else {
+        setDocPreview({ doc, kind: 'other', url: '', text: '', loading: false, error: '' });
+      }
+    } catch (err) {
+      setDocPreview({
+        doc,
+        kind: 'error',
+        url: '',
+        text: '',
+        loading: false,
+        error: parseApiError(err, 'Không thể mở xem trước tài liệu này.').message,
+      });
+    }
+  };
+
+  const handlePreviewCert = async (req) => {
+    setPreview({ id: req.id, html: '', content: req.issued_content || '', loading: true });
+    try {
+      const html = await fetchCertificateHtml(req.id);
+      setPreview({ id: req.id, html, content: req.issued_content || '', loading: false });
+    } catch {
+      setPreview({ id: req.id, html: '', content: req.issued_content || '', loading: false });
+    }
+  };
+
+  const handlePrintCert = () => {
+    const win = certFrameRef.current?.contentWindow;
+    if (win) {
+      win.focus();
+      win.print();
+    }
+  };
+
   const handleDeleteDoc = async () => {
     if (!deleteTarget) return;
     try {
@@ -252,7 +317,7 @@ export default function DocumentsPage() {
     setDecisionTarget(null);
     loadCertificates();
     if (decision === 'approve' && result?.issued_content) {
-      setPreview({ id: result.id, content: result.issued_content });
+      handlePreviewCert(result);
     }
   };
 
@@ -364,8 +429,11 @@ export default function DocumentsPage() {
                     <td className="px-4 py-3 text-gray-700">{doc.uploaded_by_name || '—'}</td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1.5">
+                        <Button size="sm" variant="secondary" onClick={() => handlePreviewDoc(doc)}>
+                          <IconEye size={14} /> Xem
+                        </Button>
                         <Button size="sm" variant="secondary" onClick={() => handleDownloadDoc(doc)}>
-                          <IconDownload size={14} /> Tải xuống
+                          <IconDownload size={14} /> Tải
                         </Button>
                         {canDelete && (
                           <button
@@ -493,11 +561,11 @@ export default function DocumentsPage() {
                         <td className="px-4 py-3">
                           {req.status === 'approved' && (
                             <div className="flex items-center justify-end gap-1.5">
-                              <Button size="sm" variant="secondary" onClick={() => setPreview({ id: req.id, content: req.issued_content })}>
+                              <Button size="sm" variant="secondary" onClick={() => handlePreviewCert(req)}>
                                 <IconEye size={14} /> Xem
                               </Button>
-                              <Button size="sm" variant="secondary" onClick={() => downloadCertificate(req.id).catch((err) => setActionError(parseApiError(err, 'Không tải được file giấy xác nhận.').message))}>
-                                <IconDownload size={14} /> Tải .txt
+                              <Button size="sm" variant="secondary" onClick={() => downloadCertificate(req.id, 'doc').catch((err) => setActionError(parseApiError(err, 'Không tải được file giấy xác nhận.').message))}>
+                                <IconDownload size={14} /> Tải Word
                               </Button>
                             </div>
                           )}
@@ -541,22 +609,91 @@ export default function DocumentsPage() {
         />
       )}
 
-      {preview && (
+      {docPreview && (
         <Modal
           open
-          title="Nội dung giấy xác nhận"
-          subtitle="Văn bản đã cấp — tải file .txt để sử dụng."
-          onClose={() => setPreview(null)}
+          width="max-w-4xl"
+          title={docPreview.doc?.title || 'Xem trước tài liệu'}
+          subtitle={docPreview.doc?.original_filename || undefined}
+          onClose={closeDocPreview}
           actions={(
             <>
-              <Button variant="secondary" onClick={() => setPreview(null)}>Đóng</Button>
-              <Button onClick={() => downloadCertificate(preview.id).catch((err) => setActionError(parseApiError(err, 'Không tải được file giấy xác nhận.').message))}>
-                <IconDownload size={16} /> Tải file .txt
+              <Button variant="secondary" onClick={closeDocPreview}>Đóng</Button>
+              <Button onClick={() => handleDownloadDoc(docPreview.doc)}>
+                <IconDownload size={15} /> Tải xuống
               </Button>
             </>
           )}
         >
-          <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-lg bg-gray-50 p-4 text-sm leading-relaxed text-gray-800">{preview.content}</pre>
+          {docPreview.loading ? (
+            <div className="py-12 text-center text-sm text-zinc-500">Đang tải bản xem trước…</div>
+          ) : docPreview.error ? (
+            <Alert tone="error">{docPreview.error}</Alert>
+          ) : docPreview.kind === 'pdf' ? (
+            <iframe
+              title={docPreview.doc?.title || 'PDF Preview'}
+              src={docPreview.url}
+              className="h-[68vh] w-full rounded-xl border border-zinc-200 bg-zinc-50"
+            />
+          ) : docPreview.kind === 'image' ? (
+            <div className="flex max-h-[68vh] items-center justify-center overflow-auto rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+              <img src={docPreview.url} alt={docPreview.doc?.title || ''} className="max-h-[62vh] rounded-lg object-contain shadow-card" />
+            </div>
+          ) : docPreview.kind === 'html' ? (
+            <iframe
+              title={docPreview.doc?.title || 'HTML Preview'}
+              srcDoc={docPreview.text}
+              sandbox="allow-same-origin"
+              className="h-[68vh] w-full rounded-xl border border-zinc-200 bg-white"
+            />
+          ) : docPreview.kind === 'text' ? (
+            <pre className="max-h-[62vh] overflow-auto whitespace-pre-wrap rounded-xl border border-zinc-200 bg-zinc-50 p-4 font-sans text-sm leading-relaxed text-zinc-800">
+              {docPreview.text}
+            </pre>
+          ) : (
+            <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/70 px-6 py-10 text-center">
+              <p className="text-sm font-medium text-zinc-900">{docPreview.doc?.original_filename}</p>
+              <p className="mt-1 text-xs text-zinc-500">
+                Trình duyệt không hỗ trợ xem trực tiếp định dạng file Office này — bấm “Tải xuống” để mở trên máy.
+              </p>
+            </div>
+          )}
+        </Modal>
+      )}
+
+      {preview && (
+        <Modal
+          open
+          width="max-w-3xl"
+          title="Giấy xác nhận (Chuẩn A4)"
+          subtitle="Xem trực tiếp bản in chính thức — có thể In / Lưu PDF hoặc tải file Word (.doc)."
+          onClose={() => setPreview(null)}
+          actions={(
+            <>
+              <Button variant="secondary" onClick={() => setPreview(null)}>Đóng</Button>
+              {preview.html && (
+                <Button variant="secondary" onClick={handlePrintCert}>
+                  <Printer className="h-4 w-4" /> In / Lưu PDF
+                </Button>
+              )}
+              <Button onClick={() => downloadCertificate(preview.id, 'doc').catch((err) => setActionError(parseApiError(err, 'Không tải được file giấy xác nhận.').message))}>
+                <IconDownload size={15} /> Tải Word (.doc)
+              </Button>
+            </>
+          )}
+        >
+          {preview.loading ? (
+            <div className="py-12 text-center text-sm text-zinc-500">Đang dựng bản giấy xác nhận A4…</div>
+          ) : preview.html ? (
+            <iframe
+              ref={certFrameRef}
+              title="Xem trước giấy xác nhận"
+              srcDoc={preview.html}
+              className="h-[66vh] w-full rounded-xl border border-zinc-200 bg-white shadow-card"
+            />
+          ) : (
+            <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-50 p-4 text-sm leading-relaxed text-zinc-800">{preview.content}</pre>
+          )}
         </Modal>
       )}
 
@@ -731,7 +868,7 @@ function CertificateFormModal({ onClose, onDone }) {
     <Modal
       open
       title="Xin giấy xác nhận"
-      subtitle="HR/Admin sẽ xét cấp giấy; khi được cấp bạn có thể tải file .txt tại đây."
+      subtitle="HR/Admin sẽ xét cấp giấy; khi được cấp bạn có thể xem trực tiếp, in PDF hoặc tải file Word (.doc)."
       onClose={onClose}
       actions={(
         <>

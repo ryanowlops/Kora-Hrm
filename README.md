@@ -199,9 +199,9 @@ npm run build
 ## Cấu trúc dự án
 
 ```text
-web-hrm-ai/
+kora_hrm/
 ├── client/                         # Frontend React 19 + Vite 5 + Tailwind CSS
-│   ├── public/                     # logo.jpg, agent-avatar.jpg
+│   ├── public/                     # logo.jpg
 │   └── src/
 │       ├── app/                    # AuthContext, router (lazy-loaded 40+ pages)
 │       ├── components/             # UI Kit (Card, StatCard, Modal, Button...) + motion

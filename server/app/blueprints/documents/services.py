@@ -15,6 +15,7 @@ Quy tắc chính (hợp đồng feature-expansion-v3 mục 2):
   có — số liệu nào không có thì ghi "theo hồ sơ nhân sự", không bịa số.
 """
 
+import html
 import os
 import uuid
 from datetime import date
@@ -40,7 +41,7 @@ class ApiError(Exception):
         self.details = details or []
 
 
-COMPANY_NAME = "Công ty HRM Demo"
+COMPANY_NAME = "Công ty Kora People Operations"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10MB
 # Allowlist định dạng nghiệp vụ cho kho tài liệu (kiểm toán bảo mật 23/10):
 # trước đây dùng blocklist nên html/svg/js vẫn lọt — dù download luôn ép
@@ -621,6 +622,209 @@ def decide_certificate(req_id, user, cleaned):
         )
     db.session.commit()
     return req
+
+
+def build_issued_html(req, employee=None, issued_date=None):
+    """Sinh bản HTML chuẩn A4 trang trọng (dùng để xem trực tiếp, in PDF hoặc tải Word .doc)."""
+    emp = employee or req.employee
+    issued_date = issued_date or (req.decided_at.date() if getattr(req, "decided_at", None) else date.today())
+    code = f"XN-{req.id}-{issued_date.year}"
+    is_salary = req.cert_type == CertificateRequest.TYPE_SALARY
+    title = "GIẤY XÁC NHẬN THU NHẬP & LƯƠNG" if is_salary else "GIẤY XÁC NHẬN CÔNG TÁC"
+    honorific = {"male": "Ông", "female": "Bà"}.get(getattr(emp, "gender", None), "Ông/Bà")
+    full_name = html.escape(getattr(emp, "full_name", None) or "—")
+    emp_code = html.escape(getattr(emp, "code", None) or "—")
+    position_title = html.escape(
+        (getattr(emp.position, "title", None) if emp and emp.position else None) or "Theo hồ sơ nhân sự"
+    )
+    department_name = html.escape(
+        (getattr(emp.department, "name", None) if emp and emp.department else None) or "Theo hồ sơ nhân sự"
+    )
+    start_text = html.escape(_format_date(getattr(emp, "start_date", None)) or "Theo hồ sơ nhân sự")
+    purpose_text = html.escape(req.purpose or "Theo yêu cầu cá nhân")
+    company_upper = html.escape(COMPANY_NAME.upper())
+    company_esc = html.escape(COMPANY_NAME)
+
+    if is_salary:
+        amount, source = _base_salary_of(emp) if emp else (None, None)
+        if amount:
+            detail_label = "Mức lương cơ bản hiện tại"
+            detail_value = html.escape(f"{_format_vnd(amount)} / tháng (theo {source})")
+        else:
+            detail_label = "Mức lương cơ bản hiện tại"
+            detail_value = "Theo hồ sơ nhân sự của công ty"
+    else:
+        detail_label = "Tình trạng công tác"
+        detail_value = f"Hiện đang là nhân viên chính thức tại {company_esc}"
+
+    date_vi = f"Ngày {issued_date.day:02d} tháng {issued_date.month:02d} năm {issued_date.year}"
+
+    return f"""<!DOCTYPE html>
+<html lang="vi" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word">
+<head>
+<meta charset="utf-8" />
+<title>{title} — {code}</title>
+<style>
+  @page {{ size: A4; margin: 18mm 20mm; }}
+  * {{ box-sizing: border-box; }}
+  body {{
+    font-family: "Times New Roman", "Segoe UI", Georgia, serif;
+    color: #18181b;
+    background: #ffffff;
+    margin: 0;
+    padding: 28px 34px;
+    line-height: 1.65;
+    font-size: 14px;
+  }}
+  .header-grid {{
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 22px;
+  }}
+  .header-grid td {{ vertical-align: top; padding: 0; }}
+  .org-name {{
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    color: #0f766e;
+  }}
+  .org-sub {{ font-size: 12px; color: #52525b; margin-top: 2px; }}
+  .motto {{ text-align: center; }}
+  .motto-top {{ font-weight: 700; font-size: 13px; letter-spacing: 0.3px; }}
+  .motto-sub {{
+    font-weight: 700;
+    font-size: 13px;
+    display: inline-block;
+    border-bottom: 1.5px solid #18181b;
+    padding-bottom: 2px;
+    margin-top: 2px;
+  }}
+  .doc-title {{
+    text-align: center;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    margin: 14px 0 4px;
+    color: #09090b;
+  }}
+  .doc-code {{
+    text-align: center;
+    font-size: 12.5px;
+    color: #52525b;
+    margin-bottom: 20px;
+  }}
+  .intro {{ margin: 0 0 14px; }}
+  .info-table {{
+    width: 100%;
+    border-collapse: collapse;
+    margin: 10px 0 18px;
+  }}
+  .info-table td {{
+    border: 1px solid #e4e4e7;
+    padding: 9px 12px;
+    font-size: 13.5px;
+  }}
+  .info-table td.lbl {{
+    width: 38%;
+    background: #fafaf9;
+    color: #52525b;
+    font-weight: 600;
+  }}
+  .info-table td.val {{
+    color: #09090b;
+    font-weight: 600;
+  }}
+  .purpose-box {{
+    background: #f0fdfa;
+    border-left: 3px solid #0f766e;
+    padding: 10px 14px;
+    margin: 14px 0 24px;
+    font-size: 13.5px;
+  }}
+  .sig-wrap {{
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 28px;
+  }}
+  .sig-wrap td {{ width: 50%; vertical-align: top; }}
+  .sig-box {{ text-align: center; }}
+  .sig-date {{ font-style: italic; font-size: 13px; color: #3f3f46; }}
+  .sig-role {{ font-weight: 700; font-size: 13.5px; margin-top: 4px; text-transform: uppercase; }}
+  .sig-note {{ font-size: 11.5px; color: #71717a; font-style: italic; }}
+  .stamp {{
+    display: inline-block;
+    margin: 16px auto 8px;
+    padding: 6px 14px;
+    border: 2px solid #0f766e;
+    border-radius: 6px;
+    color: #0f766e;
+    font-weight: 700;
+    font-size: 11px;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+  }}
+  .footer {{
+    margin-top: 28px;
+    padding-top: 10px;
+    border-top: 1px solid #e4e4e7;
+    font-size: 11px;
+    color: #71717a;
+    text-align: center;
+  }}
+</style>
+</head>
+<body>
+  <table class="header-grid">
+    <tr>
+      <td style="width:46%;">
+        <div class="org-name">{company_upper}</div>
+        <div class="org-sub">Phòng Quản trị Nhân sự (HR)</div>
+        <div class="org-sub">Số: {html.escape(code)}</div>
+      </td>
+      <td style="width:54%;" class="motto">
+        <div class="motto-top">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+        <div class="motto-sub">Độc lập - Tự do - Hạnh phúc</div>
+      </td>
+    </tr>
+  </table>
+
+  <div class="doc-title">{title}</div>
+  <div class="doc-code">Mã xác thực điện tử: <strong>{html.escape(code)}</strong></div>
+
+  <p class="intro"><strong>{company_esc}</strong> trân trọng xác nhận thông tin nhân sự như sau:</p>
+
+  <table class="info-table">
+    <tr><td class="lbl">Họ và tên</td><td class="val">{honorific} {full_name}</td></tr>
+    <tr><td class="lbl">Mã nhân viên</td><td class="val">{emp_code}</td></tr>
+    <tr><td class="lbl">Chức vụ</td><td class="val">{position_title}</td></tr>
+    <tr><td class="lbl">Phòng ban</td><td class="val">{department_name}</td></tr>
+    <tr><td class="lbl">Ngày bắt đầu làm việc</td><td class="val">{start_text}</td></tr>
+    <tr><td class="lbl">{detail_label}</td><td class="val">{detail_value}</td></tr>
+  </table>
+
+  <div class="purpose-box">
+    Giấy xác nhận này được cấp theo đề nghị của nhân viên nhằm phục vụ mục đích:
+    <strong>{purpose_text}</strong>.
+  </div>
+
+  <table class="sig-wrap">
+    <tr>
+      <td></td>
+      <td class="sig-box">
+        <div class="sig-date">{date_vi}</div>
+        <div class="sig-role">ĐẠI DIỆN PHÒNG NHÂN SỰ</div>
+        <div class="sig-note">(Ký, ghi rõ họ tên và đóng dấu)</div>
+        <div class="stamp">ĐÃ XÁC THỰC · KORA HR</div>
+      </td>
+    </tr>
+  </table>
+
+  <div class="footer">
+    Văn bản được khởi tạo tự động từ hệ thống Kora People Operations · Mã {html.escape(code)}
+  </div>
+</body>
+</html>"""
 
 
 def get_certificate_for_download(req_id, user):

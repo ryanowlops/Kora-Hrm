@@ -15,6 +15,7 @@ import {
   TableSkeleton,
 } from '../../../components/ui';
 import { StaggerList, StaggerItem, AnimatedNumber } from '../../../components/motion';
+import PermissionMatrixCard from '../components/PermissionMatrixCard.jsx';
 
 /**
  * Trang Quản trị tài khoản (FR-01, route /admin).
@@ -83,6 +84,7 @@ export default function AdminPage() {
   // Hộp thoại xác nhận thay cho window.confirm: { kind: 'role' | 'toggle', user, nextRole?, nextActive? }
   const [confirm, setConfirm] = useState(null);
   const [kbNote, setKbNote] = useState('');
+  const [tab, setTab] = useState('users'); // 'users' | 'permissions'
   const searchTimer = useRef(null);
 
   const limit = 20;
@@ -220,6 +222,30 @@ export default function AdminPage() {
         </Card>
       ) : (
         <>
+          <div className="mb-4 inline-flex items-center gap-1 rounded-xl border border-zinc-200/80 bg-zinc-100/70 p-1">
+            {[
+              { id: 'users', label: `Tài khoản người dùng (${totalItems})` },
+              { id: 'permissions', label: 'Ma trận phân quyền (RBAC)' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                  tab === item.id
+                    ? 'bg-white text-zinc-950 shadow-xs ring-1 ring-zinc-200/80'
+                    : 'text-zinc-600 hover:text-zinc-950'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          {tab === 'permissions' ? (
+            <PermissionMatrixCard />
+          ) : (
+          <>
           <Card className="overflow-hidden">
             <CardHeader
               title="Tài khoản người dùng"
@@ -441,6 +467,8 @@ export default function AdminPage() {
               )}
             </CardBody>
           </Card>
+          </>
+          )}
         </>
       )}
 

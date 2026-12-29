@@ -1,25 +1,44 @@
 package com.hrmai.app.navigation
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,6 +52,7 @@ import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.DynamicFeed
@@ -54,6 +74,7 @@ import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -67,12 +88,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -84,13 +107,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.hrmai.app.R
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -100,12 +127,24 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.hrmai.app.core.di.AppContainer
+import com.hrmai.app.core.ui.EmptyState
+import com.hrmai.app.core.ui.HrmCard
 import com.hrmai.app.core.ui.InitialAvatar
+import com.hrmai.app.core.ui.KoraMascotAvatar
 import com.hrmai.app.core.ui.LoadingState
+import com.hrmai.app.core.ui.pressable
 import com.hrmai.app.core.ui.theme.BorderGray
 import com.hrmai.app.core.ui.theme.BrandBlue
+import com.hrmai.app.core.ui.theme.BrandBlueSoft
 import com.hrmai.app.core.ui.theme.CanvasGray
+import com.hrmai.app.core.ui.theme.CharcoalElevated
+import com.hrmai.app.core.ui.theme.CharcoalPrimary
 import com.hrmai.app.core.ui.theme.DangerRed
+import com.hrmai.app.core.ui.theme.DangerSoft
+import com.hrmai.app.core.ui.theme.InkDark
+import com.hrmai.app.core.ui.theme.InkMuted
+import com.hrmai.app.core.ui.theme.SurfaceSubtle
+import com.hrmai.app.core.ui.theme.TealGlow
 import com.hrmai.app.feature.admin.AdminRoute
 import com.hrmai.app.feature.announcements.AnnouncementsRoute
 import com.hrmai.app.feature.assets.AssetsRoute
@@ -150,6 +189,7 @@ import com.hrmai.app.feature.skills.SkillsRoute
 import com.hrmai.app.feature.surveys.SurveysRoute
 import com.hrmai.app.feature.teamcalendar.TeamCalendarRoute
 import com.hrmai.app.feature.training.TrainingRoute
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 object Routes {
@@ -234,7 +274,7 @@ private fun isRouteAllowed(route: String, role: String?, hasEmployee: Boolean): 
 private val TABS = listOf(
     Tab(Routes.HOME, "Trang chủ", Icons.Filled.Home),
     Tab(Routes.ATTENDANCE, "Chấm công", Icons.Filled.Fingerprint),
-    Tab(Routes.CHATBOT, "Chatbot", Icons.Filled.SmartToy),
+    Tab(Routes.CHATBOT, "Kora AI", Icons.Filled.SmartToy),
     Tab(Routes.FEED, "Bảng tin", Icons.Filled.DynamicFeed),
     Tab(Routes.MORE, "Thêm", Icons.Filled.GridView),
 )
@@ -281,52 +321,178 @@ private val DETAIL_TITLES = mapOf(
     Routes.OFFER_LETTERS to "Thư mời nhận việc",
 )
 
+private enum class AppStage { SPLASH, LOGIN, MAIN }
+
 @Composable
 fun HrmNavHost(container: AppContainer) {
     val session by container.sessionStore.sessionFlow.collectAsState()
     val sessionKnown by container.sessionStore.sessionKnown.collectAsState()
-    when {
-        // DataStore chưa phát giá trị đầu: hiện màn chờ, tránh chớp màn đăng nhập.
-        !sessionKnown -> SessionSplash()
-        session == null -> LoginRoute(container)
-        else -> MainShell(container)
+    // Giữ màn mở app tối thiểu 900ms để hiệu ứng thương hiệu Kora chạy trọn vẹn, không bị chớp.
+    var introDone by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(900L)
+        introDone = true
+    }
+    val stage = when {
+        !sessionKnown || !introDone -> AppStage.SPLASH
+        session == null -> AppStage.LOGIN
+        else -> AppStage.MAIN
+    }
+    AnimatedContent(
+        targetState = stage,
+        transitionSpec = {
+            (fadeIn(tween(380, easing = FastOutSlowInEasing)) +
+                scaleIn(tween(380, easing = FastOutSlowInEasing), initialScale = 0.97f)) togetherWith
+                (fadeOut(tween(260)) + scaleOut(tween(260), targetScale = 1.03f))
+        },
+        label = "appStage",
+    ) { target ->
+        when (target) {
+            AppStage.SPLASH -> SessionSplash()
+            AppStage.LOGIN -> LoginRoute(container)
+            AppStage.MAIN -> MainShell(container)
+        }
     }
 }
 
-/** Màn chờ nhẹ trong lúc khôi phục phiên đã lưu (logo hiện dần + vòng tải). */
+/** Màn mở app Kora: nền Charcoal sang trọng, quầng sáng Deep Teal thở chậm, mascot bật spring. */
 @Composable
 private fun SessionSplash() {
-    // Logo hiện dần + phóng nhẹ 0.9 -> 1 (500ms) thay vì đứng yên.
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { visible = true }
-    val logoScale by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.9f,
-        animationSpec = tween(500),
-        label = "splashScale",
+    val mascotProgress = remember { Animatable(0f) }
+    val textProgress = remember { Animatable(0f) }
+    val barProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        mascotProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+        )
+    }
+    LaunchedEffect(Unit) {
+        delay(170L)
+        textProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(420, easing = FastOutSlowInEasing),
+        )
+    }
+    LaunchedEffect(Unit) {
+        delay(280L)
+        barProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(550, easing = FastOutSlowInEasing),
+        )
+    }
+
+    val infinite = rememberInfiniteTransition(label = "splashGlow")
+    val glowPulse by infinite.animateFloat(
+        initialValue = 0.88f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(
+            tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse,
+        ),
+        label = "glowPulse",
     )
-    val logoAlpha by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(500),
-        label = "splashAlpha",
-    )
+
     Box(
-        modifier = Modifier.fillMaxSize().background(CanvasGray),
+        modifier = Modifier.fillMaxSize().background(Color(0xFF141417)),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            // Logo mới: 3 người vươn lên (khớp logo web client/public/logo.svg)
-            Image(
-                painter = painterResource(R.drawable.logo_mark),
-                contentDescription = "HRM AI",
-                modifier = Modifier.size(72.dp).graphicsLayer {
-                    scaleX = logoScale
-                    scaleY = logoScale
-                    alpha = logoAlpha
-                },
+        // Quầng sáng Deep Forest Teal lan tỏa mềm sau mascot
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val radius = size.minDimension * 0.52f * glowPulse
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        BrandBlue.copy(alpha = 0.34f),
+                        BrandBlue.copy(alpha = 0.08f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.5f, size.height * 0.44f),
+                    radius = radius,
+                ),
+                center = Offset(size.width * 0.5f, size.height * 0.44f),
+                radius = radius,
             )
-            Spacer(Modifier.height(20.dp))
-            LoadingState()
         }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 32.dp),
+        ) {
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    val p = mascotProgress.value
+                    scaleX = 0.72f + 0.28f * p
+                    scaleY = 0.72f + 0.28f * p
+                    alpha = p.coerceIn(0f, 1f)
+                },
+            ) {
+                KoraMascotAvatar(sizeDp = 104, thinking = true)
+            }
+
+            Spacer(Modifier.height(22.dp))
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.graphicsLayer {
+                    val p = textProgress.value
+                    alpha = p
+                    translationY = (1f - p) * 20f
+                },
+            ) {
+                Text(
+                    text = "Kora",
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.8).sp,
+                    color = Color.White,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "PEOPLE OPERATIONS",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 2.6.sp,
+                    color = Color(0xFF5EEAD4),
+                )
+            }
+
+            Spacer(Modifier.height(28.dp))
+
+            // Thanh tải mỏng mượt tông Teal trên nền tối
+            Box(
+                modifier = Modifier
+                    .width(128.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.12f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(barProgress.value.coerceAtLeast(0.08f))
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(BrandBlue, Color(0xFF2DD4BF)),
+                            ),
+                        ),
+                )
+            }
+        }
+
+        Text(
+            text = "Kora Workspace · AI-Powered HRM",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.38f),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 36.dp),
+        )
     }
 }
 
@@ -357,42 +523,152 @@ private fun MainShell(container: AppContainer) {
     }
 
     Scaffold(
+        containerColor = CanvasGray,
         topBar = {
             // 3 man chi tiet co tieu de + nut quay lai rieng trong man hinh
             val hasOwnHeader = currentRoute in setOf(
                 Routes.EMPLOYEE_DETAIL, Routes.RECRUITMENT_JOB, Routes.JOB_DETAIL,
             )
             if (!isTab && currentRoute != null && !hasOwnHeader) {
-                TopAppBar(
-                    title = { Text(DETAIL_TITLES[currentRoute] ?: "") },
-                    navigationIcon = {
-                        IconButton(onClick = { navController.popBackStack() }) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Quay lại",
+                Column(modifier = Modifier.background(Color.White)) {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = DETAIL_TITLES[currentRoute] ?: "",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = InkDark,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                    },
-                )
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.White,
+                            navigationIconContentColor = InkDark,
+                        ),
+                        navigationIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .padding(start = 12.dp, end = 6.dp)
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(SurfaceSubtle)
+                                    .pressable { navController.popBackStack() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Quay lại",
+                                    tint = InkDark,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        },
+                    )
+                    HorizontalDivider(color = BorderGray)
+                }
             }
         },
         bottomBar = {
-            NavigationBar {
-                TABS.forEach { tab ->
-                    val selected = backStack?.destination?.hierarchy?.any { it.route == tab.route } == true
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { openRoute(tab.route) },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
-                    )
+            val haptic = LocalHapticFeedback.current
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Transparent)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, BorderGray, RoundedCornerShape(26.dp)),
+                    shape = RoundedCornerShape(26.dp),
+                    color = Color.White,
+                    shadowElevation = 8.dp,
+                    tonalElevation = 0.dp,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TABS.forEach { tab ->
+                            val selected = backStack?.destination?.hierarchy?.any { it.route == tab.route } == true
+                            val isKora = tab.route == Routes.CHATBOT
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (selected) 1.12f else 1f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium,
+                                ),
+                                label = "navIconScale",
+                            )
+                            val pillBg = when {
+                                selected && isKora -> CharcoalPrimary
+                                selected -> BrandBlueSoft
+                                else -> Color.Transparent
+                            }
+                            val fg = when {
+                                selected && isKora -> Color.White
+                                selected -> BrandBlue
+                                else -> InkMuted
+                            }
+                            val interaction = remember { MutableInteractionSource() }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(pillBg)
+                                    .clickable(
+                                        interactionSource = interaction,
+                                        indication = null,
+                                    ) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        openRoute(tab.route)
+                                    }
+                                    .padding(vertical = 7.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    },
+                                ) {
+                                    if (isKora) {
+                                        KoraMascotAvatar(
+                                            sizeDp = 26,
+                                            celebrate = selected,
+                                        )
+                                    } else {
+                                        Icon(
+                                            tab.icon,
+                                            contentDescription = tab.label,
+                                            tint = fg,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = fg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         },
     ) { padding ->
-        // SharedTransitionLayout: cho shared element Job/Employee bay sang màn
-        // chi tiết (xem core/ui/Motion.kt sharedContent). Chuyển màn trượt+mờ
-        // 260ms bên trong giữ nguyên.
         SharedTransitionLayout(modifier = Modifier.fillMaxSize().padding(padding)) {
             val sharedScope = this
             NavHost(
@@ -400,16 +676,28 @@ private fun MainShell(container: AppContainer) {
                 startDestination = Routes.HOME,
                 modifier = Modifier.fillMaxSize(),
             enterTransition = {
-                slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(260)) + fadeIn(tween(260))
+                slideIntoContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Left,
+                    tween(280, easing = FastOutSlowInEasing),
+                ) { it / 5 } + fadeIn(tween(240)) + scaleIn(tween(280), initialScale = 0.97f)
             },
             exitTransition = {
-                slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(260)) + fadeOut(tween(260))
+                slideOutOfContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Left,
+                    tween(240, easing = FastOutSlowInEasing),
+                ) { it / 8 } + fadeOut(tween(180)) + scaleOut(tween(240), targetScale = 0.98f)
             },
             popEnterTransition = {
-                slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(260)) + fadeIn(tween(260))
+                slideIntoContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Right,
+                    tween(280, easing = FastOutSlowInEasing),
+                ) { it / 5 } + fadeIn(tween(240)) + scaleIn(tween(280), initialScale = 0.98f)
             },
             popExitTransition = {
-                slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, tween(260)) + fadeOut(tween(260))
+                slideOutOfContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Right,
+                    tween(240, easing = FastOutSlowInEasing),
+                ) { it / 8 } + fadeOut(tween(180)) + scaleOut(tween(240), targetScale = 0.97f)
             },
         ) {
             composable(Routes.HOME) {
@@ -644,61 +932,203 @@ private fun MoreRoute(
     }
     val orderedSections = sections.sortedBy { sectionOrder.indexOf(it.title) }
 
+    var query by remember { mutableStateOf("") }
+    val normalizedQuery = query.trim().lowercase()
+    val filteredSections = remember(orderedSections, normalizedQuery) {
+        if (normalizedQuery.isEmpty()) orderedSections
+        else orderedSections.mapNotNull { sec ->
+            val matched = sec.items.filter { (_, label, _) ->
+                label.lowercase().contains(normalizedQuery)
+            }
+            if (matched.isEmpty()) null else sec.copy(items = matched)
+        }
+    }
+    val roleLabel = when (role) {
+        "admin" -> "Quản trị viên"
+        "hr" -> "Nhân sự (HR)"
+        "manager" -> "Quản lý"
+        else -> "Nhân viên"
+    }
+
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CanvasGray)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            InitialAvatar(user?.fullName, 52)
-            Column(Modifier.padding(start = 12.dp)) {
-                Text(
-                    user?.fullName ?: "—",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+        // Thẻ hồ sơ Charcoal × Deep Teal — bấm để mở Hồ sơ cá nhân
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(CharcoalPrimary, CharcoalElevated),
+                    ),
                 )
-                Text(
-                    listOfNotNull(user?.positionName, user?.departmentName).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                .pressable { onOpenRoute(Routes.PROFILE) }
+                .padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                InitialAvatar(user?.fullName, 54)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 14.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            user?.fullName ?: "—",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(BrandBlue.copy(alpha = 0.28f))
+                                .border(1.dp, TealGlow.copy(alpha = 0.35f), RoundedCornerShape(50))
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = roleLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TealGlow,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    val subtitle = listOfNotNull(user?.positionName, user?.departmentName)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                    if (subtitle.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Icon(
+                    Icons.Filled.ChevronRight,
+                    contentDescription = "Xem hồ sơ",
+                    tint = Color.White.copy(alpha = 0.6f),
                 )
             }
         }
-        Spacer(Modifier.height(20.dp))
-        orderedSections.forEach { section ->
-            if (section.title != null) {
+
+        // Thanh lọc nhanh chức năng (30+ màn hình HRM)
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = {
                 Text(
-                    section.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 10.dp, bottom = 10.dp),
+                    "Tìm nhanh chức năng...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = InkMuted,
                 )
-            }
-            section.items.forEachIndexed { index, (route, label, icon) ->
-                MoreMenuRow(
-                    label = label,
-                    icon = icon,
-                    onClick = { onOpenRoute(route) },
+            },
+            leadingIcon = {
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = InkMuted,
+                    modifier = Modifier.size(20.dp),
                 )
-                if (index < section.items.lastIndex) {
-                    HorizontalDivider(color = BorderGray)
+            },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Xóa",
+                            tint = InkMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White,
+                focusedBorderColor = BrandBlue,
+                unfocusedBorderColor = BorderGray,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (filteredSections.isEmpty()) {
+            EmptyState("Không tìm thấy chức năng khớp với \"$query\".")
+        } else {
+            filteredSections.forEach { section ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (section.title != null) {
+                        Text(
+                            section.title.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            color = InkMuted,
+                            modifier = Modifier.padding(start = 6.dp, top = 4.dp),
+                        )
+                    }
+                    HrmCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Column {
+                            section.items.forEachIndexed { index, (route, label, icon) ->
+                                MoreMenuRow(
+                                    label = label,
+                                    icon = icon,
+                                    onClick = { onOpenRoute(route) },
+                                )
+                                if (index < section.items.lastIndex) {
+                                    HorizontalDivider(
+                                        color = BorderGray.copy(alpha = 0.75f),
+                                        modifier = Modifier.padding(start = 54.dp, end = 8.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        HorizontalDivider(color = BorderGray)
-        MoreMenuRow(
-            label = "Đăng xuất",
-            icon = Icons.AutoMirrored.Filled.Logout,
-            tint = MaterialTheme.colorScheme.error,
-            labelColor = MaterialTheme.colorScheme.error,
-            showChevron = false,
-            onClick = { showLogoutDialog = true },
-        )
-        Spacer(Modifier.height(24.dp))
+
+        HrmCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            MoreMenuRow(
+                label = "Đăng xuất",
+                icon = Icons.AutoMirrored.Filled.Logout,
+                tint = DangerRed,
+                iconBg = DangerSoft,
+                labelColor = DangerRed,
+                showChevron = false,
+                onClick = { showLogoutDialog = true },
+            )
+        }
+
         Text(
-            "HRM AI Mobile v1.1 · Dữ liệu đồng bộ với bản web",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            "Kora Mobile v2.0 · Đồng bộ thời gian thực với bản web",
+            style = MaterialTheme.typography.labelSmall,
+            color = InkMuted,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .padding(top = 4.dp, bottom = 8.dp),
         )
     }
 
@@ -722,12 +1152,13 @@ private fun MoreRoute(
     }
 }
 
-/** Một hàng mục menu gọn (~54.dp): icon + nhãn + chevron, thay thẻ HrmCard cũ. */
+/** Một hàng mục menu hiện đại: huy hiệu icon bo góc 36dp + nhãn + chevron. */
 @Composable
 private fun MoreMenuRow(
     label: String,
     icon: ImageVector,
     tint: Color? = null,
+    iconBg: Color? = null,
     labelColor: Color? = null,
     showChevron: Boolean = true,
     onClick: () -> Unit,
@@ -736,26 +1167,40 @@ private fun MoreMenuRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(54.dp)
-            .clickable { onClick() }
-            .padding(horizontal = 4.dp),
+            .clip(RoundedCornerShape(14.dp))
+            .pressable { onClick() }
+            .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            icon,
-            contentDescription = label,
-            tint = tint ?: MaterialTheme.colorScheme.primary,
-        )
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(iconBg ?: BrandBlueSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = tint ?: BrandBlue,
+                modifier = Modifier.size(19.dp),
+            )
+        }
         Text(
             label,
             style = MaterialTheme.typography.bodyLarge,
-            color = labelColor ?: MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Medium,
+            color = labelColor ?: InkDark,
             modifier = Modifier.padding(start = 12.dp).weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         if (showChevron) {
             Icon(
                 Icons.Filled.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = InkMuted.copy(alpha = 0.7f),
+                modifier = Modifier.size(20.dp),
             )
         }
     }

@@ -211,7 +211,7 @@ export default function LoginPage() {
               >
                 <div className="flex items-center gap-2.5">
                   <motion.img
-                    src="/agent-avatar.jpg"
+                    src="/logo.jpg"
                     alt="Kora AI"
                     animate={
                       reduce

@@ -54,6 +54,19 @@ export async function setUserActive(userId, isActive) {
   return body?.data ?? body;
 }
 
+/** Ma trận phân quyền RBAC chi tiết (chỉ Admin). */
+export async function getPermissionsMatrix() {
+  return bodyOf(await api.get('/users/permissions'));
+}
+
+export async function savePermissionsMatrix(matrix) {
+  return bodyOf(await api.put('/users/permissions', { matrix }));
+}
+
+export async function resetPermissionsMatrix() {
+  return bodyOf(await api.post('/users/permissions/reset'));
+}
+
 /* ------------------------------ Xử lý lỗi -------------------------------- */
 
 /** Chuyển lỗi API thành thông báo tiếng Việt thân thiện (ưu tiên message của server). */

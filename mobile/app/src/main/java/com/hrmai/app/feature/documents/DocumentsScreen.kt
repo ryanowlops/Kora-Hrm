@@ -14,16 +14,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -40,6 +45,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,8 +58,10 @@ import com.hrmai.app.core.ui.EmptyState
 import com.hrmai.app.core.ui.ErrorState
 import com.hrmai.app.core.ui.HrmCard
 import com.hrmai.app.core.ui.InitialAvatar
+import com.hrmai.app.core.ui.OfficePreviewDialog
 import com.hrmai.app.core.ui.SkeletonBlock
 import com.hrmai.app.core.ui.StatusChip
+import kotlinx.coroutines.launch
 import com.hrmai.app.core.ui.theme.BrandBlue
 import com.hrmai.app.core.ui.theme.BrandBlueDark
 import com.hrmai.app.core.ui.theme.BrandBlueSoft
@@ -85,6 +93,29 @@ private fun DocumentsScreen(vm: DocumentsViewModel) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var decisionTarget by remember { mutableStateOf<CertDecisionTarget?>(null) }
     var issuedTarget by remember { mutableStateOf<CertificateDto?>(null) }
+    val scope = rememberCoroutineScope()
+    var previewDoc by remember { mutableStateOf<DocumentDto?>(null) }
+    var previewHtml by remember { mutableStateOf<String?>(null) }
+    var previewLoading by remember { mutableStateOf(false) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+
+    fun openDocPreview(doc: DocumentDto) {
+        val docId = doc.id ?: return
+        previewDoc = doc
+        previewLoading = true
+        previewError = null
+        scope.launch {
+            vm.loadDocumentPreviewHtml(docId)
+                .onSuccess {
+                    previewHtml = it
+                    previewLoading = false
+                }
+                .onFailure { e ->
+                    previewError = e.message ?: "Không tải được bản xem trước tài liệu."
+                    previewLoading = false
+                }
+        }
+    }
 
     LaunchedEffect(state.message) {
         val msg = state.message ?: return@LaunchedEffect
@@ -110,7 +141,7 @@ private fun DocumentsScreen(vm: DocumentsViewModel) {
             }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (state.tab) {
-                    0 -> DocumentsTab(state, vm)
+                    0 -> DocumentsTab(state, vm, onPreviewDoc = ::openDocPreview)
                     1 -> MyCertsTab(
                         state = state,
                         vm = vm,
@@ -175,6 +206,21 @@ private fun DocumentsScreen(vm: DocumentsViewModel) {
             },
         )
     }
+
+    previewDoc?.let { doc ->
+        OfficePreviewDialog(
+            title = doc.originalFilename ?: doc.title ?: "Tài liệu",
+            htmlContent = previewHtml,
+            loading = previewLoading,
+            error = previewError,
+            onRetry = { openDocPreview(doc) },
+            onDismiss = {
+                previewDoc = null
+                previewHtml = null
+                previewError = null
+            },
+        )
+    }
 }
 
 // ----------------------------------------------------------------------
@@ -183,7 +229,11 @@ private fun DocumentsScreen(vm: DocumentsViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DocumentsTab(state: DocumentsUiState, vm: DocumentsViewModel) {
+private fun DocumentsTab(
+    state: DocumentsUiState,
+    vm: DocumentsViewModel,
+    onPreviewDoc: (DocumentDto) -> Unit,
+) {
     PullToRefreshBox(
         isRefreshing = state.docsRefreshing,
         onRefresh = { vm.refreshDocuments() },
@@ -216,7 +266,7 @@ private fun DocumentsTab(state: DocumentsUiState, vm: DocumentsViewModel) {
                 }
                 else -> {
                     items(state.documents, key = { it.id ?: 0 }) { doc ->
-                        DocumentCard(doc)
+                        DocumentCard(doc, onPreview = { onPreviewDoc(doc) })
                     }
                 }
             }
@@ -225,7 +275,7 @@ private fun DocumentsTab(state: DocumentsUiState, vm: DocumentsViewModel) {
 }
 
 @Composable
-private fun DocumentCard(doc: DocumentDto) {
+private fun DocumentCard(doc: DocumentDto, onPreview: () -> Unit) {
     HrmCard(modifier = Modifier.fillMaxWidth()) {
         Column {
             Row(
@@ -268,6 +318,30 @@ private fun DocumentCard(doc: DocumentDto) {
                     style = MaterialTheme.typography.bodySmall,
                     color = InkMuted,
                 )
+            }
+            if (doc.id != null) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onPreview,
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = BrandBlueSoft,
+                        contentColor = BrandBlue,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Visibility,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Xem trực tiếp",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
     }

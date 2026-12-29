@@ -39,6 +39,9 @@ class KbDocument(TimestampMixin, db.Model):
 
 class KbChunk(TimestampMixin, db.Model):
     __tablename__ = "kb_chunks"
+    __table_args__ = (
+        db.Index("ix_kb_chunks_doc_order", "document_id", "chunk_index"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     document_id = db.Column(
@@ -58,6 +61,9 @@ class KbChunk(TimestampMixin, db.Model):
 
 class ChatLog(TimestampMixin, db.Model):
     __tablename__ = "chat_logs"
+    __table_args__ = (
+        db.Index("ix_chat_logs_user_recent", "user_id", "created_at", "id"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(

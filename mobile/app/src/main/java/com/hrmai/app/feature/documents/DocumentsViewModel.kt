@@ -291,6 +291,12 @@ class DocumentsViewModel(
 
     fun consumeMessage() = _state.update { it.copy(message = null) }
 
+    suspend fun loadDocumentPreviewHtml(id: Int): Result<String> = runCatching {
+        api.previewDocument(id).string()
+    }.recoverCatching { e ->
+        throw e.toApiException()
+    }
+
     class Factory(
         private val api: DocumentsApi,
         private val sessionStore: SessionStore,

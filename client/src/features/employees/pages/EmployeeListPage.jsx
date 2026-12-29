@@ -382,11 +382,12 @@ export default function EmployeeListPage() {
   return (
     <div className="page-shell">
       <PageHeader
+        eyebrow="Hồ sơ & Danh bạ"
         title="Nhân viên"
-        subtitle={meta ? <>Tổng cộng <AnimatedNumber value={meta.totalItems} /> nhân viên</> : 'Quản lý hồ sơ nhân viên toàn công ty'}
+        subtitle={meta ? <>Tổng cộng <AnimatedNumber value={meta.totalItems} /> nhân viên trong phạm vi quản lý</> : 'Quản lý hồ sơ nhân viên toàn công ty'}
         actions={
           canWrite ? (
-            <Button type="button" onClick={() => setFormTarget('create')}>
+            <Button type="button" size="sm" onClick={() => setFormTarget('create')}>
               + Thêm nhân viên
             </Button>
           ) : undefined
@@ -394,7 +395,7 @@ export default function EmployeeListPage() {
       />
 
       {/* Thanh công cụ: tìm kiếm + bộ lọc */}
-      <Card className="mb-5 p-4 sm:p-5">
+      <Card className="mb-4 p-3">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="relative">
             <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400">

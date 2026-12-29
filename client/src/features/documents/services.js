@@ -55,6 +55,20 @@ export async function downloadDocument(id, filename) {
   saveBlob(blob, filename || `tai-lieu-${id}`);
 }
 
+export async function fetchDocumentBlob(id) {
+  const blob = await axiosClient.get(`/documents/${id}/download`, {
+    responseType: 'blob',
+  });
+  return blob instanceof Blob ? blob : new Blob([blob]);
+}
+
+export async function fetchDocumentPreviewHtml(id) {
+  const data = await axiosClient.get(`/documents/${id}/preview`, {
+    responseType: 'text',
+  });
+  return typeof data === 'string' ? data : String(data || '');
+}
+
 export async function getExpiringDocuments(params = {}) {
   const res = await axiosClient.get('/documents/expiring', { params });
   return unwrapList(res);
@@ -77,11 +91,21 @@ export async function decideCertificate(id, payload) {
   return unwrapMember(res);
 }
 
-export async function downloadCertificate(id) {
+export async function downloadCertificate(id, format = 'doc') {
+  const ext = format === 'html' ? 'html' : format === 'txt' ? 'txt' : 'doc';
   const blob = await axiosClient.get(`/documents/certificates/${id}/download`, {
+    params: { format: ext },
     responseType: 'blob',
   });
-  saveBlob(blob, `giay-xac-nhan-${id}.txt`);
+  saveBlob(blob, `giay-xac-nhan-${id}.${ext}`);
+}
+
+export async function fetchCertificateHtml(id) {
+  const data = await axiosClient.get(`/documents/certificates/${id}/download`, {
+    params: { format: 'html', inline: 1 },
+    responseType: 'text',
+  });
+  return typeof data === 'string' ? data : String(data || '');
 }
 
 // Chuẩn hoá lỗi API { error: { code, message, details } } cho form.

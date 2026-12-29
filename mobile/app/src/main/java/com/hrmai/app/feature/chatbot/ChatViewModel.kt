@@ -86,6 +86,7 @@ class ChatViewModel(
                 ),
             )
             val action = parseAction(log.optJSONObject("action"))
+            val widget = parseWidget(log.optJSONObject("widget"))
             out.add(
                 ChatMessage(
                     id = "h-$id-a",
@@ -93,8 +94,10 @@ class ChatViewModel(
                     text = log.optString("answer"),
                     sources = parseSources(log.optJSONArray("sources")),
                     mode = log.optString("mode").takeIf { it.isNotBlank() },
+                    widget = widget,
                     action = action,
                     actionStatus = if (action != null) ActionStatus.HISTORY else null,
+                    isFresh = false,
                     createdAt = createdAt,
                 ),
             )
@@ -129,12 +132,14 @@ class ChatViewModel(
                             if (m.id == typingId) {
                                 m.copy(
                                     isTyping = false,
+                                    isFresh = true,
                                     text = parsed.answer.ifBlank {
-                                        "Chatbot chưa trả về nội dung, vui lòng thử lại."
+                                        "Kora AI chưa trả về nội dung, vui lòng thử lại."
                                     },
                                     sources = parsed.sources,
                                     mode = parsed.mode,
                                     retrievalMode = parsed.retrievalMode,
+                                    widget = parsed.widget,
                                     action = parsed.action,
                                     actionStatus = if (parsed.action != null) {
                                         ActionStatus.PENDING
@@ -182,6 +187,7 @@ class ChatViewModel(
         val sources: List<ChatSource>,
         val mode: String?,
         val retrievalMode: String?,
+        val widget: ChatWidget?,
         val action: ChatAction?,
     )
 
@@ -201,6 +207,7 @@ class ChatViewModel(
             sources = parseSources(payload.optJSONArray("sources")),
             mode = mode,
             retrievalMode = retrievalMode,
+            widget = parseWidget(payload.optJSONObject("widget")),
             action = parseAction(payload.optJSONObject("action")),
         )
     }
@@ -305,6 +312,97 @@ class ChatViewModel(
             out.add(ChatSource(title = title, page = page, excerpt = excerpt))
         }
         return out
+    }
+
+    private fun parseWidget(obj: JSONObject?): ChatWidget? {
+        if (obj == null) return null
+        val metrics = mutableListOf<WidgetMetric>()
+        val metricsArr = obj.optJSONArray("metrics")
+        if (metricsArr != null) {
+            for (i in 0 until metricsArr.length()) {
+                val m = metricsArr.optJSONObject(i) ?: continue
+                metrics.add(
+                    WidgetMetric(
+                        label = m.optString("label"),
+                        value = m.optString("value"),
+                        sub = m.optString("sub"),
+                    ),
+                )
+            }
+        }
+        val bars = mutableListOf<WidgetBar>()
+        val barsArr = obj.optJSONArray("bars")
+        if (barsArr != null) {
+            for (i in 0 until barsArr.length()) {
+                val b = barsArr.optJSONObject(i) ?: continue
+                bars.add(
+                    WidgetBar(
+                        label = b.optString("label"),
+                        value = b.optString("value"),
+                        pct = b.optInt("pct", 0),
+                    ),
+                )
+            }
+        }
+        val tableObj = obj.optJSONObject("table")
+        val table = if (tableObj != null) {
+            val cols = mutableListOf<String>()
+            val colsArr = tableObj.optJSONArray("columns")
+            if (colsArr != null) {
+                for (i in 0 until colsArr.length()) cols.add(colsArr.optString(i))
+            }
+            val rows = mutableListOf<List<String>>()
+            val rowsArr = tableObj.optJSONArray("rows")
+            if (rowsArr != null) {
+                for (i in 0 until rowsArr.length()) {
+                    val rArr = rowsArr.optJSONArray(i) ?: continue
+                    val row = mutableListOf<String>()
+                    for (j in 0 until rArr.length()) row.add(rArr.optString(j))
+                    rows.add(row)
+                }
+            }
+            if (cols.isNotEmpty() || rows.isNotEmpty()) WidgetTable(cols, rows) else null
+        } else {
+            null
+        }
+        val exportObj = obj.optJSONObject("export")
+        val exportMeta = exportObj?.optString("dataset")?.takeIf { it.isNotBlank() }?.let { ds ->
+            WidgetExport(
+                dataset = ds,
+                defaultFormat = exportObj.optString("defaultFormat").ifBlank { "excel" },
+                month = if (exportObj.has("month") && !exportObj.isNull("month")) exportObj.optInt("month") else null,
+                year = if (exportObj.has("year") && !exportObj.isNull("year")) exportObj.optInt("year") else null,
+            )
+        }
+        if (metrics.isEmpty() && bars.isEmpty() && table == null && exportMeta == null) return null
+        return ChatWidget(
+            kind = obj.optString("kind").ifBlank { "analytics" },
+            title = obj.optString("title"),
+            subtitle = obj.optString("subtitle"),
+            metrics = metrics,
+            barsTitle = obj.optString("barsTitle"),
+            bars = bars,
+            tableTitle = obj.optString("tableTitle"),
+            table = table,
+            export = exportMeta,
+        )
+    }
+
+    suspend fun loadExportPreviewHtml(
+        dataset: String,
+        format: String,
+        month: Int?,
+        year: Int?,
+    ): Result<String> = runCatching {
+        api.exportPreview(
+            dataset = dataset,
+            format = format,
+            inline = 1,
+            month = month,
+            year = year,
+        ).string()
+    }.recoverCatching { e ->
+        throw e.toApiException()
     }
 
     private fun parseAction(obj: JSONObject?): ChatAction? {

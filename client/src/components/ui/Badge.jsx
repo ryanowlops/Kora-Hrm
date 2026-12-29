@@ -1,22 +1,18 @@
-// Huy hiệu trạng thái v4 — ánh xạ tone sang bộ màu ngữ nghĩa Untitled UI
-// (hợp đồng thiết kế mục 2): success #ECFDF3/#067647 · warning #FFFAEB/#B54708
-// · error #FEF3F2/#B42318 · info = brand · neutral = gray · violet giữ tím nhạt.
-// tone: slate | blue | green | amber | red | violet | teal
 const TONES = {
-  slate: { chip: 'bg-gray-100 text-gray-700 ring-gray-200', dot: 'bg-gray-500' },
-  blue: { chip: 'bg-brand-50 text-brand-700 ring-brand-200', dot: 'bg-brand-600' },
-  green: { chip: 'bg-[#ECFDF3] text-[#067647] ring-[#ABEFC6]', dot: 'bg-[#12B76A]' },
-  amber: { chip: 'bg-[#FFFAEB] text-[#B54708] ring-[#FEDF89]', dot: 'bg-[#F79009]' },
-  red: { chip: 'bg-[#FEF3F2] text-[#B42318] ring-[#FECDCA]', dot: 'bg-[#F04438]' },
-  violet: { chip: 'bg-violet-50 text-violet-700 ring-violet-200', dot: 'bg-violet-500' },
-  teal: { chip: 'bg-accent-50 text-accent-700 ring-accent-100', dot: 'bg-accent-500' },
+  slate: { chip: 'bg-zinc-100 text-zinc-700 ring-zinc-200/90', dot: 'bg-zinc-500' },
+  blue: { chip: 'bg-teal-50 text-teal-800 ring-teal-200/80', dot: 'bg-teal-600' },
+  green: { chip: 'bg-emerald-50 text-emerald-800 ring-emerald-200/80', dot: 'bg-emerald-600' },
+  amber: { chip: 'bg-amber-50 text-amber-800 ring-amber-200/80', dot: 'bg-amber-500' },
+  red: { chip: 'bg-rose-50 text-rose-800 ring-rose-200/80', dot: 'bg-rose-600' },
+  violet: { chip: 'bg-violet-50 text-violet-800 ring-violet-200/80', dot: 'bg-violet-600' },
+  teal: { chip: 'bg-teal-50 text-teal-800 ring-teal-200/80', dot: 'bg-teal-600' },
 };
 
 export default function Badge({ tone = 'slate', dot = false, className = '', children }) {
   const t = TONES[tone] || TONES.slate;
   return (
     <span className={`ui-badge ${t.chip} ${className}`}>
-      {dot && <span className={`h-1.5 w-1.5 rounded-full ${t.dot}`} />}
+      {dot && <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${t.dot}`} />}
       {children}
     </span>
   );

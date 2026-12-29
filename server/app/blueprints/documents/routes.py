@@ -107,6 +107,29 @@ def download_document(doc_id):
         return _error(exc)
 
 
+@bp.route("/<int:doc_id>/preview", methods=["GET"])
+@require_roles(*READ_ROLES)
+def preview_document(doc_id):
+    """Xem trước trực tiếp file Office (.docx/.xlsx/.doc/.xls), CSV, TXT, HTML, PDF/ảnh."""
+    from app.blueprints.documents import office_preview
+
+    try:
+        user = services.current_user()
+        doc, abs_path = services.get_document_for_download(doc_id, user)
+        html_str = office_preview.render_file_preview_html(abs_path, doc.original_filename)
+        if html_str is None:
+            return send_file(
+                abs_path,
+                as_attachment=False,
+                download_name=doc.original_filename,
+            )
+        resp = Response(html_str.encode("utf-8"), mimetype="text/html; charset=utf-8")
+        resp.headers["Content-Disposition"] = "inline"
+        return resp
+    except ApiError as exc:
+        return _error(exc)
+
+
 @bp.route("/<int:doc_id>", methods=["DELETE"])
 @require_roles(*READ_ROLES)
 def delete_document(doc_id):
@@ -170,13 +193,34 @@ def download_certificate(req_id):
     try:
         user = services.current_user()
         req = services.get_certificate_for_download(req_id, user)
-        payload = req.issued_content.encode("utf-8")
-        filename = f"giay-xac-nhan-{req.id}.txt"
+        fmt = (request.args.get("format") or "doc").strip().lower()
+        inline = request.args.get("inline") == "1"
+
+        if fmt == "txt":
+            payload = req.issued_content.encode("utf-8")
+            return send_file(
+                io.BytesIO(payload),
+                as_attachment=not inline,
+                download_name=f"giay-xac-nhan-{req.id}.txt",
+                mimetype="text/plain",
+            )
+
+        html_doc = services.build_issued_html(req)
+        payload = html_doc.encode("utf-8")
+        if fmt == "html" or inline:
+            return send_file(
+                io.BytesIO(payload),
+                as_attachment=not inline,
+                download_name=f"giay-xac-nhan-{req.id}.html",
+                mimetype="text/html",
+            )
+
+        # Mặc định tải Word (.doc) mở thẳng bằng MS Word / Google Docs / LibreOffice
         return send_file(
             io.BytesIO(payload),
             as_attachment=True,
-            download_name=filename,
-            mimetype="text/plain; charset=utf-8",
+            download_name=f"giay-xac-nhan-{req.id}.doc",
+            mimetype="application/msword; charset=utf-8",
         )
     except ApiError as exc:
         return _error(exc)

@@ -35,13 +35,17 @@ from __future__ import annotations
 import json
 import math
 import re
+import threading
+import time
 import unicodedata
-from collections import Counter
+from collections import Counter, OrderedDict
 
 from flask import current_app
+from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 
 from app.blueprints.chat import actions as chat_actions
+from app.blueprints.chat import agent as chat_agent
 from app.blueprints.chat import tools as chat_tools
 from app.blueprints.kb import services as kb_services
 from app.extensions import db
@@ -193,6 +197,178 @@ def _cosine(a: list[float], b: list[float]) -> float | None:
     return dot / norm
 
 
+# ---------------------------------------------------------------------------
+# Cache chỉ mục KB trong RAM (tự vô hiệu khi DB đổi — siêu nhanh cho PostgreSQL)
+# ---------------------------------------------------------------------------
+
+_RAG_LOCK = threading.Lock()
+_RAG_INDEX_CACHE: dict[str, object] = {"key": None, "data": None}
+_QUERY_VEC_CACHE: OrderedDict[str, tuple[float, ...]] = OrderedDict()
+_QUERY_VEC_MAX = 64
+
+
+def invalidate_rag_cache() -> None:
+    """Xoá cache RAM của KB index & query embedding (gọi được từ test/KB write)."""
+    with _RAG_LOCK:
+        _RAG_INDEX_CACHE["key"] = None
+        _RAG_INDEX_CACHE["data"] = None
+        _QUERY_VEC_CACHE.clear()
+
+
+def _normalize_vec(vec) -> tuple[float, ...] | None:
+    if not vec:
+        return None
+    vals = tuple(float(x) for x in vec)
+    norm = math.sqrt(sum(x * x for x in vals))
+    if norm == 0:
+        return None
+    inv = 1.0 / norm
+    return tuple(x * inv for x in vals)
+
+
+def _cached_embed_query(question: str) -> tuple[float, ...] | None:
+    key = (question or "").strip().lower()
+    if not key:
+        return None
+    with _RAG_LOCK:
+        hit = _QUERY_VEC_CACHE.get(key)
+        if hit is not None:
+            _QUERY_VEC_CACHE.move_to_end(key)
+            return hit
+    raw_vec = kb_services.embed_text(question)
+    norm_vec = _normalize_vec(raw_vec)
+    if norm_vec is not None:
+        with _RAG_LOCK:
+            _QUERY_VEC_CACHE[key] = norm_vec
+            _QUERY_VEC_CACHE.move_to_end(key)
+            while len(_QUERY_VEC_CACHE) > _QUERY_VEC_MAX:
+                _QUERY_VEC_CACHE.popitem(last=False)
+    return norm_vec
+
+
+def _kb_fingerprint():
+    """1 câu SQL aggregate siêu nhẹ thay vì kéo hàng MB JSON embedding từ PostgreSQL."""
+    row = (
+        db.session.query(
+            func.count(KbChunk.id),
+            func.max(KbChunk.id),
+            func.max(KbChunk.updated_at),
+            func.max(KbDocument.updated_at),
+            func.count(KbChunk.embedding),
+        )
+        .join(KbDocument, KbChunk.document_id == KbDocument.id)
+        .filter(KbDocument.status == KbDocument.STATUS_READY)
+        .first()
+    )
+    app_obj = current_app._get_current_object()
+    db_uri = app_obj.config.get("SQLALCHEMY_DATABASE_URI", "")
+    if not row or not row[0]:
+        return (db_uri, id(app_obj), 0, None, None, None, 0)
+    return (db_uri, id(app_obj), row[0], row[1], str(row[2]), str(row[3]), row[4])
+
+
+def _load_rag_index() -> dict:
+    fp = _kb_fingerprint()
+    if fp[2] == 0:
+        return {"empty": True}
+    with _RAG_LOCK:
+        if _RAG_INDEX_CACHE["key"] == fp and _RAG_INDEX_CACHE["data"] is not None:
+            return _RAG_INDEX_CACHE["data"]  # type: ignore[return-value]
+
+    chunks = (
+        KbChunk.query
+        .options(joinedload(KbChunk.document))
+        .join(KbDocument, KbChunk.document_id == KbDocument.id)
+        .filter(KbDocument.status == KbDocument.STATUS_READY)
+        .all()
+    )
+    if not chunks:
+        return {"empty": True}
+
+    meta_by_id: dict[int, dict] = {}
+    vectors: list[tuple[int, tuple[float, ...]]] = []
+    doc_tfs: list[tuple[int, Counter, int]] = []
+    df: Counter = Counter()
+    total_len = 0
+
+    for chunk in chunks:
+        title = chunk.document.title if chunk.document else ""
+        meta_by_id[chunk.id] = {
+            "chunk_id": chunk.id,
+            "document_id": chunk.document_id,
+            "document_title": title,
+            "page_no": chunk.page_no,
+            "text": chunk.chunk_text,
+            "chunk_index": chunk.chunk_index,
+        }
+        norm_vec = _normalize_vec(chunk.embedding) if chunk.embedding else None
+        if norm_vec is not None:
+            vectors.append((chunk.id, norm_vec))
+
+        body_tokens = _tokenize_list(chunk.chunk_text)
+        title_tokens = _tokenize_list(title)
+        all_tokens = body_tokens + title_tokens + title_tokens
+        tf = Counter(all_tokens)
+        doc_len = len(all_tokens) or 1
+        total_len += doc_len
+        doc_tfs.append((chunk.id, tf, doc_len))
+        for tok in tf:
+            df[tok] += 1
+
+    n_docs = len(chunks)
+    data = {
+        "empty": False,
+        "meta_by_id": meta_by_id,
+        "vectors": vectors,
+        "doc_tfs": doc_tfs,
+        "df": df,
+        "n_docs": n_docs,
+        "avgdl": total_len / max(n_docs, 1),
+    }
+    # Không cache trong TESTING mode dùng in-memory DB rollback (tránh dính data giữa test).
+    if not current_app.config.get("TESTING"):
+        with _RAG_LOCK:
+            _RAG_INDEX_CACHE["key"] = fp
+            _RAG_INDEX_CACHE["data"] = data
+    return data
+
+
+def _bm25_from_index(question_tokens: set[str], index: dict) -> tuple[dict[int, float], dict[int, int]]:
+    if not question_tokens or index.get("empty"):
+        return {}, {}
+    k1 = 1.5
+    b = 0.75
+    n_docs = index["n_docs"]
+    avgdl = index["avgdl"]
+    df = index["df"]
+    bm25: dict[int, float] = {}
+    shared_counts: dict[int, int] = {}
+
+    # Tính trước IDF một lần cho từng từ khoá câu hỏi
+    idfs: dict[str, float] = {}
+    for tok in question_tokens:
+        freq_doc = df.get(tok, 0)
+        if freq_doc:
+            idfs[tok] = math.log(1.0 + (n_docs - freq_doc + 0.5) / (freq_doc + 0.5))
+    if not idfs:
+        return {}, {}
+
+    for cid, tf, doc_len in index["doc_tfs"]:
+        score = 0.0
+        shared = 0
+        norm_len = k1 * (1.0 - b + b * (doc_len / avgdl))
+        for tok, idf in idfs.items():
+            freq = tf.get(tok, 0)
+            if not freq:
+                continue
+            shared += 1
+            score += idf * (freq * (k1 + 1.0)) / (freq + norm_len)
+        if score > 0:
+            bm25[cid] = score
+            shared_counts[cid] = shared
+    return bm25, shared_counts
+
+
 def _context_of(chunk: KbChunk, score: float) -> dict:
     document = chunk.document
     return {
@@ -297,31 +473,28 @@ def _rerank_with_llm(question: str, contexts: list[dict]) -> list[dict] | None:
 def retrieve_contexts(question: str, top_k: int = TOP_K) -> tuple[list[dict], str]:
     """Tìm tối đa `top_k` chunk liên quan nhất. Trả (contexts, search_mode).
 
-    Pipeline: Vector cosine + BM25 (có title boost) -> hợp nhất bằng
-    Reciprocal Rank Fusion (RRF) -> LLM rerank trên top ứng viên.
+    Tối ưu PostgreSQL: nạp KB qua cache RAM tự vô hiệu bằng 1 câu SQL
+    aggregate nhẹ (không kéo hàng MB JSON embedding mỗi lượt hỏi), vector
+    đã chuẩn hoá L2 sẵn, BM25 đã tokenize sẵn, query embedding có LRU cache.
     """
-    chunks = (KbChunk.query
-              .options(joinedload(KbChunk.document))
-              .join(KbDocument, KbChunk.document_id == KbDocument.id)
-              .filter(KbDocument.status == KbDocument.STATUS_READY)
-              .all())
-    if not chunks:
+    index = _load_rag_index()
+    if index.get("empty"):
         return [], "none"
-    by_id = {chunk.id: chunk for chunk in chunks}
+    meta_by_id = index["meta_by_id"]
     question_tokens = tokenize(question)
 
-    # 1) Phía vector: cosine giữa embedding câu hỏi và chunk có vector
+    # 1) Phía vector: dot product trên vector L2-normalized (bỏ sqrt/norm lặp lại)
     vector_scores: dict[int, float] = {}
-    question_vector = kb_services.embed_text(question)
-    if question_vector:
-        for chunk in chunks:
-            if chunk.embedding:
-                similarity = _cosine(question_vector, list(chunk.embedding))
-                if similarity is not None:
-                    vector_scores[chunk.id] = similarity
+    if index["vectors"]:
+        question_vector = _cached_embed_query(question)
+        if question_vector:
+            q_len = len(question_vector)
+            for cid, c_vec in index["vectors"]:
+                if len(c_vec) == q_len:
+                    vector_scores[cid] = sum(x * y for x, y in zip(question_vector, c_vec))
 
-    # 2) Phía từ khóa: BM25 (IDF + ưu tiên tiêu đề tài liệu)
-    keyword_scores, shared_counts = _bm25_scores(question_tokens, chunks)
+    # 2) Phía từ khóa: BM25 từ token cache sẵn
+    keyword_scores, shared_counts = _bm25_from_index(question_tokens, index)
 
     if not vector_scores and not keyword_scores:
         return [], "none"
@@ -346,7 +519,7 @@ def retrieve_contexts(question: str, top_k: int = TOP_K) -> tuple[list[dict], st
                         reverse=True)[:CANDIDATE_LIMIT]
     keyword_top = sorted(
         keyword_scores,
-        key=lambda cid: (keyword_scores[cid], -by_id[cid].chunk_index),
+        key=lambda cid: (keyword_scores[cid], -meta_by_id[cid]["chunk_index"]),
         reverse=True)[:CANDIDATE_LIMIT]
     vector_rank = {cid: rank for rank, cid in enumerate(vector_top, start=1)}
     keyword_rank = {cid: rank for rank, cid in enumerate(keyword_top, start=1)}
@@ -358,14 +531,20 @@ def retrieve_contexts(question: str, top_k: int = TOP_K) -> tuple[list[dict], st
         k_part = KEYWORD_WEIGHT / (RRF_K + keyword_rank[cid]) if cid in keyword_rank else 0.0
         fused[cid] = v_part + k_part
 
-    # Chuẩn hoá điểm hiển thị về [0, 1] theo điểm cao nhất (ưu tiên cosine gốc nếu có)
     max_fused = max(fused.values()) if fused else 1.0
     ordered_ids = sorted(candidate_ids, key=lambda cid: fused[cid], reverse=True)
     contexts = [
-        _context_of(
-            by_id[cid],
-            vector_scores[cid] if cid in vector_scores else (fused[cid] / max_fused),
-        )
+        {
+            "chunk_id": meta_by_id[cid]["chunk_id"],
+            "document_id": meta_by_id[cid]["document_id"],
+            "document_title": meta_by_id[cid]["document_title"],
+            "page_no": meta_by_id[cid]["page_no"],
+            "text": meta_by_id[cid]["text"],
+            "score": round(
+                float(vector_scores[cid] if cid in vector_scores else (fused[cid] / max_fused)),
+                4,
+            ),
+        }
         for cid in ordered_ids[:RERANK_CANDIDATE_LIMIT]
     ]
 
@@ -377,7 +556,6 @@ def retrieve_contexts(question: str, top_k: int = TOP_K) -> tuple[list[dict], st
         mode = "keyword"
 
     # 5) Rerank bằng LLM — chỉ chạy khi có nhiều ứng viên và top-1 chưa đủ nổi trội
-    #    (bỏ qua khi <= 3 ứng viên hoặc top-1 >= 0.72 để giảm 2-4 giây độ trễ).
     if len(contexts) > 3 and best_vector < RERANK_SKIP_SCORE:
         reranked = _rerank_with_llm(question, contexts)
         if reranked is not None:
@@ -552,31 +730,33 @@ def execute_action(user, action_type: str, payload: dict) -> dict:
 
 
 def ask_question(user, question: str) -> dict:
-    """Trả lời 1 câu hỏi + lưu ChatLog.
+    """Trả lời 1 câu hỏi chuẩn Enterprise Agent + lưu ChatLog kèm chuỗi suy luận (trace).
 
-    Luồng 3 tầng:
-      0) Action layer (chat/actions.py — feature-expansion-v5 mục A):
-         câu mang ý định HÀNH ĐỘNG ("xin nghỉ thứ Sáu này...", "duyệt
-         đơn của Lan") -> chatbot chỉ ĐỀ XUẤT: trả thêm trường "action"
-         + mode = "action" (hoặc câu hỏi làm rõ/danh sách, mode =
-         "live_data"), TUYỆT ĐỐI không thay đổi dữ liệu ở bước này.
-         Thực thi chỉ qua POST /chat/actions/execute sau khi người
-         dùng bấm xác nhận trên thẻ hành động ở FE.
-      1) Tool layer (chat/tools.py — v3 mục 5.1): câu hỏi về dữ liệu
-         cá nhân/quản lý -> DỮ LIỆU THẬT theo quyền, mode = "live_data".
-      2) Ngoài phạm vi trên -> luồng RAG tài liệu như cũ, mode = "rag",
-         retrieval_mode là chế độ truy hồi chi tiết.
-
-    ChatLog không có cột mode/action riêng: gắn phần tử đánh dấu
-    {"_meta": {"mode": ...}} và (khi có) {"_action": {...}} vào cột
-    sources (JSON) — get_history bóc ra trả mode/action riêng, không
-    để lọt vào danh sách trích dẫn hiển thị.
+    Luồng 4 tầng:
+      0) Action layer (2-step safe execution, tuyệt đối không xoá DB).
+      1) Multi-Step Agent Planner (câu hỏi ghép nhiều tác vụ -> chạy tuần tự 2-4 tools).
+      2) Single-Pass Tool layer (tra dữ liệu thật siêu nhanh theo quyền RBAC).
+      3) Hybrid RAG (Vector + BM25 + RRF + Cache RAM) cho quy chế nội bộ.
     """
+    t_start = time.perf_counter()
+
     action_result = chat_actions.detect_action(user, question)
     if action_result is not None:
         action = action_result.get("action")
         mode = "action" if action else "live_data"
-        markers = [{"_meta": {"mode": mode}}]
+        elapsed_ms = max(1, round((time.perf_counter() - t_start) * 1000))
+        action_type = (action or {}).get("type", "action_plan")
+        routing = chat_agent.decide_model_routing(question, has_action=True)
+        agent_meta = chat_agent.build_single_step_meta(
+            user,
+            tool_label=(action or {}).get("title") or "Lập phiếu thao tác 2 bước",
+            tool_key=action_type,
+            mode=mode,
+            duration_ms=elapsed_ms,
+            detail="Chờ người dùng xác nhận (không tự ý ghi DB)" if action else "Hoàn tất kiểm tra",
+            routing=routing,
+        )
+        markers = [{"_meta": {"mode": mode}}, {"_agent": agent_meta}]
         if action:
             markers.append({"_action": action})
         log = ChatLog(user_id=user.id, question=question,
@@ -584,13 +764,83 @@ def ask_question(user, question: str) -> dict:
         db.session.add(log)
         db.session.commit()
         return {"answer": action_result["answer"], "sources": [],
-                "mode": mode, "retrieval_mode": None, "action": action}
+                "mode": mode, "retrieval_mode": None, "action": action,
+                "agent_meta": agent_meta}
 
+    # 1) Multi-step planner cho câu hỏi ghép nhiều nghiệp vụ (vd: thống kê + rủi ro + xuất file)
+    multi_res = chat_agent.try_run_multi_step(user, question)
+    if multi_res is not None:
+        live_answer = multi_res["answer"]
+        widget = multi_res.get("widget")
+        agent_meta = multi_res.get("agent_meta")
+        markers = [{"_meta": {"mode": "live_data"}}]
+        if widget:
+            markers.append({"_widget": widget})
+        if agent_meta:
+            markers.append({"_agent": agent_meta})
+        log = ChatLog(
+            user_id=user.id, question=question, answer=live_answer,
+            sources=markers,
+        )
+        db.session.add(log)
+        db.session.commit()
+        return {"answer": live_answer, "sources": [],
+                "mode": "live_data", "retrieval_mode": None,
+                "action": None, "widget": widget, "agent_meta": agent_meta}
+
+    # 2) Single-pass Tool layer (giữ tối ưu số câu SQL cho PostgreSQL)
+    detected = chat_tools.detect_intent(question)
     live_res = chat_tools.try_answer_rich(user, question)
     if live_res is not None:
         live_answer = live_res["answer"]
         widget = live_res.get("widget")
-        markers = [{"_meta": {"mode": "live_data"}}]
+        routing = chat_agent.decide_model_routing(question, has_deterministic_tool=True)
+        if routing["reason"] == "llm_reasoning_synthesis":
+            try:
+                from app import ai_service
+
+                provider = ai_service.get_provider()
+                if provider is not None and getattr(provider, "is_available", False):
+                    synth = provider.chat_completion(
+                        "Bạn là trợ lý phân tích nhân sự Kora AI. CHỈ dựa vào số liệu dưới đây, "
+                        "KHÔNG bịa thêm con số nào. Hãy viết 2 câu nhận định ngắn gọn, sắc bén "
+                        "bằng tiếng Việt trả lời đúng câu hỏi người dùng.",
+                        f"Câu hỏi: {question}\n\nSố liệu thật từ DB:\n{live_answer}",
+                        max_tokens=220,
+                    )
+                    if synth and synth.strip():
+                        live_answer = f"{live_answer}\n\n**Nhận định AI:** {synth.strip()}"
+                    else:
+                        routing = {
+                            "used_llm": False,
+                            "reason": "deterministic_fast_path",
+                            "label": "Fast-Path (0 LLM)",
+                        }
+                else:
+                    routing = {
+                        "used_llm": False,
+                        "reason": "deterministic_fast_path",
+                        "label": "Fast-Path (0 LLM)",
+                    }
+            except Exception:
+                current_app.logger.warning("LLM synthesis skipped on error.", exc_info=True)
+                routing = {
+                    "used_llm": False,
+                    "reason": "deterministic_fast_path",
+                    "label": "Fast-Path (0 LLM)",
+                }
+        elapsed_ms = max(1, round((time.perf_counter() - t_start) * 1000))
+        tool_key = detected[0] if detected else "live_data"
+        agent_meta = chat_agent.build_single_step_meta(
+            user,
+            tool_label=chat_agent.TOOL_LABELS.get(tool_key, "Truy vấn dữ liệu trực tiếp"),
+            tool_key=tool_key,
+            mode="live_data",
+            duration_ms=elapsed_ms,
+            detail="DB + tổng hợp AI" if routing.get("used_llm") else "Truy vấn DB trực tiếp (0 LLM)",
+            routing=routing,
+        )
+        markers = [{"_meta": {"mode": "live_data"}}, {"_agent": agent_meta}]
         if widget:
             markers.append({"_widget": widget})
         log = ChatLog(
@@ -601,8 +851,9 @@ def ask_question(user, question: str) -> dict:
         db.session.commit()
         return {"answer": live_answer, "sources": [],
                 "mode": "live_data", "retrieval_mode": None,
-                "action": None, "widget": widget}
+                "action": None, "widget": widget, "agent_meta": agent_meta}
 
+    # 3) Hybrid RAG trên kho tri thức nội bộ
     history = _recent_history(user.id)
     retrieval_query = _contextualize_query(question, history)
     contexts, retrieval_mode = retrieve_contexts(retrieval_query)
@@ -615,12 +866,32 @@ def ask_question(user, question: str) -> dict:
         sources = []
         answer = NO_INFO_ANSWER
 
+    elapsed_ms = max(1, round((time.perf_counter() - t_start) * 1000))
+    if contexts:
+        routing = chat_agent.decide_model_routing(question, has_deterministic_tool=False)
+    else:
+        routing = {
+            "used_llm": False,
+            "reason": "no_context_skip_llm",
+            "label": "Bỏ qua LLM (không có ngữ cảnh)",
+        }
+    agent_meta = chat_agent.build_single_step_meta(
+        user,
+        tool_label="Tra cứu Kho tri thức RAG",
+        tool_key="rag",
+        mode="rag",
+        duration_ms=elapsed_ms,
+        detail=f"{len(sources)} nguồn trích dẫn · {retrieval_mode}",
+        routing=routing,
+    )
+    stored_sources = list(sources) + [{"_agent": agent_meta}]
     log = ChatLog(user_id=user.id, question=question,
-                  answer=answer, sources=sources)
+                  answer=answer, sources=stored_sources)
     db.session.add(log)
     db.session.commit()
     return {"answer": answer, "sources": sources,
-            "mode": "rag", "retrieval_mode": retrieval_mode, "action": None}
+            "mode": "rag", "retrieval_mode": retrieval_mode, "action": None,
+            "agent_meta": agent_meta}
 
 
 def get_history(user_id: int, page: int = 1, limit: int = 20) -> dict:
@@ -633,10 +904,11 @@ def get_history(user_id: int, page: int = 1, limit: int = 20) -> dict:
     rows = query.offset((page - 1) * limit).limit(limit).all()
 
     def _split_sources(row):
-        """Tách {"_meta"}/{"_action"}/{"_widget"} khỏi trích dẫn hiển thị."""
+        """Tách {"_meta"}/{"_action"}/{"_widget"}/{"_agent"} khỏi trích dẫn hiển thị."""
         mode = "rag"
         action = None
         widget = None
+        agent_meta = None
         visible = []
         for item in row.sources or []:
             if isinstance(item, dict) and "_meta" in item:
@@ -645,13 +917,15 @@ def get_history(user_id: int, page: int = 1, limit: int = 20) -> dict:
                 action = item.get("_action")
             elif isinstance(item, dict) and "_widget" in item:
                 widget = item.get("_widget")
+            elif isinstance(item, dict) and "_agent" in item:
+                agent_meta = item.get("_agent")
             else:
                 visible.append(item)
-        return visible, mode, action, widget
+        return visible, mode, action, widget, agent_meta
 
     data_rows = []
     for row in rows:
-        visible, mode, action, widget = _split_sources(row)
+        visible, mode, action, widget, agent_meta = _split_sources(row)
         data_rows.append({
             "id": row.id,
             "question": row.question,
@@ -660,6 +934,7 @@ def get_history(user_id: int, page: int = 1, limit: int = 20) -> dict:
             "mode": mode,
             "action": action,
             "widget": widget,
+            "agent_meta": agent_meta,
             "createdAt": _iso_utc(row.created_at),
         })
     return {

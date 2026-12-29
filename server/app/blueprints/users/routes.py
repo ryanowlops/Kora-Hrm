@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash
 
 from app.blueprints.auth.guards import load_current_user, require_roles
+from app.blueprints.auth import permissions as rbac_permissions
 from app.blueprints.users import bp
 from app.blueprints.users.schemas import (
     CreateUserSchema,
@@ -54,9 +55,59 @@ def _get_user_or_404(user_id: int) -> User:
 @bp.get("/me")
 @require_roles()
 def get_me():
-    """Thông tin tài khoản đang đăng nhập (mọi role) — FE AuthContext dùng."""
+    """Thông tin tài khoản đang đăng nhập (mọi role) — kèm danh sách quyền chi tiết."""
     user = load_current_user()
-    return jsonify(UserSchema().dump(user))
+    data = UserSchema().dump(user)
+    data["permissions"] = rbac_permissions.permissions_of_role(user.role)
+    return jsonify(data)
+
+
+@bp.get("/permissions")
+@require_roles("admin")
+def get_permissions_matrix():
+    """Trả toàn bộ danh mục quyền và ma trận phân quyền hiện tại (chỉ Admin)."""
+    return jsonify({
+        "roles": rbac_permissions.ROLES_META,
+        "catalog": rbac_permissions.PERMISSION_CATALOG,
+        "matrix": rbac_permissions.get_matrix(),
+    }), 200
+
+
+@bp.put("/permissions")
+@require_roles("admin")
+def update_permissions_matrix():
+    """Cập nhật ma trận phân quyền theo từng role (chỉ Admin)."""
+    actor = load_current_user()
+    payload = request.get_json(silent=True) or {}
+    raw_matrix = payload.get("matrix")
+    if not isinstance(raw_matrix, dict):
+        raise ApiError("VALIDATION_ERROR", "Thiếu trường matrix hợp lệ.", status_code=400)
+    saved = rbac_permissions.save_matrix(
+        raw_matrix,
+        actor_user_id=actor.id,
+        ip=request.remote_addr,
+    )
+    return jsonify({
+        "roles": rbac_permissions.ROLES_META,
+        "catalog": rbac_permissions.PERMISSION_CATALOG,
+        "matrix": saved,
+    }), 200
+
+
+@bp.post("/permissions/reset")
+@require_roles("admin")
+def reset_permissions_matrix():
+    """Khôi phục ma trận phân quyền về mặc định chuẩn doanh nghiệp (chỉ Admin)."""
+    actor = load_current_user()
+    saved = rbac_permissions.reset_matrix(
+        actor_user_id=actor.id,
+        ip=request.remote_addr,
+    )
+    return jsonify({
+        "roles": rbac_permissions.ROLES_META,
+        "catalog": rbac_permissions.PERMISSION_CATALOG,
+        "matrix": saved,
+    }), 200
 
 
 @bp.get("")

@@ -35,9 +35,6 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../../app/AuthContext.jsx';
 import {
-  askChatbot,
-  executeChatAction,
-  getChatHistory,
   listKbDocuments,
   uploadKbDocument,
   updateKbDocument,
@@ -47,6 +44,13 @@ import {
   getKbDocumentContent,
   friendlyError,
 } from '../services';
+import {
+  useKoraChat,
+  parseIsoDate,
+  formatChatTime as formatTime,
+  formatChatDateTime as formatDateTime,
+  RETRIEVAL_MODE_LABELS,
+} from '../useKoraChat.js';
 import {
   Alert,
   Badge,
@@ -59,790 +63,27 @@ import {
   Textarea,
 } from '../../../components/ui';
 import { AnimatedNumber } from '../../../components/motion';
+import AgentReportCard from '../components/AgentReportCard.jsx';
+import AgentTraceBar from '../components/AgentTraceBar.jsx';
 
 /* ============================================================================
    Role-Specific Starter Cards & Quick Prompts (RBAC-aligned)
    ============================================================================ */
 
-const ROLE_STARTERS = {
-  employee: [
-    {
-      tag: 'Thao tác · 2 bước',
-      title: 'Chấm công vào ngay',
-      prompt: 'Chấm công vào giúp tôi',
-      icon: Clock,
-    },
-    {
-      tag: 'Cá nhân · DB',
-      title: 'Số phép & phiếu lương',
-      prompt: 'Tôi còn bao nhiêu ngày phép?',
-      icon: Calendar,
-    },
-    {
-      tag: 'Văn hóa · DB',
-      title: 'Điểm thưởng & BXH',
-      prompt: 'Điểm thưởng và bảng xếp hạng của tôi',
-      icon: Award,
-    },
-    {
-      tag: 'Học tập · DB',
-      title: 'Khóa học & OKR của tôi',
-      prompt: 'Tiến độ khóa học đào tạo của tôi',
-      icon: GraduationCap,
-    },
-    {
-      tag: 'Thao tác · 2 bước',
-      title: 'Xin giấy xác nhận HR',
-      prompt: 'Xin giấy xác nhận công tác để làm hồ sơ ngân hàng',
-      icon: FileText,
-    },
-    {
-      tag: 'Quy chế · RAG',
-      title: 'Tra cứu phúc lợi & phụ cấp',
-      prompt: 'Phụ cấp ăn trưa và phúc lợi của công ty gồm những gì?',
-      icon: BookOpen,
-    },
-  ],
-  manager: [
-    {
-      tag: 'Báo cáo · DB',
-      title: 'Thống kê nhân sự phòng',
-      prompt: 'Thống kê cho tôi tất cả nhân viên',
-      icon: Users,
-    },
-    {
-      tag: 'Cảnh báo · AI',
-      title: 'Rủi ro nghỉ việc team',
-      prompt: 'Phân tích rủi ro nghỉ việc của team',
-      icon: AlertTriangle,
-    },
-    {
-      tag: 'Hợp đồng · DB',
-      title: 'Hợp đồng sắp hết hạn',
-      prompt: 'Danh sách hợp đồng sắp hết hạn',
-      icon: FileText,
-    },
-    {
-      tag: 'Chuyên cần · DB',
-      title: 'Báo cáo chấm công hôm nay',
-      prompt: 'Báo cáo chấm công hôm nay',
-      icon: BarChart3,
-    },
-    {
-      tag: 'Thao tác · 2 bước',
-      title: 'Duyệt đơn nghỉ của team',
-      prompt: 'Duyệt đơn đang chờ của team tôi',
-      icon: Wand2,
-    },
-    {
-      tag: 'Quy chế · RAG',
-      title: 'Quy định phép & nghỉ ốm',
-      prompt: 'Quy định về số ngày phép năm và chế độ nghỉ ốm như thế nào?',
-      icon: BookOpen,
-    },
-  ],
-  hr: [
-    {
-      tag: 'Báo cáo · DB',
-      title: 'Thống kê toàn bộ nhân sự',
-      prompt: 'Thống kê cho tôi tất cả nhân viên',
-      icon: Users,
-    },
-    {
-      tag: 'Cảnh báo · AI',
-      title: 'Rủi ro nghỉ việc công ty',
-      prompt: 'Phân tích rủi ro nghỉ việc toàn công ty',
-      icon: AlertTriangle,
-    },
-    {
-      tag: 'Tuyển dụng · DB',
-      title: 'Phễu ứng viên & vị trí mở',
-      prompt: 'Thống kê tuyển dụng',
-      icon: BarChart3,
-    },
-    {
-      tag: 'Hợp đồng · DB',
-      title: 'Hợp đồng sắp hết hạn',
-      prompt: 'Danh sách hợp đồng sắp hết hạn',
-      icon: FileText,
-    },
-    {
-      tag: 'Điều hành · 2 bước',
-      title: 'Tạo báo cáo điều hành',
-      prompt: 'Tạo báo cáo điều hành tháng này',
-      icon: Wand2,
-    },
-    {
-      tag: 'Tài sản · DB',
-      title: 'Tài sản & đào tạo',
-      prompt: 'Thống kê tài sản và thiết bị công ty',
-      icon: Laptop,
-    },
-  ],
-  admin: [
-    {
-      tag: 'Điều hành · DB',
-      title: 'Thống kê toàn bộ nhân sự',
-      prompt: 'Thống kê cho tôi tất cả nhân viên',
-      icon: Users,
-    },
-    {
-      tag: 'Cảnh báo · AI',
-      title: 'Phân tích rủi ro nghỉ việc',
-      prompt: 'Phân tích rủi ro nghỉ việc toàn công ty',
-      icon: AlertTriangle,
-    },
-    {
-      tag: 'Hợp đồng · DB',
-      title: 'Hợp đồng sắp hết hạn',
-      prompt: 'Danh sách hợp đồng sắp hết hạn',
-      icon: FileText,
-    },
-    {
-      tag: 'Tuyển dụng · DB',
-      title: 'Phễu tuyển dụng trực tiếp',
-      prompt: 'Thống kê tuyển dụng',
-      icon: BarChart3,
-    },
-    {
-      tag: 'Điều hành · 2 bước',
-      title: 'Tạo báo cáo điều hành',
-      prompt: 'Tạo báo cáo điều hành tháng này',
-      icon: Wand2,
-    },
-    {
-      tag: 'Văn hóa · DB',
-      title: 'Điểm thưởng & BXH',
-      prompt: 'Điểm thưởng và bảng xếp hạng',
-      icon: Award,
-    },
-  ],
-};
-
-const ROLE_QUICK_CHIPS = {
-  employee: [
-    'Chấm công vào giúp tôi',
-    'Tôi còn bao nhiêu ngày phép?',
-    'Điểm thưởng & BXH',
-    'Khóa học của tôi',
-    'Tài sản tôi đang giữ',
-  ],
-  manager: [
-    'Thống kê cho tôi tất cả nhân viên',
-    'Phân tích rủi ro nghỉ việc',
-    'Hợp đồng sắp hết hạn',
-    'Báo cáo chấm công hôm nay',
-    'Duyệt đơn đang chờ của team tôi',
-  ],
-  hr: [
-    'Thống kê cho tôi tất cả nhân viên',
-    'Phân tích rủi ro nghỉ việc',
-    'Hợp đồng sắp hết hạn',
-    'Thống kê tuyển dụng',
-    'Tạo báo cáo điều hành tháng này',
-  ],
-  admin: [
-    'Thống kê cho tôi tất cả nhân viên',
-    'Phân tích rủi ro nghỉ việc',
-    'Hợp đồng sắp hết hạn',
-    'Thống kê tuyển dụng',
-    'Tạo báo cáo điều hành tháng này',
-  ],
-};
-
-function getCapabilitiesForRole(role) {
-  const isExec = role === 'admin' || role === 'hr';
-  const isMgr = role === 'manager';
-
-  const analytics = [
-    ...(isExec || isMgr
-      ? [
-          { label: 'Thống kê nhân sự tổng hợp', prompt: 'Thống kê cho tôi tất cả nhân viên', instant: true },
-          { label: 'Phân tích rủi ro nghỉ việc', prompt: 'Phân tích rủi ro nghỉ việc', instant: true },
-          { label: 'Hợp đồng sắp hết hạn (60 ngày)', prompt: 'Danh sách hợp đồng sắp hết hạn', instant: true },
-          { label: 'Báo cáo chấm công hôm nay', prompt: 'Báo cáo chấm công hôm nay', instant: true },
-          { label: 'Phễu tuyển dụng & ứng viên', prompt: 'Thống kê tuyển dụng', instant: true },
-          { label: 'Thống kê bảng lương tháng này', prompt: 'Bảng lương tháng này', instant: true },
-          { label: 'Tra cứu hồ sơ nhân viên', prompt: 'Tra cứu nhân viên NV0001', instant: false },
-        ]
-      : [
-          { label: 'Số phép năm còn lại', prompt: 'Tôi còn bao nhiêu ngày phép?', instant: true },
-          { label: 'Phiếu lương tháng này', prompt: 'Phiếu lương tháng này của tôi', instant: true },
-          { label: 'Chấm công tháng này', prompt: 'Chấm công tháng này của tôi', instant: true },
-          { label: 'Hợp đồng hiện tại của tôi', prompt: 'Xem hợp đồng của tôi', instant: true },
-        ]),
-    { label: 'Tài sản & thiết bị', prompt: isExec || isMgr ? 'Thống kê tài sản công ty' : 'Tài sản tôi đang giữ', instant: true },
-    { label: 'Khóa học & đào tạo', prompt: isExec || isMgr ? 'Thống kê đào tạo' : 'Tiến độ khóa học của tôi', instant: true },
-    { label: 'Hiệu suất & OKR', prompt: isExec || isMgr ? 'Tổng quan OKR và đánh giá hiệu suất' : 'OKR và điểm đánh giá của tôi', instant: true },
-    { label: 'Điểm thưởng & Bảng xếp hạng', prompt: 'Điểm thưởng và bảng xếp hạng', instant: true },
-    { label: 'Sinh nhật & nhân sự mới tháng này', prompt: 'Sinh nhật tháng này gồm những ai?', instant: true },
-    { label: 'Lịch ca làm việc tuần này', prompt: 'Lịch ca làm việc tuần này của tôi', instant: true },
-  ];
-
-  const actions = [
-    { label: 'Chấm công vào (Check-in)', prompt: 'Chấm công vào giúp tôi', instant: true },
-    { label: 'Chấm công ra (Check-out)', prompt: 'Chấm công ra giúp tôi', instant: true },
-    { label: 'Xin nghỉ phép', prompt: 'Xin nghỉ phép ngày mai lý do việc gia đình', instant: false },
-    { label: 'Giải trình chấm công', prompt: 'Giải trình chấm công ngày hôm qua vào 08:30 ra 17:30 vì quên chấm công', instant: false },
-    { label: 'Xin giấy xác nhận công tác / lương', prompt: 'Xin giấy xác nhận công tác để làm hồ sơ ngân hàng', instant: false },
-    { label: 'Đăng ký tăng ca (OT)', prompt: 'Xin tăng ca ngày mai 2 giờ vì hoàn thiện báo cáo', instant: false },
-    { label: 'Tặng kudos cho đồng nghiệp', prompt: 'Tặng kudos cho ', instant: false },
-    ...(isExec || isMgr
-      ? [{ label: 'Duyệt đơn nghỉ phép chờ duyệt', prompt: 'Duyệt đơn đang chờ', instant: true }]
-      : []),
-    ...(isExec
-      ? [
-          { label: 'Tạo báo cáo điều hành tháng', prompt: 'Tạo báo cáo điều hành tháng này', instant: true },
-          { label: 'Đăng thông báo toàn công ty', prompt: 'Đăng thông báo: ', instant: false },
-        ]
-      : []),
-  ];
-
-  return { analytics, actions };
-}
+import { ROLE_STARTERS, ROLE_QUICK_CHIPS, getCapabilitiesForRole } from '../config/rolePresets.js';
+import {
+  FormattedBotText,
+  CopyButton,
+  AgentMascot,
+  AgentThinkingSteps,
+  RevealBotText,
+  CitationList,
+} from '../components/ChatMessageVisuals.jsx';
 
 const KB_MAX_SIZE_MB = 10;
 
-const RETRIEVAL_MODE_LABELS = {
-  hybrid_rerank: 'RAG Hybrid + Rerank',
-  hybrid: 'RAG Hybrid (Vector + BM25)',
-  embedding: 'RAG Vector',
-  keyword: 'RAG BM25',
-};
-
-function normalizeSource(s, idx) {
-  return {
-    key: `${s?.document_id ?? s?.title ?? 'src'}-${s?.page_no ?? s?.page ?? idx}-${idx}`,
-    title: s?.document_title || s?.title || s?.document || 'Tài liệu nội bộ',
-    page: s?.page_no ?? s?.page ?? null,
-    excerpt: s?.excerpt || s?.chunk_text || s?.text || '',
-    score: typeof s?.score === 'number' ? s.score : null,
-  };
-}
-
-function parseIsoDate(iso) {
-  if (!iso) return null;
-  const str = String(iso);
-  const normalized =
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(str) &&
-    !str.endsWith('Z') &&
-    !/[+-]\d{2}:\d{2}$/.test(str)
-      ? `${str}Z`
-      : str;
-  const d = new Date(normalized);
-  return Number.isNaN(d.getTime()) ? null : d;
-}
-
-function formatTime(iso) {
-  const d = parseIsoDate(iso);
-  if (!d) return '';
-  const time = d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-  const today = new Date();
-  const sameDay =
-    d.getDate() === today.getDate() &&
-    d.getMonth() === today.getMonth() &&
-    d.getFullYear() === today.getFullYear();
-  return sameDay
-    ? time
-    : `${d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })} · ${time}`;
-}
-
-function formatDateTime(iso) {
-  const d = parseIsoDate(iso);
-  return d
-    ? d.toLocaleString('vi-VN', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-    : '';
-}
-
 /* ============================================================================
    Sub-components: Formatter, Animated Mascot, Thinking Steps, Report Card
-   ============================================================================ */
-
-function renderInlineTokens(text) {
-  const parts = String(text || '').split(/(\*\*[^*]+\*\*|\[[^\]]{3,80}\])/g);
-  return parts.map((part, i) => {
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return (
-        <strong key={i} className="font-semibold text-zinc-950">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith('[') && part.endsWith(']') && part.length > 4) {
-      return (
-        <span
-          key={i}
-          className="mx-0.5 inline-flex items-center rounded-md bg-teal-50 px-1.5 py-0.5 text-[11.5px] font-medium text-teal-800 ring-1 ring-inset ring-teal-200/80"
-        >
-          {part.slice(1, -1)}
-        </span>
-      );
-    }
-    return part;
-  });
-}
-
-function FormattedBotText({ text }) {
-  const lines = String(text || '').split('\n');
-  return (
-    <div className="space-y-1.5 text-[14px] leading-relaxed text-zinc-800">
-      {lines.map((line, idx) => {
-        const trimmed = line.trim();
-        if (!trimmed) return <div key={idx} className="h-1" />;
-        const bulletMatch = trimmed.match(/^[-•*]\s+(.+)$/);
-        if (bulletMatch) {
-          return (
-            <div key={idx} className="flex items-start gap-2.5 pl-1">
-              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-teal-600" />
-              <span className="min-w-0 flex-1">{renderInlineTokens(bulletMatch[1])}</span>
-            </div>
-          );
-        }
-        return (
-          <p key={idx} className="break-words">
-            {renderInlineTokens(line)}
-          </p>
-        );
-      })}
-    </div>
-  );
-}
-
-function CopyButton({ text }) {
-  const [copied, setCopied] = useState(false);
-  const handleCopy = () => {
-    navigator.clipboard?.writeText(text || '').then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    });
-  };
-  return (
-    <button
-      type="button"
-      onClick={handleCopy}
-      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700"
-      title="Sao chép câu trả lời"
-    >
-      {copied ? (
-        <>
-          <Check className="h-3 w-3 text-teal-600" />
-          <span className="text-teal-700">Đã chép</span>
-        </>
-      ) : (
-        <>
-          <Copy className="h-3 w-3" />
-          <span>Chép</span>
-        </>
-      )}
-    </button>
-  );
-}
-
-function AgentMascot({ size = 'md', mood = 'idle' }) {
-  const reduce = useReducedMotion();
-  const dims =
-    size === 'xl'
-      ? 'h-20 w-20 rounded-[22px]'
-      : size === 'lg'
-        ? 'h-14 w-14 rounded-2xl'
-        : size === 'sm'
-          ? 'h-9 w-9 rounded-xl'
-          : 'h-10 w-10 rounded-xl';
-
-  const animateProps = reduce
-    ? undefined
-    : mood === 'thinking'
-      ? {
-          y: [0, -6, 0],
-          rotate: [-8, 8, -8],
-          scale: [1, 1.06, 1],
-          transition: { duration: 0.85, repeat: Infinity, ease: 'easeInOut' },
-        }
-      : mood === 'welcome'
-        ? {
-            y: [0, -7, 0],
-            rotate: [-4, 4, -4],
-            transition: { duration: 3.0, repeat: Infinity, ease: 'easeInOut' },
-          }
-        : mood === 'header'
-          ? {
-              y: [0, -2.5, 0],
-              rotate: [-2.5, 2.5, -2.5],
-              transition: { duration: 3.4, repeat: Infinity, ease: 'easeInOut' },
-            }
-          : { scale: 1, rotate: 0 };
-
-  return (
-    <motion.div
-      initial={reduce ? false : { scale: 0.82, rotate: -6, opacity: 0 }}
-      animate={{ scale: 1, opacity: 1, ...animateProps }}
-      whileHover={reduce ? undefined : { scale: 1.1, rotate: 6 }}
-      transition={{ type: 'spring', stiffness: 380, damping: 20 }}
-      className={`relative shrink-0 overflow-hidden bg-[#FFF9F2] shadow-card ring-1 ring-zinc-200/90 ${dims}`}
-    >
-      <img
-        src="/agent-avatar.jpg"
-        alt="Trợ lý Kora"
-        className="h-full w-full object-cover"
-      />
-      {mood === 'thinking' && (
-        <span
-          className="absolute right-1 top-1 h-2.5 w-2.5 rounded-full bg-teal-500 ring-2 ring-white animate-ping"
-          aria-hidden="true"
-        />
-      )}
-    </motion.div>
-  );
-}
-
-const AGENT_STEPS = [
-  'Phân tích ý định & phạm vi phân quyền RBAC',
-  'Truy vấn DB báo cáo / Kho tri thức RAG Hybrid',
-  'Tổng hợp số liệu & đối chiếu nguồn trích dẫn',
-];
-
-function AgentThinkingSteps() {
-  const [step, setStep] = useState(0);
-  const [elapsed, setElapsed] = useState(0.1);
-
-  useEffect(() => {
-    const t1 = setTimeout(() => setStep(1), 400);
-    const t2 = setTimeout(() => setStep(2), 1100);
-    const timer = setInterval(() => setElapsed((e) => Number((e + 0.1).toFixed(1))), 100);
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-      clearInterval(timer);
-    };
-  }, []);
-
-  return (
-    <div className="min-w-[270px] space-y-2.5 py-0.5" role="status" aria-label="Kora đang xử lý">
-      <div className="flex items-center justify-between gap-4">
-        <span className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-900">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-700" />
-          Kora đang xử lý...
-        </span>
-        <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-zinc-500">
-          {elapsed.toFixed(1)}s
-        </span>
-      </div>
-      <div className="h-1 w-full overflow-hidden rounded-full bg-zinc-100">
-        <motion.div
-          className="h-full rounded-full bg-gradient-to-r from-zinc-900 via-teal-700 to-teal-500"
-          initial={{ width: '16%' }}
-          animate={{ width: step === 0 ? '35%' : step === 1 ? '72%' : '93%' }}
-          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-        />
-      </div>
-      <div className="space-y-1.5">
-        {AGENT_STEPS.map((label, idx) => {
-          const done = idx < step;
-          const active = idx === step;
-          return (
-            <motion.div
-              key={label}
-              initial={{ opacity: 0, x: -5 }}
-              animate={{ opacity: idx <= step ? 1 : 0.4, x: 0 }}
-              transition={{ duration: 0.2 }}
-              className="flex items-center gap-2 text-[11.5px]"
-            >
-              <span
-                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
-                  done
-                    ? 'bg-teal-700 text-white'
-                    : active
-                      ? 'bg-zinc-900 text-white'
-                      : 'bg-zinc-200 text-zinc-400'
-                }`}
-              >
-                {done ? (
-                  <Check className="h-2.5 w-2.5" />
-                ) : (
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full bg-current ${
-                      active ? 'animate-pulse' : ''
-                    }`}
-                  />
-                )}
-              </span>
-              <span
-                className={
-                  done
-                    ? 'text-zinc-400 line-through'
-                    : active
-                      ? 'font-medium text-zinc-900'
-                      : 'text-zinc-400'
-                }
-              >
-                {label}
-              </span>
-            </motion.div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function AgentReportCard({ widget }) {
-  if (!widget || widget.kind !== 'analytics') return null;
-  const metrics = Array.isArray(widget.metrics) ? widget.metrics : [];
-  const bars = Array.isArray(widget.bars) ? widget.bars : [];
-  const table = widget.table;
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 10, scale: 0.985 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-      className="mt-2.5 overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-lift"
-    >
-      {/* Header thẻ thống kê */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 bg-[#FAF9F6] px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-teal-300 shadow-card">
-            <BarChart3 className="h-4 w-4" />
-          </span>
-          <div className="min-w-0">
-            <div className="truncate text-[13.5px] font-semibold tracking-tight text-zinc-950">
-              {widget.title}
-            </div>
-            {widget.subtitle && (
-              <div className="truncate text-[11px] text-zinc-500">{widget.subtitle}</div>
-            )}
-          </div>
-        </div>
-        {widget.link?.to && (
-          <Link
-            to={widget.link.to}
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-zinc-700 shadow-card transition-all hover:border-zinc-900 hover:bg-zinc-900 hover:text-white"
-          >
-            {widget.link.label}
-            <ArrowUpRight className="h-3.5 w-3.5" />
-          </Link>
-        )}
-      </div>
-
-      <div className="space-y-4 p-4">
-        {/* Lưới KPI */}
-        {metrics.length > 0 && (
-          <div
-            className={`grid gap-2.5 ${
-              metrics.length >= 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'
-            }`}
-          >
-            {metrics.map((m, idx) => (
-              <motion.div
-                key={idx}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.25, delay: idx * 0.05 }}
-                className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3 py-2.5 transition-colors hover:border-zinc-300 hover:bg-white"
-              >
-                <div className="text-[11px] font-medium text-zinc-500">{m.label}</div>
-                <div className="mt-1 text-xl font-semibold leading-tight tracking-[-0.02em] tabular-nums text-zinc-950">
-                  {m.value}
-                </div>
-                {m.sub && (
-                  <div className="mt-0.5 truncate text-[10.5px] text-zinc-400">{m.sub}</div>
-                )}
-              </motion.div>
-            ))}
-          </div>
-        )}
-
-        {/* Thanh phân bổ */}
-        {bars.length > 0 && (
-          <div>
-            {widget.barsTitle && (
-              <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                {widget.barsTitle}
-              </div>
-            )}
-            <div className="space-y-2.5">
-              {bars.map((b, idx) => (
-                <div key={b.label} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="truncate font-medium text-zinc-700">{b.label}</span>
-                    <span className="shrink-0 tabular-nums text-zinc-500">
-                      <strong className="font-semibold text-zinc-950">{b.value}</strong> · {b.pct}%
-                    </span>
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-100">
-                    <motion.div
-                      initial={{ width: 0 }}
-                      animate={{ width: `${Math.max(b.pct, 2)}%` }}
-                      transition={{ duration: 0.6, delay: idx * 0.07, ease: [0.22, 1, 0.36, 1] }}
-                      className={`h-full rounded-full ${
-                        idx === 0
-                          ? 'bg-zinc-900'
-                          : idx === 1
-                            ? 'bg-teal-700'
-                            : idx === 2
-                              ? 'bg-zinc-600'
-                              : 'bg-zinc-400'
-                      }`}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Bảng rút gọn */}
-        {table?.rows?.length > 0 && (
-          <div>
-            {widget.tableTitle && (
-              <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                {widget.tableTitle}
-              </div>
-            )}
-            <div className="overflow-x-auto rounded-xl border border-zinc-200/80">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-zinc-200/80 bg-zinc-50/90 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">
-                  <tr>
-                    {table.columns.map((col) => (
-                      <th key={col} className="px-3 py-2.5">
-                        {col}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-100 bg-white">
-                  {table.rows.map((row, ri) => (
-                    <tr key={ri} className="transition-colors hover:bg-zinc-50/80">
-                      {row.map((cell, ci) => (
-                        <td
-                          key={ci}
-                          className={`px-3 py-2.5 ${
-                            ci === 0
-                              ? 'font-mono text-[11px] font-semibold text-zinc-500'
-                              : ci === 1
-                                ? 'font-semibold text-zinc-900'
-                                : 'text-zinc-600'
-                          }`}
-                        >
-                          {cell}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-      </div>
-    </motion.div>
-  );
-}
-
-function CitationList({ sources }) {
-  const [expandedKey, setExpandedKey] = useState(null);
-  if (!sources || sources.length === 0) return null;
-
-  const activeSource = sources.find((s) => s.key === expandedKey) || null;
-
-  const scoreTone = (pct) => {
-    if (pct >= 75) return 'bg-emerald-50 text-emerald-700 ring-emerald-200';
-    if (pct >= 60) return 'bg-teal-50 text-teal-800 ring-teal-200';
-    return 'bg-zinc-100 text-zinc-600 ring-zinc-200';
-  };
-
-  return (
-    <div className="mt-3.5 border-t border-zinc-100 pt-3">
-      <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
-        <span className="inline-flex items-center gap-1.5">
-          <BookOpen className="h-3.5 w-3.5 text-teal-700" />
-          <span>Nguồn trích dẫn ({sources.length})</span>
-        </span>
-        {sources.some((s) => s.excerpt) && (
-          <span className="font-normal normal-case text-zinc-400">Bấm để đối chiếu đoạn trích</span>
-        )}
-      </div>
-      <div className="flex flex-wrap gap-1.5">
-        {sources.map((s) => {
-          const isOpen = expandedKey === s.key;
-          const pct =
-            s.score != null && s.score > 0 && s.score <= 1 ? Math.round(s.score * 100) : null;
-          return (
-            <button
-              key={s.key}
-              type="button"
-              onClick={() => setExpandedKey(isOpen ? null : s.key)}
-              disabled={!s.excerpt}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium ring-1 ring-inset transition-all ${
-                isOpen
-                  ? 'bg-zinc-900 text-white ring-zinc-900 shadow-card'
-                  : 'bg-zinc-50 text-zinc-700 ring-zinc-200 hover:bg-zinc-100 hover:text-zinc-950'
-              } disabled:cursor-default`}
-            >
-              <FileText className="h-3.5 w-3.5 shrink-0" />
-              <span className="max-w-[220px] truncate">{s.title}</span>
-              {s.page != null && s.page !== '' && (
-                <span className={isOpen ? 'text-zinc-300' : 'text-zinc-400'}>tr.{s.page}</span>
-              )}
-              {pct != null && (
-                <span
-                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ring-1 ring-inset ${
-                    isOpen ? 'bg-white/15 text-white ring-white/20' : scoreTone(pct)
-                  }`}
-                >
-                  {pct}%
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-      <AnimatePresence initial={false}>
-        {activeSource?.excerpt && (
-          <motion.div
-            key={activeSource.key}
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="overflow-hidden"
-          >
-            <div className="mt-2.5 rounded-xl border border-zinc-200 bg-zinc-50/90 p-3.5 text-xs">
-              <div className="mb-2 flex items-center justify-between gap-2 border-b border-zinc-200/80 pb-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <FileText className="h-3.5 w-3.5 shrink-0 text-teal-700" />
-                  <span className="truncate font-semibold text-zinc-900">
-                    {activeSource.title}
-                    {activeSource.page ? ` · Trang ${activeSource.page}` : ''}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setExpandedKey(null)}
-                  className="shrink-0 text-[11px] font-semibold text-zinc-500 hover:text-zinc-950"
-                >
-                  Đóng
-                </button>
-              </div>
-              <div className="whitespace-pre-wrap break-words border-l-2 border-teal-700 pl-3 leading-relaxed text-zinc-700">
-                {activeSource.excerpt}
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-}
-
-/* ============================================================================
-   Main Flagship Kora AI Workspace
    ============================================================================ */
 
 export default function ChatbotPage() {
@@ -852,10 +93,15 @@ export default function ChatbotPage() {
   const myInitial = (user?.fullName || user?.email || 'B').trim().charAt(0).toUpperCase();
   const firstName = (user?.fullName || '').trim().split(/\s+/).slice(-1)[0] || 'bạn';
 
-  const [messages, setMessages] = useState([]);
-  const [historyLoading, setHistoryLoading] = useState(true);
+  const {
+    messages,
+    historyLoading,
+    sending,
+    sendQuestion: sendChatQuestion,
+    confirmAction: handleActionConfirm,
+    cancelAction: handleActionCancel,
+  } = useKoraChat({ enabled: true });
   const [input, setInput] = useState('');
-  const [sending, setSending] = useState(false);
   const [showScrollBtn, setShowScrollBtn] = useState(false);
   const [capMenuOpen, setCapMenuOpen] = useState(false);
 
@@ -898,50 +144,7 @@ export default function ChatbotPage() {
     }
   };
 
-  /* ------------------------------ Lịch sử chat ---------------------------- */
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const { items } = await getChatHistory({ page: 1, limit: 30 });
-        if (cancelled) return;
-        const pairs = [...items].sort(
-          (a, b) =>
-            new Date(a.createdAt || a.created_at || 0) -
-            new Date(b.createdAt || b.created_at || 0),
-        );
-        const flat = [];
-        pairs.forEach((log, i) => {
-          const stamp = log.createdAt || log.created_at;
-          flat.push({
-            id: `h-${log.id ?? i}-q`,
-            role: 'user',
-            text: log.question || '',
-            createdAt: stamp,
-          });
-          flat.push({
-            id: `h-${log.id ?? i}-a`,
-            role: 'bot',
-            text: log.answer || '',
-            sources: Array.isArray(log.sources) ? log.sources.map(normalizeSource) : [],
-            mode: log.mode || null,
-            action: log.action || null,
-            widget: log.widget || null,
-            actionState: log.action ? 'history' : undefined,
-            createdAt: stamp,
-          });
-        });
-        setMessages(flat);
-      } catch {
-        if (!cancelled) setMessages([]);
-      } finally {
-        if (!cancelled) setHistoryLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  /* ------------------------------ Lịch sử chat (đồng bộ qua useKoraChat) -- */
 
   const scrollToBottom = useCallback((behavior = 'smooth') => {
     const el = scrollRef.current;
@@ -1161,54 +364,7 @@ export default function ChatbotPage() {
     const question = (raw ?? input).trim();
     if (!question || sending) return;
     setInput('');
-    const stamp = new Date().toISOString();
-    const userMsg = { id: `u-${Date.now()}`, role: 'user', text: question, createdAt: stamp };
-    const typingId = `t-${Date.now()}`;
-    setMessages((prev) => [
-      ...prev,
-      userMsg,
-      { id: typingId, role: 'bot', typing: true, createdAt: stamp },
-    ]);
-    setSending(true);
-    const startedAt = performance.now();
-    try {
-      const { answer, sources, mode, retrievalMode, action, widget } = await askChatbot(question);
-      const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === typingId
-            ? {
-                ...m,
-                typing: false,
-                text: answer || 'Kora chưa nhận được nội dung, vui lòng thử lại.',
-                sources: sources.map(normalizeSource),
-                mode: mode || null,
-                retrievalMode: retrievalMode || null,
-                action: action || null,
-                widget: widget || null,
-                actionState: action ? 'pending' : undefined,
-                actionError: '',
-                elapsedSec,
-              }
-            : m,
-        ),
-      );
-    } catch (err) {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === typingId
-            ? {
-                ...m,
-                typing: false,
-                error: true,
-                text: friendlyError(err, 'Không gửi được câu hỏi, vui lòng thử lại.'),
-              }
-            : m,
-        ),
-      );
-    } finally {
-      setSending(false);
-    }
+    await sendChatQuestion(question);
   }
 
   function handleKeyDown(e) {
@@ -1216,49 +372,6 @@ export default function ChatbotPage() {
       e.preventDefault();
       sendQuestion();
     }
-  }
-
-  async function handleActionConfirm(msg) {
-    if (!msg.action || msg.actionState === 'executing' || msg.actionState === 'done') return;
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === msg.id ? { ...m, actionState: 'executing', actionError: '' } : m,
-      ),
-    );
-    try {
-      const { resultText } = await executeChatAction(msg.action.type, msg.action.payload);
-      setMessages((prev) => [
-        ...prev.map((m) =>
-          m.id === msg.id ? { ...m, actionState: 'done', actionError: '' } : m,
-        ),
-        {
-          id: `r-${Date.now()}`,
-          role: 'bot',
-          text: resultText || 'Đã thực hiện xong hành động.',
-          createdAt: new Date().toISOString(),
-        },
-      ]);
-    } catch (err) {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === msg.id
-            ? {
-                ...m,
-                actionState: 'pending',
-                actionError: friendlyError(err, 'Thực hiện hành động thất bại.'),
-              }
-            : m,
-        ),
-      );
-    }
-  }
-
-  function handleActionCancel(msgId) {
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === msgId ? { ...m, actionState: 'cancelled', actionError: '' } : m,
-      ),
-    );
   }
 
   const kbStatusLabel = { processing: 'Đang xử lý', ready: 'Sẵn sàng', failed: 'Lỗi' };
@@ -1427,10 +540,13 @@ export default function ChatbotPage() {
                     transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                     className="flex gap-3"
                   >
-                    <AgentMascot size="sm" mood={m.typing ? 'thinking' : 'idle'} />
+                    <AgentMascot
+                      size="sm"
+                      mood={m.typing ? 'thinking' : m.actionState === 'done' || (m.isFresh && !m.error) ? 'celebrate' : 'idle'}
+                    />
                     <div className="min-w-0 flex-1 max-w-[90%] sm:max-w-[84%]">
                       <div
-                        className={`rounded-2xl rounded-tl-sm px-4 py-3.5 shadow-card ${
+                        className={`rounded-2xl rounded-tl-sm px-4 py-3.5 shadow-card transition-shadow duration-200 hover:shadow-lift ${
                           m.error
                             ? 'border border-red-200 bg-[#FEF3F2] text-[#B42318]'
                             : 'border border-zinc-200/90 bg-white text-zinc-800'
@@ -1443,7 +559,7 @@ export default function ChatbotPage() {
                             Dưới đây là báo cáo thống kê trực tiếp từ cơ sở dữ liệu theo đúng phạm vi phân quyền của bạn:
                           </p>
                         ) : (
-                          <FormattedBotText text={m.text} />
+                          <RevealBotText text={m.text} isFresh={m.isFresh} />
                         )}
                         {!m.typing && <CitationList sources={m.sources} />}
                       </div>
@@ -1461,7 +577,15 @@ export default function ChatbotPage() {
                             <span className="text-sm font-semibold text-zinc-950">
                               {m.action.title}
                             </span>
-                            {m.actionState === 'done' && <Badge tone="green">Đã thực hiện</Badge>}
+                            {m.actionState === 'done' && (
+                              <motion.span
+                                initial={{ scale: 0.6, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                transition={{ type: 'spring', stiffness: 480, damping: 20 }}
+                              >
+                                <Badge tone="green">Đã thực hiện</Badge>
+                              </motion.span>
+                            )}
                             {m.actionState === 'cancelled' && <Badge tone="slate">Đã huỷ</Badge>}
                             {m.actionState === 'history' && <Badge tone="slate">Từ lịch sử</Badge>}
                           </div>
@@ -1504,6 +628,15 @@ export default function ChatbotPage() {
                             </div>
                           )}
                         </motion.div>
+                      )}
+
+                      {!m.typing && m.agentMeta && (
+                        <AgentTraceBar
+                          meta={m.agentMeta}
+                          showFollowUps={m.id === messages[messages.length - 1]?.id}
+                          onFollowUp={(prompt) => sendQuestion(prompt)}
+                          disabled={sending}
+                        />
                       )}
 
                       {!m.typing && (
@@ -1633,32 +766,34 @@ export default function ChatbotPage() {
                 )}
               </AnimatePresence>
 
-              {/* Thanh chip gợi ý siêu gọn theo role + nút Năng lực */}
-              <div className="mb-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                <button
-                  type="button"
-                  onClick={() => setCapMenuOpen((v) => !v)}
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                    capMenuOpen
-                      ? 'border-zinc-900 bg-zinc-900 text-white'
-                      : 'border-teal-200 bg-teal-50/80 text-teal-800 hover:bg-teal-100'
-                  }`}
-                >
-                  <LayoutGrid className="h-3 w-3" />
-                  Năng lực ({capabilities.analytics.length + capabilities.actions.length})
-                </button>
-                {quickChips.map((chip) => (
+              {/* Chỉ hiện thanh chip gợi ý khi chưa có tin nhắn để khung chat gọn gàng */}
+              {messages.length === 0 && (
+                <div className="mb-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
                   <button
-                    key={chip}
                     type="button"
-                    disabled={sending}
-                    onClick={() => sendQuestion(chip)}
-                    className="shrink-0 rounded-full border border-zinc-200/90 bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-700 transition-all hover:border-zinc-900 hover:bg-zinc-900 hover:text-white disabled:opacity-50"
+                    onClick={() => setCapMenuOpen((v) => !v)}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      capMenuOpen
+                        ? 'border-zinc-900 bg-zinc-900 text-white'
+                        : 'border-teal-200 bg-teal-50/80 text-teal-800 hover:bg-teal-100'
+                    }`}
                   >
-                    {chip}
+                    <LayoutGrid className="h-3 w-3" />
+                    Năng lực ({capabilities.analytics.length + capabilities.actions.length})
                   </button>
-                ))}
-              </div>
+                  {quickChips.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      disabled={sending}
+                      onClick={() => sendQuestion(chip)}
+                      className="shrink-0 rounded-full border border-zinc-200/90 bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-700 transition-all hover:border-zinc-900 hover:bg-zinc-900 hover:text-white disabled:opacity-50"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <form
                 onSubmit={(e) => {

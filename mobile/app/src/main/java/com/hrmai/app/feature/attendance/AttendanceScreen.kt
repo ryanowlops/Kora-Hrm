@@ -1,12 +1,16 @@
 package com.hrmai.app.feature.attendance
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +26,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -62,9 +71,12 @@ import com.hrmai.app.core.ui.theme.BrandBlue
 import com.hrmai.app.core.ui.theme.BrandBlueDark
 import com.hrmai.app.core.ui.theme.BrandBlueSoft
 import com.hrmai.app.core.ui.theme.CanvasGray
+import com.hrmai.app.core.ui.theme.CharcoalElevated
+import com.hrmai.app.core.ui.theme.CharcoalPrimary
 import com.hrmai.app.core.ui.theme.DangerRed
 import com.hrmai.app.core.ui.theme.InkMuted
 import com.hrmai.app.core.ui.theme.SuccessGreen
+import com.hrmai.app.core.ui.theme.TealGlow
 import com.hrmai.app.core.ui.theme.WarningAmber
 import com.hrmai.app.core.util.Format
 import kotlinx.coroutines.delay
@@ -161,7 +173,13 @@ private fun TodaySection(state: AttendanceUiState, vm: AttendanceViewModel) {
         else -> {
             val today = state.today
             val record = today?.data
-            HrmCard(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Brush.linearGradient(listOf(CharcoalPrimary, CharcoalElevated)))
+                    .padding(18.dp),
+            ) {
                 Column {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -171,13 +189,14 @@ private fun TodaySection(state: AttendanceUiState, vm: AttendanceViewModel) {
                         Column {
                             Text(
                                 "Hôm nay",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = InkMuted,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TealGlow,
                             )
                             Text(
                                 Format.dateOf(Format.today()),
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
                             )
                         }
                         if (record != null) {
@@ -185,21 +204,24 @@ private fun TodaySection(state: AttendanceUiState, vm: AttendanceViewModel) {
                         } else {
                             StatusChip(
                                 "Chưa chấm công",
-                                Color(0xFFF2F4F7),
-                                InkMuted,
+                                Color.White.copy(alpha = 0.12f),
+                                Color.White.copy(alpha = 0.85f),
                             )
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    Row(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         TimeCell(
                             label = "Giờ vào",
-                            value = record?.checkInAt?.let { Format.time(it) } ?: "Chưa chấm",
+                            value = record?.checkInAt?.let { Format.time(it) } ?: "— : —",
                             modifier = Modifier.weight(1f),
                         )
                         TimeCell(
                             label = "Giờ ra",
-                            value = record?.checkOutAt?.let { Format.time(it) } ?: "—",
+                            value = record?.checkOutAt?.let { Format.time(it) } ?: "— : —",
                             modifier = Modifier.weight(1f),
                         )
                         TimeCell(
@@ -213,7 +235,7 @@ private fun TodaySection(state: AttendanceUiState, vm: AttendanceViewModel) {
                         Text(
                             record?.note ?: "",
                             style = MaterialTheme.typography.bodySmall,
-                            color = InkMuted,
+                            color = Color.White.copy(alpha = 0.72f),
                         )
                     }
                 }
@@ -224,12 +246,20 @@ private fun TodaySection(state: AttendanceUiState, vm: AttendanceViewModel) {
 
 @Composable
 private fun TimeCell(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = InkMuted)
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.62f))
+        Spacer(Modifier.height(2.dp))
         Text(
             value,
             style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
         )
     }
 }
@@ -247,21 +277,54 @@ private fun MainActionSection(state: AttendanceUiState, vm: AttendanceViewModel)
         hasIn -> "Chấm công ra"
         else -> "Chấm công vào"
     }
-    val bg = when {
-        hasOut || onLeave -> Color(0xFF98A2B3)
-        hasIn -> BrandBlueDark
-        else -> BrandBlue
+    val ringColors = when {
+        hasOut || onLeave -> listOf(Color(0xFF94A3B8), Color(0xFF64748B))
+        hasIn -> listOf(CharcoalPrimary, BrandBlueDark)
+        else -> listOf(BrandBlue, Color(0xFF0D9488))
     }
+    val pulseTransition = rememberInfiniteTransition(label = "checkinPulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = if (enabled) 1.16f else 1f,
+        animationSpec = infiniteRepeatable(
+            tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse,
+        ),
+        label = "pulseScale",
+    )
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = if (enabled) 0.26f else 0f,
+        targetValue = if (enabled) 0.04f else 0f,
+        animationSpec = infiniteRepeatable(
+            tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse,
+        ),
+        label = "pulseAlpha",
+    )
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(196.dp)) {
+            if (enabled) {
+                Box(
+                    modifier = Modifier
+                        .size(168.dp)
+                        .graphicsLayer {
+                            scaleX = pulseScale
+                            scaleY = pulseScale
+                            alpha = pulseAlpha
+                        }
+                        .clip(CircleShape)
+                        .background(BrandBlue),
+                )
+            }
             Box(
                 modifier = Modifier
-                    .size(168.dp)
+                    .size(164.dp)
                     .clip(CircleShape)
-                    .background(bg)
+                    .background(Brush.linearGradient(ringColors))
+                    .border(4.dp, Color.White, CircleShape)
                     .clickable(enabled = enabled) { vm.onMainAction() },
                 contentAlignment = Alignment.Center,
             ) {

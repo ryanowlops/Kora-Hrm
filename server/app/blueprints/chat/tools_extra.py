@@ -111,6 +111,7 @@ def tool_attrition_risk(user, **_args) -> tuple[str, dict | None]:
             "rows": table_rows,
         } if table_rows else None,
         "link": {"label": "Mở trang Rủi ro nghỉ việc", "to": "/attrition-risk"},
+        "export": {"dataset": "attrition", "defaultFormat": "excel"},
     }
     return "\n".join(lines), widget
 
@@ -810,6 +811,7 @@ def build_payslip_widget(user, month=None, year=None) -> dict | None:
         "tableTitle": "Top 5 thực lĩnh kỳ này",
         "table": {"columns": ["Mã NV", "Nhân viên", "Công", "Thực lĩnh"], "rows": rows_tbl},
         "link": {"label": "Mở trang Bảng lương", "to": "/payroll"},
+        "export": {"dataset": "payroll", "defaultFormat": "excel", "month": m, "year": y},
     }
 
 
@@ -840,6 +842,61 @@ def build_leave_balance_widget(user) -> dict | None:
     }
 
 
+def tool_export_file(user, question="", dataset=None, fmt=None, month=None, year=None, **_args) -> tuple[str, dict | None]:
+    """Xuất file báo cáo bất kỳ (Excel/CSV/Word/PDF/JSON) theo đúng phân quyền RBAC."""
+    from app.blueprints.chat import exports
+    from app.errors import ApiError
+
+    ds = (dataset or "employees").strip().lower()
+    f = (fmt or "excel").strip().lower()
+    fmt_labels = {
+        "excel": "Excel (.xls)",
+        "csv": "CSV (UTF-8)",
+        "word": "Word (.doc)",
+        "pdf": "PDF / In A4",
+        "html": "PDF / In A4",
+        "json": "JSON",
+    }
+    try:
+        data = exports.build_dataset(user, ds, month=month, year=year)
+    except ApiError as exc:
+        return exc.message, None
+
+    total_rows = len(data["rows"])
+    preview_rows = data["rows"][:8]
+    lines = [
+        f"**Đã chuẩn bị file xuất: {data['title']}**",
+        f"- **Định dạng ưu tiên:** {fmt_labels.get(f, 'Excel (.xls)')} (có thể đổi sang Excel, CSV, Word, In/PDF hoặc JSON ngay bên dưới)",
+        f"- **Số bản ghi trích xuất:** {total_rows} dòng dữ liệu thật từ hệ thống theo đúng quyền hạn của bạn.",
+    ]
+    for ins in data.get("insights", [])[:2]:
+        lines.append(f"- {ins}")
+
+    widget = {
+        "kind": "analytics",
+        "title": data["title"],
+        "subtitle": f"{data['subtitle']} · {total_rows} bản ghi sẵn sàng tải",
+        "metrics": [
+            {"label": k["label"], "value": k["value"], "sub": ""}
+            for k in data.get("kpis", [])[:4]
+        ],
+        "insights": data.get("insights", []),
+        "tableTitle": f"Xem trước dữ liệu ({len(preview_rows)}/{total_rows} dòng đầu)" if preview_rows else None,
+        "table": {
+            "columns": data["columns"][:6],
+            "rows": [r[:6] for r in preview_rows],
+        } if preview_rows else None,
+        "export": {
+            "dataset": data["dataset"],
+            "defaultFormat": "pdf" if f in ("pdf", "html") else f,
+            "month": month,
+            "year": year,
+            "rowCount": total_rows,
+        },
+    }
+    return "\n".join(lines), widget
+
+
 EXTRA_RICH_TOOLS = {
     "attrition_risk": tool_attrition_risk,
     "expiring_contracts": tool_expiring_contracts,
@@ -851,4 +908,5 @@ EXTRA_RICH_TOOLS = {
     "birthdays_milestones": tool_birthdays_milestones,
     "my_schedule": tool_my_schedule,
     "agent_capabilities": tool_agent_capabilities,
+    "export_file": tool_export_file,
 }

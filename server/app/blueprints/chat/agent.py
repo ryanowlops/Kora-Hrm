@@ -1,0 +1,527 @@
+"""Enterprise Agent Orchestrator cho Kora AI:
+- Phân rã yêu cầu đa mục tiêu (multi-intent planner, tối đa 4 bước / lượt).
+- Thực thi tuần tự có đo thời gian thực (ms) + ép phạm vi RBAC từng bước.
+- Hợp nhất câu trả lời, widget phân tích (KPI/Biểu đồ/Bảng/Xuất file) và sinh
+  gợi ý bước tiếp theo (proactive follow-ups) theo vai trò + ngữ cảnh thật.
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from flask import current_app
+
+from app.blueprints.chat import exports as chat_exports
+from app.blueprints.chat import tools as chat_tools
+from app.blueprints.chat import tools_extra
+
+PLANNER_WHITELIST = {
+    "executive_report",
+    "attrition_risk",
+    "expiring_contracts",
+    "recruitment_stats",
+    "attendance_report",
+    "payslip",
+    "leave_balance",
+    "assets_overview",
+    "training_overview",
+    "performance_overview",
+    "rewards_leaderboard",
+    "birthdays_milestones",
+    "my_schedule",
+    "export_file",
+}
+
+_LLM_PLANNER_SYSTEM_PROMPT = (
+    "Bạn là bộ lập kế hoạch (Multi-Step Planner) cho Kora AI — trợ lý nhân sự doanh nghiệp.\n"
+    "Nhiệm vụ: phân tích câu hỏi ghép/tự do của người dùng và chọn TỐI ĐA 4 công cụ cần chạy theo thứ tự.\n"
+    "Danh sách công cụ ĐƯỢC PHÉP (CHỈ dùng đúng tên này):\n"
+    "- executive_report: tổng hợp nhân sự, phòng ban, check-in, đơn phép, tuyển dụng\n"
+    "- attrition_risk: phân tích rủi ro / nguy cơ nghỉ việc\n"
+    "- expiring_contracts: hợp đồng sắp hết hạn / cần gia hạn\n"
+    "- recruitment_stats: tuyển dụng, vị trí mở, phễu ứng viên\n"
+    "- attendance_report: báo cáo chấm công, đi muộn, chuyên cần\n"
+    "- payslip: bảng lương / phiếu lương\n"
+    "- leave_balance: số dư phép năm còn lại\n"
+    "- assets_overview: tài sản, laptop, thiết bị\n"
+    "- training_overview: đào tạo, khóa học\n"
+    "- performance_overview: OKR, KPI, hiệu suất\n"
+    "- rewards_leaderboard: điểm thưởng, kudos, BXH\n"
+    "- birthdays_milestones: sinh nhật, nhân sự mới\n"
+    "- my_schedule: lịch ca làm việc\n"
+    "- export_file: xuất file báo cáo (kèm dataset: employees|attendance|payroll|leave|contracts|recruitment|attrition|assets|training và fmt: excel|csv|word|pdf|json)\n"
+    "Quy tắc:\n"
+    "1. Nếu câu hỏi chỉ hỏi quy chế/chính sách thuần (không cần tra DB) hoặc chỉ cần 1 công cụ đơn giản, trả {\"plan\": []}.\n"
+    "2. Chỉ trả JSON thuần dạng {\"plan\": [{\"tool\": \"...\", \"dataset\": \"...\", \"fmt\": \"...\"}]}, không giải thích."
+)
+
+ROLE_SCOPE_LABELS = {
+    "admin": "Toàn công ty (Admin)",
+    "hr": "Toàn công ty (HR)",
+    "manager": "Phòng ban quản lý (Manager)",
+    "employee": "Dữ liệu cá nhân (Employee)",
+}
+
+TOOL_LABELS = {
+    "executive_report": "Tổng hợp KPI & nhân sự",
+    "recruitment_stats": "Phễu tuyển dụng & ứng viên",
+    "attendance_report": "Thống kê chuyên cần",
+    "attrition_risk": "Phân tích rủi ro nghỉ việc",
+    "expiring_contracts": "Quét hợp đồng sắp hết hạn",
+    "employee_lookup": "Tra cứu hồ sơ nhân viên",
+    "assets_overview": "Kiểm kê tài sản & thiết bị",
+    "training_overview": "Thống kê đào tạo & khóa học",
+    "performance_overview": "Tổng quan OKR & hiệu suất",
+    "rewards_leaderboard": "Điểm thưởng & BXH vinh danh",
+    "birthdays_milestones": "Sinh nhật & nhân sự mới",
+    "my_schedule": "Lịch ca làm việc",
+    "leave_balance": "Tra cứu số dư phép năm",
+    "payslip": "Tra cứu bảng / phiếu lương",
+    "my_attendance": "Tra cứu chấm công cá nhân",
+    "team_overview": "Tổng quan nhân sự phòng",
+    "department_headcount": "Cơ cấu phòng ban",
+    "export_file": "Khởi tạo file xuất báo cáo",
+    "agent_capabilities": "Liệt kê năng lực Kora AI",
+}
+
+
+_LLM_REASONING_CUES = (
+    "phan tich sau",
+    "so sanh",
+    "de xuat",
+    "nhan xet",
+    "giai thich tai sao",
+    "tai sao",
+    "nguyen nhan",
+    "viet email",
+    "soan thong bao",
+    "tom tat cho sep",
+    "tu van",
+    "danh gia chi tiet",
+)
+
+
+def decide_model_routing(
+    question: str,
+    has_deterministic_tool: bool = False,
+    has_action: bool = False,
+) -> dict:
+    """Tự động quyết định câu hỏi nào cần gọi LLM và câu nào chạy Fast-Path (0 LLM)."""
+    if has_action:
+        return {
+            "used_llm": False,
+            "reason": "action_fast_path",
+            "label": "Fast-Path (0 LLM)",
+        }
+    folded = chat_tools._fold(question or "")
+    has_reasoning_cue = any(cue in folded for cue in _LLM_REASONING_CUES)
+    if has_deterministic_tool and not has_reasoning_cue:
+        return {
+            "used_llm": False,
+            "reason": "deterministic_fast_path",
+            "label": "Fast-Path (0 LLM)",
+        }
+    if has_deterministic_tool and has_reasoning_cue:
+        return {
+            "used_llm": True,
+            "reason": "llm_reasoning_synthesis",
+            "label": "DB + LLM Phân tích",
+        }
+    if _should_use_llm_planner(question):
+        return {
+            "used_llm": True,
+            "reason": "llm_multi_step_planner",
+            "label": "LLM Planner",
+        }
+    return {
+        "used_llm": True,
+        "reason": "llm_rag_synthesis",
+        "label": "RAG + LLM",
+    }
+
+
+def _scope_of(user) -> str:
+    return ROLE_SCOPE_LABELS.get(getattr(user, "role", "employee"), "Dữ liệu cá nhân")
+
+
+def _detect_multi_intents(question: str) -> list[tuple[str, dict]]:
+    """Phát hiện các yêu cầu ghép trong 1 câu (vd: 'thống kê nhân sự và rủi ro nghỉ việc rồi xuất excel').
+    Trả danh sách rỗng nếu chỉ là câu đơn để nhường luồng single-pass siêu nhanh.
+    """
+    folded = chat_tools._fold(question)
+    # Chỉ kích hoạt multi-step planner khi câu có dấu hiệu ghép ý rõ ràng
+    if not any(sep in folded for sep in (" va ", " roi ", " kem ", " dong thoi ", " cung voi ", ",", "+")):
+        return []
+
+    month, year = chat_tools._parse_month_year(folded)
+    plan: list[tuple[str, dict]] = []
+    seen: set[str] = set()
+
+    def add(name: str, kw: dict | None = None):
+        if name not in seen and len(plan) < 4:
+            seen.add(name)
+            plan.append((name, kw or {}))
+
+    if any(k in folded for k in ("tong hop nhan su", "thong ke nhan su", "tat ca nhan vien", "bao cao nhan su", "bao cao tong hop")):
+        add("executive_report")
+    if any(k in folded for k in ("rui ro nghi viec", "nguy co nghi viec", "attrition")):
+        add("attrition_risk")
+    if any(k in folded for k in ("hop dong sap het han", "hop dong het han", "hop dong")):
+        add("expiring_contracts")
+    if any(k in folded for k in ("tuyen dung", "ung vien")):
+        add("recruitment_stats")
+    if any(k in folded for k in ("cham cong", "chuyen can", "di muon")):
+        add("attendance_report", {"month": month, "year": year})
+    if any(k in folded for k in ("bang luong", "phieu luong", "luong thang")):
+        add("payslip", {"month": month, "year": year})
+    if any(k in folded for k in ("phep nam", "ngay phep", "so du phep")):
+        add("leave_balance")
+    if any(k in folded for k in ("tai san", "thiet bi")):
+        add("assets_overview")
+    if any(k in folded for k in ("dao tao", "khoa hoc")):
+        add("training_overview")
+    if any(k in folded for k in ("okr", "kpi", "hieu suat")):
+        add("performance_overview")
+    if any(k in folded for k in ("diem thuong", "bang xep hang", "kudos")):
+        add("rewards_leaderboard")
+
+    # Nếu cuối câu yêu cầu xuất file kèm theo báo cáo -> thêm bước export_file
+    if any(k in folded for k in ("xuat file", "xuat excel", "xuat csv", "xuat word", "xuat pdf", "export")):
+        fmt = (
+            "word" if any(k in folded for k in ("word", "doc")) else
+            "csv" if "csv" in folded else
+            "pdf" if "pdf" in folded else
+            "json" if "json" in folded else "excel"
+        )
+        ds = (
+            "attrition" if "attrition_risk" in seen else
+            "contracts" if "expiring_contracts" in seen else
+            "recruitment" if "recruitment_stats" in seen else
+            "attendance" if "attendance_report" in seen else
+            "payroll" if "payslip" in seen else
+            "employees"
+        )
+        add("export_file", {"dataset": ds, "fmt": fmt, "month": month, "year": year})
+
+    # Chỉ dùng multi-step khi thật sự có >= 2 bước độc lập
+    return plan if len(plan) >= 2 else []
+
+
+def _should_use_llm_planner(question: str) -> bool:
+    """Chỉ gọi LLM Planner cho câu tự do dài có dấu hiệu nhiều ý hoặc yêu cầu tổng hợp gửi sếp."""
+    q = (question or "").strip()
+    if len(q) < 24:
+        return False
+    folded = chat_tools._fold(q)
+    # Tránh tốn LLM cho câu hỏi quy chế thuần túy
+    if any(k in folded for k in ("quy che", "quy dinh", "chinh sach", "luat lao dong")) and "xuat" not in folded:
+        return False
+    multi_cues = (
+        " va ", " roi ", " kem ", " dong thoi ", " cung voi ", ",", "+",
+        "tinh hinh", "gui sep", "tong hop", "gom ra file", "bao cao day du",
+    )
+    return any(cue in folded for cue in multi_cues)
+
+
+def _extract_json_obj(raw: str) -> dict | None:
+    if not raw:
+        return None
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE | re.DOTALL).strip()
+    try:
+        obj = json.loads(text)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        m = re.search(r"\{.*\}", text, flags=re.DOTALL)
+        if not m:
+            return None
+        try:
+            obj = json.loads(m.group(0))
+            return obj if isinstance(obj, dict) else None
+        except Exception:
+            return None
+
+
+def _plan_with_llm(user, question: str) -> tuple[list[tuple[str, dict]], int]:
+    """Lập kế hoạch đa bước bằng LLM cho câu hỏi ghép tự do — ép whitelist chặt 100%."""
+    if not _should_use_llm_planner(question):
+        return [], 0
+    try:
+        from app import ai_service
+        provider = ai_service.get_provider()
+    except Exception:
+        return [], 0
+    if provider is None or not getattr(provider, "is_available", False):
+        return [], 0
+
+    t0 = time.perf_counter()
+    role = getattr(user, "role", "employee")
+    try:
+        raw = provider.chat_completion(
+            _LLM_PLANNER_SYSTEM_PROMPT,
+            f"Vai trò người dùng: {role}\nYêu cầu: {question}",
+            max_tokens=220,
+        )
+    except Exception:
+        current_app.logger.warning("Agent LLM planner failed, falling back.", exc_info=True)
+        return [], 0
+    planner_ms = max(1, round((time.perf_counter() - t0) * 1000))
+
+    parsed = _extract_json_obj(raw)
+    items = (parsed or {}).get("plan")
+    if not isinstance(items, list):
+        return [], planner_ms
+
+    folded = chat_tools._fold(question)
+    month, year = chat_tools._parse_month_year(folded)
+    plan: list[tuple[str, dict]] = []
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        tool_name = str(item.get("tool") or "").strip()
+        if tool_name not in PLANNER_WHITELIST or tool_name in seen:
+            continue
+        kw: dict = {}
+        if tool_name in ("attendance_report", "payslip"):
+            kw = {"month": month, "year": year}
+        elif tool_name == "export_file":
+            ds = str(item.get("dataset") or "employees").strip().lower()
+            if ds not in chat_exports.DATASET_LABELS:
+                ds = "employees"
+            fmt = str(item.get("fmt") or "excel").strip().lower()
+            if fmt not in chat_exports.SUPPORTED_FORMATS:
+                fmt = "excel"
+            kw = {"dataset": ds, "fmt": fmt, "month": month, "year": year}
+        seen.add(tool_name)
+        plan.append((tool_name, kw))
+        if len(plan) >= 4:
+            break
+
+    return (plan if len(plan) >= 2 else []), planner_ms
+
+
+def _run_single_tool(user, name: str, kwargs: dict, question: str) -> tuple[str | None, dict | None]:
+    if name in tools_extra.EXTRA_RICH_TOOLS:
+        return tools_extra.EXTRA_RICH_TOOLS[name](user, question=question, **kwargs)
+    if name == "executive_report":
+        return chat_tools._executive_report_rich(user)
+    if name == "recruitment_stats":
+        return chat_tools._recruitment_stats_rich(user)
+    if name == "attendance_report":
+        return chat_tools._attendance_report_rich(user, month=kwargs.get("month"), year=kwargs.get("year"))
+    handler = chat_tools.TOOLS.get(name)
+    if handler is None:
+        return None, None
+    text = handler(user, question=question, **kwargs)
+    widget = None
+    if name == "payslip" and text and "chỉ xem được" not in text:
+        widget = tools_extra.build_payslip_widget(user, month=kwargs.get("month"), year=kwargs.get("year"))
+    elif name == "leave_balance":
+        widget = tools_extra.build_leave_balance_widget(user)
+    return text, widget
+
+
+def suggest_followups(role: str, tools_used: list[str], mode: str) -> list[str]:
+    """Đề xuất 3 bước hành động tiếp theo thông minh theo vai trò & ngữ cảnh vừa trả lời."""
+    is_exec = role in ("admin", "hr")
+    is_mgr = role == "manager"
+    used = set(tools_used)
+
+    if mode == "action":
+        return (
+            ["Xem báo cáo tổng hợp nhân sự", "Báo cáo chấm công hôm nay"]
+            if (is_exec or is_mgr)
+            else ["Tôi còn bao nhiêu ngày phép?", "Chấm công tháng này của tôi"]
+        )
+
+    if "executive_report" in used or "team_overview" in used:
+        out = ["Xuất file Excel danh sách nhân viên", "Phân tích rủi ro nghỉ việc"]
+        out.append("Tạo báo cáo điều hành tháng này" if is_exec else "Duyệt đơn đang chờ của team tôi")
+        return out
+    if "attrition_risk" in used:
+        return ["Xuất file Word rủi ro nghỉ việc", "Danh sách hợp đồng sắp hết hạn", "Báo cáo chấm công hôm nay"]
+    if "expiring_contracts" in used:
+        return ["Xuất file Excel hợp đồng", "Phân tích rủi ro nghỉ việc", "Thống kê cho tôi tất cả nhân viên"]
+    if "recruitment_stats" in used:
+        return ["Xuất file Excel tuyển dụng", "Thống kê cho tôi tất cả nhân viên", "Tạo báo cáo điều hành tháng này"]
+    if "attendance_report" in used:
+        return ["Xuất báo cáo chấm công ra Excel", "Hôm nay ai đang nghỉ phép?", "Duyệt đơn đang chờ"]
+    if "export_file" in used:
+        return (
+            ["Phân tích rủi ro nghỉ việc", "Thống kê tuyển dụng", "Báo cáo chấm công hôm nay"]
+            if (is_exec or is_mgr)
+            else ["Tôi còn bao nhiêu ngày phép?", "Phiếu lương tháng này của tôi"]
+        )
+    if "leave_balance" in used:
+        return ["Xin nghỉ phép ngày mai lý do việc gia đình", "Phiếu lương tháng này của tôi", "Chấm công tháng này của tôi"]
+    if "payslip" in used:
+        return (
+            ["Xuất bảng lương tháng này ra Excel", "Thống kê cho tôi tất cả nhân viên"]
+            if (is_exec or is_mgr)
+            else ["Tôi còn bao nhiêu ngày phép?", "Xin giấy xác nhận lương để làm hồ sơ ngân hàng"]
+        )
+
+    # Mặc định theo role
+    if is_exec:
+        return ["Thống kê cho tôi tất cả nhân viên", "Phân tích rủi ro nghỉ việc", "Xuất file Excel danh sách nhân viên"]
+    if is_mgr:
+        return ["Duyệt đơn đang chờ của team tôi", "Báo cáo chấm công hôm nay", "Phân tích rủi ro nghỉ việc"]
+    return ["Chấm công vào giúp tôi", "Tôi còn bao nhiêu ngày phép?", "Phiếu lương tháng này của tôi"]
+
+
+def try_run_multi_step(user, question: str) -> dict | None:
+    """Thực thi kế hoạch đa bước (ưu tiên deterministic siêu nhanh, fallback sang LLM Planner cho câu tự do)."""
+    from app.blueprints.auth.permissions import has_permission
+    if not has_permission(user, "ai.multi_step"):
+        return None
+    used_llm_planner = False
+    planner_ms = 1
+    plan = _detect_multi_intents(question)
+    if not plan:
+        plan, planner_ms = _plan_with_llm(user, question)
+        used_llm_planner = bool(plan)
+    if not plan:
+        return None
+
+    t0 = time.perf_counter()
+    role = getattr(user, "role", "employee")
+    scope = _scope_of(user)
+    trace: list[dict] = [
+        {
+            "step": 1,
+            "tool": "llm_planner" if used_llm_planner else "planner",
+            "label": "AI Planner lập kế hoạch đa bước" if used_llm_planner else "Lập kế hoạch đa bước & kiểm tra RBAC",
+            "status": "ok",
+            "durationMs": planner_ms,
+            "detail": f"{len(plan)} tác vụ · Phạm vi: {scope}",
+        }
+    ]
+
+    sections: list[str] = []
+    primary_widget: dict | None = None
+    merged_metrics: list[dict] = []
+    merged_insights: list[str] = []
+    export_cfg: dict | None = None
+    tools_used: list[str] = []
+
+    for idx, (name, kwargs) in enumerate(plan, start=2):
+        st = time.perf_counter()
+        try:
+            text, widget = _run_single_tool(user, name, kwargs, question)
+            ms = max(1, round((time.perf_counter() - st) * 1000))
+            if text:
+                sections.append(text.strip())
+                tools_used.append(name)
+            if widget:
+                if primary_widget is None and (widget.get("bars") or widget.get("table")):
+                    primary_widget = dict(widget)
+                for m in (widget.get("metrics") or [])[:2]:
+                    if len(merged_metrics) < 4:
+                        merged_metrics.append(m)
+                for ins in (widget.get("insights") or [])[:2]:
+                    if ins not in merged_insights and len(merged_insights) < 4:
+                        merged_insights.append(ins)
+                if widget.get("export"):
+                    export_cfg = widget["export"]
+            trace.append({
+                "step": idx,
+                "tool": name,
+                "label": TOOL_LABELS.get(name, name),
+                "status": "ok" if text else "skipped",
+                "durationMs": ms,
+                "detail": "Hoàn tất truy vấn DB",
+            })
+        except Exception as exc:
+            ms = max(1, round((time.perf_counter() - st) * 1000))
+            current_app.logger.warning("Agent step %s failed: %s", name, exc, exc_info=True)
+            trace.append({
+                "step": idx,
+                "tool": name,
+                "label": TOOL_LABELS.get(name, name),
+                "status": "error",
+                "durationMs": ms,
+                "detail": "Bỏ qua do lỗi truy vấn",
+            })
+
+    if not sections:
+        return None
+
+    # Gắn thông tin tổng hợp vào widget chính
+    if primary_widget is not None:
+        if merged_metrics and len(primary_widget.get("metrics") or []) < 4:
+            primary_widget["metrics"] = merged_metrics
+        if merged_insights:
+            primary_widget["insights"] = merged_insights
+        if export_cfg:
+            primary_widget["export"] = export_cfg
+        primary_widget["title"] = f"Báo cáo tổng hợp đa chiều ({len(tools_used)} nguồn dữ liệu)"
+
+    total_ms = max(1, round((time.perf_counter() - t0) * 1000))
+    answer = "\n\n---\n\n".join(sections) + f"\n\n{chat_tools.SOURCE_LINE}"
+    follow_ups = suggest_followups(role, tools_used, mode="live_data")
+
+    return {
+        "answer": answer,
+        "widget": primary_widget,
+        "agent_meta": {
+            "mode": "multi_step",
+            "role": role,
+            "scope": scope,
+            "totalMs": total_ms,
+            "steps": trace,
+            "followUps": follow_ups,
+            "routing": {
+                "used_llm": bool(used_llm_planner),
+                "reason": "llm_multi_step_planner" if used_llm_planner else "deterministic_multi_step",
+                "label": "LLM Planner" if used_llm_planner else "Fast-Path (0 LLM)",
+            },
+        },
+    }
+
+
+def build_single_step_meta(
+    user,
+    tool_label: str,
+    tool_key: str,
+    mode: str,
+    duration_ms: int,
+    detail: str = "",
+    routing: dict | None = None,
+) -> dict:
+    """Chuẩn hoá metadata chuỗi suy luận (trace) & gợi ý tiếp theo cho luồng đơn bước / RAG / Action."""
+    role = getattr(user, "role", "employee")
+    scope = _scope_of(user)
+    route_info = routing or {
+        "used_llm": False,
+        "reason": "deterministic_fast_path",
+        "label": "Fast-Path (0 LLM)",
+    }
+    steps = [
+        {
+            "step": 1,
+            "tool": "rbac_guard",
+            "label": "Xác thực phân quyền RBAC",
+            "status": "ok",
+            "durationMs": 1,
+            "detail": scope,
+        },
+        {
+            "step": 2,
+            "tool": tool_key,
+            "label": tool_label,
+            "status": "ok",
+            "durationMs": max(1, duration_ms),
+            "detail": detail or "Hoàn tất",
+        },
+    ]
+    return {
+        "mode": mode,
+        "role": role,
+        "scope": scope,
+        "totalMs": max(1, duration_ms),
+        "steps": steps,
+        "followUps": suggest_followups(role, [tool_key], mode=mode),
+        "routing": route_info,
+    }

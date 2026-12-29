@@ -28,7 +28,7 @@ export function EmptyScene({ eyebrow, title, message }) {
   return (
     <SceneShell eyebrow={eyebrow} title={title}>
       <div className="flex h-full flex-col items-center justify-center text-center">
-        <img src="/logo.jpg" alt="" className="h-24 w-24 rounded-3xl bg-white p-3" />
+        <img src="/logo.jpg" alt="Kora" className="h-24 w-24 rounded-3xl bg-white object-cover" />
         <p className="mt-8 max-w-2xl text-2xl leading-relaxed text-white/70">{message}</p>
       </div>
     </SceneShell>

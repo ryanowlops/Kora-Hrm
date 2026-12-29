@@ -31,9 +31,9 @@ import { AnimatedNumber } from '../../../components/motion';
    Bảng phẳng trong thẻ: thead bg-gray-50, chữ 12px medium gray-500;
    hàng border-t gray-100, hover bg-gray-50; ô padding 12px 16px;
    cột tiền tabular-nums căn phải, tổng semibold gray-900 — không band màu. */
-const TH = 'bg-gray-50 px-4 py-3 text-xs font-medium text-gray-500';
-const TD = 'px-4 py-3 text-sm text-gray-700';
-const TR = 'border-t border-gray-100 transition-colors hover:bg-gray-50';
+const TH = 'bg-[#FAF9F6] px-4 py-2.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-zinc-500 border-b border-zinc-200/80';
+const TD = 'px-4 py-2.5 text-[13px] text-zinc-700';
+const TR = 'border-t border-zinc-100 transition-colors hover:bg-[#FAF9F6]';
 
 // Chữ viết tắt cho avatar tròn ở ô tên nhân viên (chỉ trình bày)
 const initialsOf = (name) => {

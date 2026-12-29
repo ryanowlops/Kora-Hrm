@@ -37,6 +37,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Ban debug (MuMu/emulator qua adb reverse tcp:5000) dong bo thang voi Flask local.
+            buildConfigField(
+                "String",
+                "DEFAULT_BASE_URL",
+                "\"http://127.0.0.1:5000/api/v1/\""
+            )
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(

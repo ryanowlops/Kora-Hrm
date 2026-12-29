@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   Award,
@@ -54,396 +54,22 @@ import { fetchOverview } from '../features/dashboard/services';
 import { getAnnouncements } from '../features/announcements/services';
 import PageTransition from '../components/motion/PageTransition.jsx';
 import { ConfirmDialog } from '../components/ui';
+import KoraChatPopup from '../features/chatbot/components/KoraChatPopup.jsx';
+import KoraProactiveBanner from '../features/chatbot/components/KoraProactiveBanner.jsx';
 
 /* ============================================================================
    Role-based Workspace Configuration
    Mỗi role có bộ nhận diện, tên nhóm và nhãn menu phù hợp công việc hằng ngày.
    ============================================================================ */
 
-const ROLE_META = {
-  admin: {
-    label: 'Quản trị viên',
-    workspace: 'Admin Console',
-    badge: 'bg-violet-50 text-violet-700 ring-violet-200',
-    dot: 'bg-violet-500',
-    avatar: 'bg-violet-600 text-white',
-  },
-  hr: {
-    label: 'Nhân sự (HR)',
-    workspace: 'HR Workspace',
-    badge: 'bg-brand-50 text-brand-700 ring-brand-200',
-    dot: 'bg-brand-600',
-    avatar: 'bg-brand-600 text-white',
-  },
-  manager: {
-    label: 'Trưởng phòng',
-    workspace: 'Manager Hub',
-    badge: 'bg-teal-50 text-teal-700 ring-teal-200',
-    dot: 'bg-teal-500',
-    avatar: 'bg-teal-600 text-white',
-  },
-  employee: {
-    label: 'Nhân viên',
-    workspace: 'Self-Service',
-    badge: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-    dot: 'bg-emerald-500',
-    avatar: 'bg-emerald-600 text-white',
-  },
-};
-
-// Danh mục route gốc: icon + quyền truy cập.
-const ROUTE_CATALOG = {
-  '/': { label: 'Tổng quan', icon: LayoutDashboard, end: true },
-  '/chatbot': { label: 'Chatbot HR', icon: Bot },
-  '/briefing': { label: 'Báo cáo điều hành', icon: Sparkles, roles: ['admin', 'hr'] },
-  '/admin': { label: 'Quản trị hệ thống', icon: Shield, roles: ['admin'] },
-  '/employees': { label: 'Nhân viên', icon: Users, roles: ['admin', 'hr', 'manager'] },
-  '/departments': { label: 'Phòng ban', icon: Building2, roles: ['admin', 'hr', 'manager'] },
-  '/org-chart': { label: 'Sơ đồ tổ chức', icon: Network, roles: ['admin', 'hr', 'manager'] },
-  '/team-calendar': { label: 'Lịch team', icon: CalendarDays, roles: ['admin', 'hr', 'manager'] },
-  '/attendance': { label: 'Chấm công', icon: Clock },
-  '/checkin-qr': { label: 'Chấm công QR', icon: QrCode, roles: ['admin', 'hr'] },
-  '/leave': { label: 'Nghỉ phép', icon: Calendar },
-  '/holidays': { label: 'Ngày lễ', icon: CalendarClock, roles: ['admin', 'hr'] },
-  '/shifts': { label: 'Ca làm', icon: CalendarClock },
-  '/shift-swaps': { label: 'Đổi ca', icon: Repeat },
-  '/payroll': { label: 'Bảng lương', icon: Wallet },
-  '/performance': { label: 'Hiệu suất', icon: TrendingUp },
-  '/onboarding': { label: 'Hội nhập', icon: UserCheck },
-  '/probation': { label: 'Thử việc', icon: ClipboardCheck, roles: ['admin', 'hr', 'manager'] },
-  '/disciplinary': { label: 'Kỷ luật', icon: AlertTriangle, roles: ['admin', 'hr', 'manager'] },
-  '/offboarding': { label: 'Nghỉ việc', icon: UserMinus, roles: ['admin', 'hr'] },
-  '/documents': { label: 'Hồ sơ & giấy tờ', icon: FileText },
-  '/skills': { label: 'Bản đồ năng lực', icon: Target },
-  '/training': { label: 'Đào tạo', icon: GraduationCap },
-  '/assets': { label: 'Tài sản', icon: Laptop },
-  '/recruitment': { label: 'Tuyển dụng', icon: Briefcase, roles: ['admin', 'hr', 'manager'] },
-  '/offer-letters': { label: 'Thư mời nhận việc', icon: FileSignature, roles: ['admin', 'hr'] },
-  '/attrition-risk': { label: 'Nguy cơ nghỉ việc', icon: AlertTriangle, roles: ['admin', 'hr', 'manager'] },
-  '/mock-interview': { label: 'Phỏng vấn thử AI', icon: Mic },
-  '/reports': { label: 'Báo cáo', icon: BarChart3, roles: ['admin', 'hr', 'manager'] },
-  '/announcements': { label: 'Thông báo', icon: Megaphone },
-  '/feed': { label: 'Bảng tin', icon: Newspaper },
-  '/kudos': { label: 'Vinh danh', icon: Award },
-  '/surveys': { label: 'Khảo sát', icon: HeartHandshake },
-  '/my-journey': { label: 'Hành trình của tôi', icon: Compass, needsEmployee: true },
-  '/rewards': { label: 'Cửa hàng quà', icon: Gift, needsEmployee: true },
-};
-
-// Cấu trúc sidebar tách riêng theo từng vai trò (tên nhóm, thứ tự, nhãn, trạng thái mở mặc định).
-const ROLE_SECTIONS = {
-  admin: [
-    {
-      id: 'core',
-      label: 'Hệ thống',
-      defaultOpen: true,
-      items: [
-        { to: '/' },
-        { to: '/admin' },
-        { to: '/briefing' },
-        { to: '/chatbot', label: 'Chatbot AI & KB' },
-      ],
-    },
-    {
-      id: 'people',
-      label: 'Nhân sự & Tổ chức',
-      defaultOpen: true,
-      items: [
-        { to: '/employees' },
-        { to: '/departments' },
-        { to: '/org-chart' },
-        { to: '/team-calendar' },
-        { to: '/documents' },
-        { to: '/onboarding' },
-        { to: '/probation' },
-        { to: '/offboarding' },
-      ],
-    },
-    {
-      id: 'ops',
-      label: 'Chấm công & Lương',
-      defaultOpen: false,
-      items: [
-        { to: '/attendance' },
-        { to: '/checkin-qr' },
-        { to: '/leave' },
-        { to: '/holidays' },
-        { to: '/shifts' },
-        { to: '/shift-swaps' },
-        { to: '/payroll' },
-        { to: '/assets' },
-      ],
-    },
-    {
-      id: 'talent',
-      label: 'Tuyển dụng & Đánh giá',
-      defaultOpen: false,
-      items: [
-        { to: '/recruitment' },
-        { to: '/offer-letters' },
-        { to: '/performance' },
-        { to: '/skills' },
-        { to: '/training' },
-        { to: '/disciplinary' },
-        { to: '/attrition-risk' },
-        { to: '/reports' },
-      ],
-    },
-    {
-      id: 'culture',
-      label: 'Truyền thông & Nội bộ',
-      defaultOpen: false,
-      items: [
-        { to: '/announcements' },
-        { to: '/feed' },
-        { to: '/kudos' },
-        { to: '/surveys' },
-        { to: '/mock-interview' },
-        { to: '/my-journey' },
-        { to: '/rewards' },
-      ],
-    },
-  ],
-  hr: [
-    {
-      id: 'core',
-      label: 'Tổng quan & AI',
-      defaultOpen: true,
-      items: [
-        { to: '/' },
-        { to: '/chatbot', label: 'Chatbot AI & KB' },
-        { to: '/briefing' },
-        { to: '/reports' },
-      ],
-    },
-    {
-      id: 'people',
-      label: 'Nhân sự & Tổ chức',
-      defaultOpen: true,
-      items: [
-        { to: '/employees' },
-        { to: '/departments' },
-        { to: '/org-chart' },
-        { to: '/team-calendar' },
-        { to: '/documents' },
-        { to: '/onboarding' },
-        { to: '/probation' },
-        { to: '/offboarding' },
-      ],
-    },
-    {
-      id: 'time-pay',
-      label: 'Chấm công & Lương',
-      defaultOpen: true,
-      items: [
-        { to: '/attendance' },
-        { to: '/checkin-qr' },
-        { to: '/leave' },
-        { to: '/holidays' },
-        { to: '/shifts' },
-        { to: '/shift-swaps' },
-        { to: '/payroll' },
-      ],
-    },
-    {
-      id: 'talent',
-      label: 'Tuyển dụng & Phát triển',
-      defaultOpen: false,
-      items: [
-        { to: '/recruitment' },
-        { to: '/offer-letters' },
-        { to: '/attrition-risk' },
-        { to: '/performance' },
-        { to: '/skills' },
-        { to: '/training' },
-        { to: '/disciplinary' },
-        { to: '/assets' },
-        { to: '/mock-interview' },
-      ],
-    },
-    {
-      id: 'culture',
-      label: 'Văn hóa & Cá nhân',
-      defaultOpen: false,
-      items: [
-        { to: '/announcements' },
-        { to: '/feed' },
-        { to: '/kudos' },
-        { to: '/surveys' },
-        { to: '/my-journey' },
-        { to: '/rewards' },
-      ],
-    },
-  ],
-  manager: [
-    {
-      id: 'core',
-      label: 'Tổng quan',
-      defaultOpen: true,
-      items: [
-        { to: '/' },
-        { to: '/chatbot', label: 'Trợ lý AI HR' },
-      ],
-    },
-    {
-      id: 'team',
-      label: 'Quản lý đội nhóm',
-      defaultOpen: true,
-      items: [
-        { to: '/employees', label: 'Nhân sự team' },
-        { to: '/leave', label: 'Duyệt nghỉ phép' },
-        { to: '/team-calendar' },
-        { to: '/probation' },
-        { to: '/performance', label: 'Hiệu suất team' },
-        { to: '/disciplinary' },
-        { to: '/departments' },
-        { to: '/org-chart' },
-      ],
-    },
-    {
-      id: 'growth',
-      label: 'Tuyển dụng & Báo cáo',
-      defaultOpen: true,
-      items: [
-        { to: '/recruitment' },
-        { to: '/attrition-risk' },
-        { to: '/reports' },
-      ],
-    },
-    {
-      id: 'personal',
-      label: 'Cá nhân',
-      defaultOpen: false,
-      items: [
-        { to: '/attendance' },
-        { to: '/payroll', label: 'Phiếu lương của tôi' },
-        { to: '/shifts' },
-        { to: '/shift-swaps' },
-        { to: '/documents' },
-        { to: '/onboarding' },
-        { to: '/skills' },
-        { to: '/training' },
-        { to: '/assets' },
-        { to: '/my-journey' },
-        { to: '/rewards' },
-        { to: '/mock-interview' },
-      ],
-    },
-    {
-      id: 'culture',
-      label: 'Truyền thông',
-      defaultOpen: false,
-      items: [
-        { to: '/announcements' },
-        { to: '/feed' },
-        { to: '/kudos' },
-        { to: '/surveys' },
-      ],
-    },
-  ],
-  employee: [
-    {
-      id: 'core',
-      label: 'Không gian làm việc',
-      defaultOpen: true,
-      items: [
-        { to: '/' },
-        { to: '/chatbot', label: 'Trợ lý AI HR' },
-      ],
-    },
-    {
-      id: 'self-service',
-      label: 'Cá nhân & Tự phục vụ',
-      defaultOpen: true,
-      items: [
-        { to: '/attendance' },
-        { to: '/leave', label: 'Nghỉ phép của tôi' },
-        { to: '/payroll', label: 'Phiếu lương của tôi' },
-        { to: '/shifts' },
-        { to: '/shift-swaps' },
-        { to: '/documents', label: 'Hồ sơ của tôi' },
-      ],
-    },
-    {
-      id: 'career',
-      label: 'Phát triển & Đãi ngộ',
-      defaultOpen: true,
-      items: [
-        { to: '/my-journey' },
-        { to: '/rewards' },
-        { to: '/skills' },
-        { to: '/performance', label: 'Hiệu suất của tôi' },
-        { to: '/training' },
-        { to: '/onboarding', label: 'Hội nhập của tôi' },
-        { to: '/mock-interview' },
-      ],
-    },
-    {
-      id: 'community',
-      label: 'Nội bộ & Tiện ích',
-      defaultOpen: false,
-      items: [
-        { to: '/feed' },
-        { to: '/kudos' },
-        { to: '/announcements' },
-        { to: '/surveys' },
-        { to: '/assets', label: 'Tài sản được cấp' },
-      ],
-    },
-  ],
-};
-
-function stripDiacritics(value) {
-  return String(value || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd');
-}
-
-function isNavItemSelected(to, pathname) {
-  if (to === '/') return pathname === '/';
-  return pathname === to || pathname.startsWith(`${to}/`);
-}
-
-function getInitials(name) {
-  const parts = String(name || '?').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
-function buildRoleSections(user) {
-  const role = user?.role || 'employee';
-  const hasEmployee = Boolean(user?.employeeId);
-  const template = ROLE_SECTIONS[role] || ROLE_SECTIONS.employee;
-
-  return template
-    .map((sec) => {
-      const items = sec.items
-        .map((entry) => {
-          const base = ROUTE_CATALOG[entry.to];
-          if (!base) return null;
-          if (base.roles && !base.roles.includes(role)) return null;
-          if (base.needsEmployee && !hasEmployee) return null;
-          return {
-            to: entry.to,
-            label: entry.label || base.label,
-            icon: base.icon,
-            end: base.end,
-            sectionId: sec.id,
-            sectionLabel: sec.label,
-          };
-        })
-        .filter(Boolean);
-      return { ...sec, items };
-    })
-    .filter((sec) => sec.items.length > 0);
-}
-
-/* ============================================================================
-   Command Palette Modal (⌘K / Ctrl+K)
-   ============================================================================ */
+import {
+  ROLE_META,
+  ROUTE_CATALOG,
+  stripDiacritics,
+  isNavItemSelected,
+  getInitials,
+  buildRoleSections,
+} from './navConfig.js';
 
 function QuickSearchModal({ open, onClose, items, onSelect }) {
   const [query, setQuery] = useState('');
@@ -579,6 +205,7 @@ function QuickSearchModal({ open, onClose, items, onSelect }) {
    ============================================================================ */
 
 export default function AppLayout() {
+  const reduce = useReducedMotion();
   const { user, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -590,6 +217,11 @@ export default function AppLayout() {
   const [sidebarFilter, setSidebarFilter] = useState('');
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [chatPopupOpen, setChatPopupOpen] = useState(false);
+
+  useEffect(() => {
+    if (location.pathname === '/chatbot') setChatPopupOpen(false);
+  }, [location.pathname]);
 
   const role = user?.role || 'employee';
   const roleMeta = ROLE_META[role] || ROLE_META.employee;
@@ -711,7 +343,7 @@ export default function AppLayout() {
           <img
             src="/logo.jpg"
             alt="Kora"
-            className="h-8 w-8 shrink-0 rounded-lg object-cover shadow-card ring-1 ring-zinc-200/80"
+            className="h-9 w-9 shrink-0 rounded-xl object-cover shadow-card ring-1 ring-zinc-200/80"
           />
           {!isCompact && (
             <div className="min-w-0">
@@ -1059,29 +691,53 @@ export default function AppLayout() {
         </main>
       </div>
 
-      {/* Floating Kora AI Copilot Launcher (hiện trên mọi trang trừ /chatbot) */}
+      {/* Floating Kora AI Copilot Launcher + Synced Chat Popup */}
       {location.pathname !== '/chatbot' && (
-        <motion.button
-          type="button"
-          onClick={() => navigate('/chatbot')}
-          initial={{ opacity: 0, scale: 0.85, y: 12 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          whileHover={{ y: -3, scale: 1.04 }}
-          whileTap={{ scale: 0.96 }}
-          transition={{ type: 'spring', stiffness: 400, damping: 24 }}
-          className="fixed bottom-5 right-5 z-30 flex items-center gap-2.5 rounded-full border border-zinc-200/90 bg-white/95 py-1.5 pl-1.5 pr-4 text-xs font-semibold text-zinc-900 shadow-pop backdrop-blur-md transition-colors hover:border-zinc-900"
-          title="Mở Trợ lý Kora AI"
-        >
-          <span className="relative h-8 w-8 overflow-hidden rounded-full ring-1 ring-zinc-200">
-            <img
-              src="/agent-avatar.jpg"
-              alt="Kora AI"
-              className="h-full w-full object-cover"
-            />
-            <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-teal-500 ring-2 ring-white" />
-          </span>
-          <span className="hidden sm:inline">Hỏi Kora AI</span>
-        </motion.button>
+        <>
+          <KoraProactiveBanner
+            hidden={chatPopupOpen}
+            onOpenChat={() => setChatPopupOpen(true)}
+          />
+          <KoraChatPopup open={chatPopupOpen} onClose={() => setChatPopupOpen(false)} />
+          <motion.button
+            type="button"
+            onClick={() => setChatPopupOpen((v) => !v)}
+            initial={{ opacity: 0, scale: 0.85, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            whileHover={{ y: -2, scale: 1.03 }}
+            whileTap={{ scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 24 }}
+            className={`fixed bottom-5 right-5 z-40 flex items-center gap-2.5 rounded-full border py-1.5 pl-1.5 pr-4 text-xs font-semibold shadow-pop backdrop-blur-md transition-colors ${
+              chatPopupOpen
+                ? 'border-zinc-900 bg-zinc-900 text-white'
+                : 'border-zinc-200/90 bg-white/95 text-zinc-900 hover:border-zinc-900'
+            }`}
+            title={chatPopupOpen ? 'Thu gọn Kora AI' : 'Mở nhanh Kora AI'}
+            aria-expanded={chatPopupOpen}
+          >
+            <span className="relative h-9 w-9 shrink-0">
+              <span className="block h-full w-full overflow-hidden rounded-full bg-[#FFF9F2] ring-1 ring-zinc-200/90">
+                <motion.img
+                  src="/logo.jpg"
+                  alt="Kora AI"
+                  animate={reduce ? undefined : { y: [0, -1.5, 0], rotate: [-2, 2, -2] }}
+                  transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
+                  className="h-full w-full object-cover"
+                />
+              </span>
+              <span
+                className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-teal-500 ring-2 ${
+                  chatPopupOpen ? 'ring-zinc-900' : 'ring-white'
+                }`}
+              >
+                <span className="absolute inset-0 animate-ping rounded-full bg-teal-400 opacity-70" />
+              </span>
+            </span>
+            <span className="hidden sm:inline">
+              {chatPopupOpen ? 'Thu gọn' : 'Hỏi Kora AI'}
+            </span>
+          </motion.button>
+        </>
       )}
 
       {/* Quick Search Modal (⌘K) */}

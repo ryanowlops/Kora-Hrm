@@ -74,15 +74,11 @@ function MonthNav({ cursor, onChange }) {
 
 export default function AttendancePage() {
   const { user: authUser } = useAuth();
-  const user = useMemo(getCurrentUser, []);
-  const canViewTeam = ['admin', 'hr', 'manager'].includes(user?.role);
-  // Tín hiệu có hồ sơ nhân viên (AuthContext là nguồn chuẩn; chấp thêm
-  // employee_id thô từ user localStorage như Dashboard). Không có hồ sơ thì
-  // mọi khối "của tôi" (check-in/out, bảng công cá nhân) bị ẨN HẲN và không
-  // gọi API cá nhân — kể cả admin/hr/manager thuần hệ thống. Bảng team vẫn
-  // giữ riêng theo role (canViewTeam) cho admin/hr/manager.
+  const legacyUser = useMemo(getCurrentUser, []);
+  const role = authUser?.role ?? legacyUser?.role;
+  const canViewTeam = ['admin', 'hr', 'manager'].includes(role);
   const hasProfile = Boolean(
-    authUser?.employeeId ?? authUser?.employee_id ?? user?.employeeId ?? user?.employee_id,
+    authUser?.employeeId ?? authUser?.employee_id ?? legacyUser?.employeeId ?? legacyUser?.employee_id,
   );
 
   const now = new Date();
@@ -180,8 +176,8 @@ export default function AttendancePage() {
 
       {(error || notice) && (
         <div className="mb-6 space-y-3">
-          <Alert tone="error">{error}</Alert>
-          <Alert tone="success">{notice}</Alert>
+          {error && <Alert tone="error">{error}</Alert>}
+          {notice && <Alert tone="success">{notice}</Alert>}
         </div>
       )}
 
@@ -291,19 +287,20 @@ export default function AttendancePage() {
           <StaggerItem index={2}>
           <Card>
             <CardHeader
-              title={`Bảng công nhân viên ${user?.role === 'manager' ? '(phòng của tôi)' : ''}`}
-              subtitle="Tổng hợp ngày công của nhân viên trong tháng theo phòng ban."
+              title={`Bảng công nhân viên ${role === 'manager' ? '(phòng của tôi)' : ''}`}
+              subtitle={`Tổng hợp ngày công tháng ${cursor.month}/${cursor.year} theo phòng ban.`}
               actions={(
-                <>
-                  <Select value={filterDept} onChange={(e) => { setFilterDept(e.target.value); setFilterEmp(''); }} className="w-44 py-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {!hasProfile && <MonthNav cursor={cursor} onChange={setCursor} />}
+                  <Select value={filterDept} onChange={(e) => { setFilterDept(e.target.value); setFilterEmp(''); }} className="!w-auto min-w-[170px]">
                     <option value="">Tất cả phòng ban</option>
                     {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </Select>
-                  <Select value={filterEmp} onChange={(e) => setFilterEmp(e.target.value)} className="w-52 py-2">
+                  <Select value={filterEmp} onChange={(e) => setFilterEmp(e.target.value)} className="!w-auto min-w-[190px]">
                     <option value="">Tất cả nhân viên</option>
                     {employees.map((emp) => <option key={emp.id} value={emp.id}>{emp.code ? `${emp.code} — ` : ''}{emp.full_name}</option>)}
                   </Select>
-                </>
+                </div>
               )}
             />
             {teamLoading ? <TableSkeleton rows={6} cols={6} />
@@ -328,26 +325,34 @@ export default function AttendancePage() {
                       {teamRows.map((row, i) => {
                         const emp = row.employee || row;
                         const s = row.summary || row;
-                        const nameParts = String(emp.full_name || '').trim().split(/\s+/).filter(Boolean);
+                        const fullName = emp.full_name || row.employee_name || '—';
+                        const empCode = emp.code || row.employee_code || '';
+                        const deptId = emp.department_id ?? row.department_id;
+                        const deptName =
+                          emp.department_name ||
+                          emp.department?.name ||
+                          departments.find((d) => String(d.id) === String(deptId))?.name ||
+                          '—';
+                        const nameParts = String(fullName === '—' ? '' : fullName).trim().split(/\s+/).filter(Boolean);
                         const initials = nameParts.length
                           ? (nameParts[0][0] + (nameParts.length > 1 ? nameParts[nameParts.length - 1][0] : '')).toUpperCase()
                           : '?';
                         return (
-                          <tr key={emp.id || i} className="ui-tr hover:bg-gray-50">
+                          <tr key={emp.id || row.employee_id || i} className="ui-tr">
                             <td className="ui-td">
                               <div className="flex items-center gap-3">
-                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 text-[13px] font-semibold text-gray-600" aria-hidden="true">{initials}</span>
+                                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-semibold text-zinc-700 ring-1 ring-inset ring-zinc-200" aria-hidden="true">{initials}</span>
                                 <span className="min-w-0">
-                                  <span className="block truncate text-sm font-medium text-gray-900">{emp.full_name}</span>
-                                  {emp.code ? <span className="block text-[13px] text-gray-500">{emp.code}</span> : null}
+                                  <span className="block truncate text-[13px] font-semibold text-zinc-900">{fullName}</span>
+                                  {empCode ? <span className="block font-mono text-[11px] text-zinc-500">{empCode}</span> : null}
                                 </span>
                               </div>
                             </td>
-                            <td className="ui-td text-gray-700">{emp.department_name || emp.department?.name || '—'}</td>
-                            <td className="ui-td text-center font-medium tabular-nums text-gray-700">{s.workdays ?? '—'}</td>
-                            <td className="ui-td text-center tabular-nums text-gray-700">{s.late ?? '—'}</td>
-                            <td className="ui-td text-center tabular-nums text-gray-700">{s.on_leave ?? '—'}</td>
-                            <td className="ui-td text-center tabular-nums text-gray-700">{s.absent ?? '—'}</td>
+                            <td className="ui-td text-zinc-700">{deptName}</td>
+                            <td className="ui-td text-center font-semibold tabular-nums text-zinc-900">{s.workdays ?? '—'}</td>
+                            <td className="ui-td text-center tabular-nums text-zinc-700">{s.late ?? '—'}</td>
+                            <td className="ui-td text-center tabular-nums text-zinc-700">{s.on_leave ?? '—'}</td>
+                            <td className="ui-td text-center tabular-nums text-zinc-700">{s.absent ?? '—'}</td>
                           </tr>
                         );
                       })}

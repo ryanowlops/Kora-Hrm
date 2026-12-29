@@ -1,11 +1,11 @@
-# Web HRM AI - tai code va chay full du an bang 1 lenh tren Windows.
+# Kora HRM - tai code va chay full du an bang 1 lenh tren Windows.
 # Cach dung: mo PowerShell, dan lenh:
-#   irm https://raw.githubusercontent.com/ryanowlops/web-hrm-ai/main/run.ps1 | iex
+#   irm https://raw.githubusercontent.com/ryanowlops/Kora-Hrm/main/run.ps1 | iex
 # Script tu: kiem tra Git/Python/Node -> clone (hoac git pull neu da co) -> chay start.py
 
 function Start-HrmAi {
-    $repoUrl = "https://github.com/ryanowlops/web-hrm-ai.git"
-    $dir = Join-Path (Get-Location) "web-hrm-ai"
+    $repoUrl = "https://github.com/ryanowlops/Kora-Hrm.git"
+    $dir = Join-Path (Get-Location) "kora_hrm"
 
     foreach ($tool in @("git", "node")) {
         if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {

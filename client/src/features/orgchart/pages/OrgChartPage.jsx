@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Building2,
   ChevronDown,
   ChevronRight,
+  Crosshair,
   Crown,
   GitFork,
   LayoutGrid,
@@ -21,6 +22,7 @@ import {
   Card,
   EmptyState,
   PageHeader,
+  Select,
   Skeleton,
   StatCard,
 } from '../../../components/ui';
@@ -63,24 +65,23 @@ function OrgEmployeeCard({ employee, positionTitle, isManager, directCount, pale
       type="button"
       onClick={() => onOpen(employee.id)}
       className={`group relative overflow-hidden rounded-2xl border bg-white text-left shadow-card transition-all duration-150 hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-lift focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-600/20 ${
-        isManager ? 'border-brand-200/90' : 'border-gray-200/90'
-      } ${compact ? 'w-full p-3.5' : 'w-[244px] p-3.5'}`}
+        isManager ? 'border-brand-200/90' : 'border-zinc-200/90'
+      } ${compact ? 'w-full p-3' : 'w-[228px] p-3'}`}
     >
-      {/* Dải màu định danh phòng ban ở đỉnh thẻ */}
       <span className={`absolute inset-x-0 top-0 h-1 ${palette.top}`} aria-hidden="true" />
 
-      <div className="flex items-start gap-3 pt-0.5">
+      <div className="flex items-start gap-2.5 pt-0.5">
         <div className="relative shrink-0">
           {employee.avatar_url ? (
             <img
               src={employee.avatar_url}
               alt={employee.full_name}
-              className="h-11 w-11 rounded-xl object-cover ring-2 ring-gray-100"
+              className="h-10 w-10 rounded-xl object-cover ring-2 ring-zinc-100"
             />
           ) : (
             <span
-              className={`flex h-11 w-11 items-center justify-center rounded-xl text-xs font-bold shadow-sm ${
-                isManager ? palette.avatar : 'bg-gray-100 text-gray-700 ring-1 ring-inset ring-gray-200'
+              className={`flex h-10 w-10 items-center justify-center rounded-xl text-xs font-bold shadow-xs ${
+                isManager ? palette.avatar : 'bg-zinc-100 text-zinc-700 ring-1 ring-inset ring-zinc-200'
               }`}
             >
               {initials(employee.full_name)}
@@ -88,32 +89,32 @@ function OrgEmployeeCard({ employee, positionTitle, isManager, directCount, pale
           )}
           {isManager && (
             <span
-              className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-slate-950 ring-2 ring-white"
+              className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 text-slate-950 ring-2 ring-white"
               title="Trưởng phòng / Quản lý"
             >
-              <Crown className="h-3 w-3" />
+              <Crown className="h-2.5 w-2.5" />
             </span>
           )}
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13.5px] font-semibold text-gray-900 group-hover:text-brand-700">
+          <div className="truncate text-[13px] font-semibold text-zinc-900 group-hover:text-brand-700">
             {employee.full_name}
           </div>
-          <div className="mt-0.5 truncate text-xs font-medium text-gray-500">
+          <div className="mt-0.5 truncate text-[11.5px] font-medium text-zinc-500" title={positionTitle}>
             {positionTitle}
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <span className="rounded-md bg-gray-100 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-gray-600">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1">
+            <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-600">
               {employee.code}
             </span>
             {isManager && (
-              <span className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset ${palette.soft}`}>
+              <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${palette.soft}`}>
                 Trưởng phòng
               </span>
             )}
             {directCount > 0 && (
-              <span className="rounded-md bg-slate-900 px-1.5 py-0.5 text-[10.5px] font-semibold text-white">
+              <span className="rounded-md bg-zinc-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                 {directCount} trực thuộc
               </span>
             )}
@@ -125,10 +126,14 @@ function OrgEmployeeCard({ employee, positionTitle, isManager, directCount, pale
 }
 
 /* --------------------- Top-Down Visual Tree Branch --------------------- */
-function TreeBranch({ employee, palette, context }) {
+function TreeBranch({ employee, palette, context, depth = 0 }) {
   const { childrenOf, positionTitleOf, managerIds, onOpen } = context;
   const children = childrenOf.get(employee.id) ?? [];
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(depth < 1);
+
+  // Tách nhánh có cấp dưới (vẽ dạng cây) và nhân sự lá (gom lưới 2 cột gọn thay vì dàn ngang 14.000px)
+  const branchChildren = children.filter((c) => (childrenOf.get(c.id)?.length ?? 0) > 0);
+  const leafChildren = children.filter((c) => (childrenOf.get(c.id)?.length ?? 0) === 0);
 
   return (
     <div className="flex flex-col items-center">
@@ -148,7 +153,7 @@ function TreeBranch({ employee, palette, context }) {
               e.stopPropagation();
               setExpanded((v) => !v);
             }}
-            className="-mt-2.5 z-10 inline-flex h-5 items-center gap-0.5 rounded-full border border-gray-200 bg-white px-2 text-[10px] font-semibold text-gray-600 shadow-sm transition hover:border-brand-400 hover:text-brand-700"
+            className="-mt-2.5 z-10 inline-flex h-5 items-center gap-0.5 rounded-full border border-zinc-200 bg-white px-2 text-[10px] font-semibold text-zinc-600 shadow-xs transition hover:border-brand-500 hover:text-brand-700"
             title={expanded ? 'Thu gọn nhánh' : 'Mở rộng nhánh'}
           >
             {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
@@ -159,30 +164,56 @@ function TreeBranch({ employee, palette, context }) {
 
       {children.length > 0 && expanded && (
         <div className="flex flex-col items-center">
-          {/* Đường dọc nối từ node cha xuống thanh ngang */}
-          <div className="h-6 w-px bg-slate-300" />
-          <div className="relative flex items-start justify-center gap-5">
-            {children.map((child, idx) => {
-              const isOnly = children.length === 1;
-              const isFirst = idx === 0;
-              const isLast = idx === children.length - 1;
-              return (
-                <div key={child.id} className="relative flex flex-col items-center pt-5">
-                  {/* Đường ngang nối các node con */}
-                  {!isOnly && (
-                    <div
-                      className={`absolute top-0 h-px bg-slate-300 ${
-                        isFirst ? 'left-1/2 right-0' : isLast ? 'left-0 right-1/2' : 'inset-x-0'
-                      }`}
-                    />
-                  )}
-                  {/* Đường dọc xuống từng node con */}
-                  <div className="absolute top-0 left-1/2 h-5 w-px -translate-x-1/2 bg-slate-300" />
-                  <TreeBranch employee={child} palette={palette} context={context} />
-                </div>
-              );
-            })}
-          </div>
+          <div className="h-5 w-px bg-zinc-300" />
+
+          {/* Các nhóm có cấp dưới tiếp tục phân nhánh */}
+          {branchChildren.length > 0 && (
+            <div className="relative flex items-start justify-center gap-5">
+              {branchChildren.map((child, idx) => {
+                const isOnly = branchChildren.length === 1;
+                const isFirst = idx === 0;
+                const isLast = idx === branchChildren.length - 1;
+                return (
+                  <div key={child.id} className="relative flex flex-col items-center pt-5">
+                    {!isOnly && (
+                      <div
+                        className={`absolute top-0 h-px bg-zinc-300 ${
+                          isFirst ? 'left-1/2 right-0' : isLast ? 'left-0 right-1/2' : 'inset-x-0'
+                        }`}
+                      />
+                    )}
+                    <div className="absolute top-0 left-1/2 h-5 w-px -translate-x-1/2 bg-zinc-300" />
+                    <TreeBranch employee={child} palette={palette} context={context} depth={depth + 1} />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Nhân sự trực thuộc không có cấp dưới: xếp gọn thành lưới 1-2 cột để tránh tràn ngang */}
+          {leafChildren.length > 0 && (
+            <div
+              className={`${branchChildren.length > 0 ? 'mt-4' : ''} rounded-2xl border border-zinc-200/80 bg-zinc-50/75 p-2.5`}
+            >
+              <div
+                className={`grid gap-2.5 ${
+                  leafChildren.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                }`}
+              >
+                {leafChildren.map((leaf) => (
+                  <OrgEmployeeCard
+                    key={leaf.id}
+                    employee={leaf}
+                    positionTitle={positionTitleOf(leaf)}
+                    isManager={managerIds.has(leaf.id)}
+                    directCount={0}
+                    palette={palette}
+                    onOpen={onOpen}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -192,6 +223,7 @@ function TreeBranch({ employee, palette, context }) {
 /* --------------------- Main Enterprise OrgChartPage --------------------- */
 export default function OrgChartPage() {
   const navigate = useNavigate();
+  const canvasRef = useRef(null);
   const [employees, setEmployees] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [positions, setPositions] = useState([]);
@@ -202,6 +234,7 @@ export default function OrgChartPage() {
   const [search, setSearch] = useState('');
   const [selectedDept, setSelectedDept] = useState('all');
   const [zoom, setZoom] = useState(100);
+  const [openDepts, setOpenDepts] = useState({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -253,13 +286,20 @@ export default function OrgChartPage() {
     });
   }, [employees, selectedDept, search, positionTitleOf]);
 
+  // Chặn rò rỉ xuyên phòng ban: chỉ nối manager -> nhân viên TRONG CÙNG PHÒNG BAN
+  // để mỗi nhân sự xuất hiện đúng 1 lần duy nhất, khớp tuyệt đối với badge số lượng.
   const childrenOf = useMemo(() => {
-    const visibleIds = new Set(filteredEmployees.map((e) => e.id));
+    const byId = new Map(filteredEmployees.map((e) => [e.id, e]));
     const map = new Map();
     filteredEmployees.forEach((emp) => {
-      if (emp.manager_id && visibleIds.has(emp.manager_id) && emp.manager_id !== emp.id) {
-        if (!map.has(emp.manager_id)) map.set(emp.manager_id, []);
-        map.get(emp.manager_id).push(emp);
+      const mgr = emp.manager_id ? byId.get(emp.manager_id) : null;
+      if (
+        mgr &&
+        mgr.id !== emp.id &&
+        (mgr.department_id ?? 'none') === (emp.department_id ?? 'none')
+      ) {
+        if (!map.has(mgr.id)) map.set(mgr.id, []);
+        map.get(mgr.id).push(emp);
       }
     });
     return map;
@@ -306,6 +346,40 @@ export default function OrgChartPage() {
     return ordered;
   }, [filteredEmployees, departments]);
 
+  // Tự căn giữa thanh cuộn ngang mỗi khi dữ liệu hoặc phòng ban đổi -> không bao giờ thấy khung trống!
+  const centerCanvas = useCallback(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    requestAnimationFrame(() => {
+      el.scrollLeft = Math.max(0, (el.scrollWidth - el.clientWidth) / 2);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!loading && viewMode === 'tree') {
+      centerCanvas();
+    }
+  }, [loading, viewMode, selectedDept, search, openDepts, groups.length, centerCanvas]);
+
+  const isDeptExpanded = (groupKey) => {
+    if (search.trim() || selectedDept !== 'all') return true;
+    return Boolean(openDepts[groupKey]);
+  };
+
+  const toggleDept = (groupKey) => {
+    setOpenDepts((prev) => ({ ...prev, [groupKey]: !prev[groupKey] }));
+  };
+
+  const expandAllDepts = () => {
+    const next = {};
+    groups.forEach((g) => { next[g.key] = true; });
+    setOpenDepts(next);
+  };
+
+  const collapseAllDepts = () => {
+    setOpenDepts({});
+  };
+
   const avgPerDept = departments.length
     ? (employees.length / departments.length).toFixed(1)
     : '0';
@@ -318,20 +392,20 @@ export default function OrgChartPage() {
   };
 
   return (
-    <div className="page-shell">
+    <div className="page-shell pb-20">
       <PageHeader
         eyebrow="Cơ cấu doanh nghiệp"
         title="Sơ đồ tổ chức"
-        subtitle="Trực quan hoá cấu trúc phòng ban, cấp quản lý và quan hệ báo cáo toàn công ty. Bấm vào từng nhân sự để xem hồ sơ chi tiết."
+        subtitle="Bấm vào từng phòng ban để mở nhánh nhân sự, hoặc bấm vào thẻ nhân viên để xem hồ sơ chi tiết."
         actions={
-          <div className="inline-flex rounded-xl border border-gray-200 bg-white p-1 shadow-card">
+          <div className="inline-flex rounded-xl border border-zinc-200 bg-white p-1 shadow-card">
             <button
               type="button"
               onClick={() => setViewMode('tree')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
                 viewMode === 'tree'
-                  ? 'bg-[#0B1324] text-white shadow-sm'
-                  : 'text-gray-600 hover:text-gray-900'
+                  ? 'bg-zinc-900 text-white shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-900'
               }`}
             >
               <GitFork className="h-3.5 w-3.5" />
@@ -342,8 +416,8 @@ export default function OrgChartPage() {
               onClick={() => setViewMode('matrix')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
                 viewMode === 'matrix'
-                  ? 'bg-[#0B1324] text-white shadow-sm'
-                  : 'text-gray-600 hover:text-gray-900'
+                  ? 'bg-zinc-900 text-white shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-900'
               }`}
             >
               <LayoutGrid className="h-3.5 w-3.5" />
@@ -354,7 +428,7 @@ export default function OrgChartPage() {
       />
 
       {/* Hàng 4 KPI điều hành */}
-      <section className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
           icon={<Users className="h-5 w-5" />}
           label="Tổng nhân sự hoạt động"
@@ -385,12 +459,12 @@ export default function OrgChartPage() {
         />
       </section>
 
-      {/* Thanh bộ lọc + điều khiển Zoom */}
-      <Card className="mb-6 p-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Thanh bộ lọc + điều khiển Zoom & Căn giữa */}
+      <Card className="mb-5 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-1 flex-wrap items-center gap-2.5">
             <div className="relative min-w-[220px] flex-1 max-w-sm">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
               <input
                 type="text"
                 value={search}
@@ -400,10 +474,10 @@ export default function OrgChartPage() {
               />
             </div>
 
-            <select
+            <Select
               value={selectedDept}
               onChange={(e) => setSelectedDept(e.target.value)}
-              className="ui-select w-auto min-w-[190px]"
+              className="!w-auto min-w-[190px]"
               aria-label="Lọc theo phòng ban"
             >
               <option value="all">Tất cả phòng ban ({departments.length})</option>
@@ -412,38 +486,59 @@ export default function OrgChartPage() {
                   {d.name}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           {viewMode === 'tree' && (
-            <div className="flex items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50 p-1">
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.max(65, z - 10))}
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-gray-600 hover:bg-white hover:text-gray-900"
-                title="Thu nhỏ"
-              >
-                <Minus className="h-3.5 w-3.5" />
-              </button>
-              <span className="min-w-[44px] text-center text-xs font-semibold tabular-nums text-gray-700">
-                {zoom}%
-              </span>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(125, z + 10))}
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-gray-600 hover:bg-white hover:text-gray-900"
-                title="Phóng to"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setZoom(100)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-gray-500 hover:bg-white hover:text-gray-900"
-                title="Mặc định 100%"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-              </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedDept === 'all' && !search.trim() && (
+                <div className="inline-flex items-center gap-1">
+                  <Button type="button" variant="secondary" size="sm" onClick={expandAllDepts}>
+                    Mở tất cả
+                  </Button>
+                  <Button type="button" variant="secondary" size="sm" onClick={collapseAllDepts}>
+                    Thu gọn
+                  </Button>
+                </div>
+              )}
+
+              <div className="flex items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-50 p-1">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(65, z - 10))}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-600 hover:bg-white hover:text-zinc-900"
+                  title="Thu nhỏ"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <span className="min-w-[42px] text-center text-xs font-semibold tabular-nums text-zinc-700">
+                  {zoom}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(125, z + 10))}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-600 hover:bg-white hover:text-zinc-900"
+                  title="Phóng to"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setZoom(100); centerCanvas(); }}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 hover:bg-white hover:text-zinc-900"
+                  title="Mặc định 100% & căn giữa"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={centerCanvas}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-teal-700 hover:bg-white"
+                  title="Căn giữa sơ đồ"
+                >
+                  <Crosshair className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -469,25 +564,28 @@ export default function OrgChartPage() {
       ) : groups.length === 0 ? (
         <Card className="p-10">
           <EmptyState
-            icon={<Building2 className="h-7 w-7 text-gray-400" />}
+            icon={<Building2 className="h-7 w-7 text-zinc-400" />}
             title="Không tìm thấy nhân sự phù hợp"
             description="Thử xoá bộ lọc tìm kiếm hoặc thêm nhân viên vào phòng ban."
           />
         </Card>
       ) : viewMode === 'tree' ? (
         /* ==================== CHẾ ĐỘ SƠ ĐỒ CÂY TRỰC QUAN ==================== */
-        <div className="overflow-x-auto rounded-2xl border border-gray-200/90 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px] bg-white p-8 shadow-card">
+        <div
+          ref={canvasRef}
+          className="nice-scroll overflow-x-auto rounded-2xl border border-zinc-200/90 bg-[radial-gradient(#d4d4d8_1px,transparent_1px)] [background-size:20px_20px] bg-white p-6 shadow-card"
+        >
           <div
             className="mx-auto flex w-max min-w-full flex-col items-center transition-transform duration-150 origin-top"
             style={{ transform: `scale(${zoom / 100})` }}
           >
             {/* Node gốc Công ty */}
-            <div className="relative flex items-center gap-3.5 rounded-xl border border-zinc-800 bg-[#141413] px-5 py-3.5 text-white shadow-lift">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/10 text-zinc-100">
+            <div className="relative flex items-center gap-3.5 rounded-xl border border-zinc-800 bg-[#18181B] px-5 py-3 text-white shadow-lift">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/10 text-teal-300">
                 <Building2 className="h-5 w-5" />
               </div>
               <div>
-                <div className="text-[10.5px] font-medium uppercase tracking-widest text-zinc-400">
+                <div className="text-[10px] font-semibold uppercase tracking-widest text-teal-300">
                   Ban Điều Hành
                 </div>
                 <div className="text-sm font-semibold tracking-tight">Kora Enterprise</div>
@@ -497,45 +595,100 @@ export default function OrgChartPage() {
               </div>
             </div>
 
-            {/* Đường nối từ Ban Điều Hành xuống các Khối/Phòng ban */}
-            <div className="h-8 w-px bg-slate-300" />
+            <div className="h-7 w-px bg-zinc-300" />
 
-            <div className="relative flex items-start justify-center gap-8">
+            <div className="relative flex items-start justify-center">
               {groups.map((group, idx) => {
                 const isOnly = groups.length === 1;
                 const isFirst = idx === 0;
                 const isLast = idx === groups.length - 1;
+                const expanded = isDeptExpanded(group.key);
+                const rootBranches = group.roots.filter((r) => (childrenOf.get(r.id)?.length ?? 0) > 0);
+                const rootLeaves = group.roots.filter((r) => (childrenOf.get(r.id)?.length ?? 0) === 0);
+
                 return (
-                  <div key={group.key} className="relative flex flex-col items-center pt-6">
+                  <div key={group.key} className="relative flex flex-col items-center px-2.5 pt-5">
                     {!isOnly && (
                       <div
-                        className={`absolute top-0 h-px bg-slate-300 ${
+                        className={`absolute top-0 h-px bg-zinc-300 ${
                           isFirst ? 'left-1/2 right-0' : isLast ? 'left-0 right-1/2' : 'inset-x-0'
                         }`}
                       />
                     )}
-                    <div className="absolute top-0 left-1/2 h-6 w-px -translate-x-1/2 bg-slate-300" />
+                    <div className="absolute top-0 left-1/2 h-5 w-px -translate-x-1/2 bg-zinc-300" />
 
-                    {/* Header Khối / Phòng ban */}
-                    <div className="flex items-center gap-2.5 rounded-xl border border-gray-200 bg-white px-4 py-2.5 shadow-card">
-                      <span className={`h-2.5 w-2.5 rounded-full ${group.palette.dot}`} />
-                      <span className="text-sm font-bold text-gray-900">{group.name}</span>
-                      <Badge tone="slate">{group.members.length}</Badge>
-                    </div>
+                    {/* Header Phòng ban — bấm để mở/thu gọn nhanh */}
+                    <button
+                      type="button"
+                      onClick={() => toggleDept(group.key)}
+                      className={`group flex min-w-[168px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left shadow-card transition-all ${
+                        expanded
+                          ? 'border-zinc-900 bg-zinc-900 text-white'
+                          : 'border-zinc-200 bg-white text-zinc-900 hover:border-teal-600'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${expanded ? 'bg-teal-400' : group.palette.dot}`} />
+                        <span className="text-xs font-bold">{group.name}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums ${
+                            expanded ? 'bg-white/15 text-white' : 'bg-zinc-100 text-zinc-700'
+                          }`}
+                        >
+                          {group.members.length}
+                        </span>
+                        {expanded ? (
+                          <ChevronDown className="h-3.5 w-3.5 opacity-80" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 opacity-60" />
+                        )}
+                      </span>
+                    </button>
 
-                    <div className="h-6 w-px bg-slate-300" />
+                    {expanded && (
+                      <>
+                        <div className="h-5 w-px bg-zinc-300" />
 
-                    {/* Nhánh nhân sự trong phòng ban */}
-                    <div className="flex items-start justify-center gap-5">
-                      {group.roots.map((root) => (
-                        <TreeBranch
-                          key={root.id}
-                          employee={root}
-                          palette={group.palette}
-                          context={context}
-                        />
-                      ))}
-                    </div>
+                        <div className="flex flex-col items-center gap-3">
+                          {rootBranches.length > 0 && (
+                            <div className="flex items-start justify-center gap-4">
+                              {rootBranches.map((root) => (
+                                <TreeBranch
+                                  key={root.id}
+                                  employee={root}
+                                  palette={group.palette}
+                                  context={context}
+                                />
+                              ))}
+                            </div>
+                          )}
+
+                          {rootLeaves.length > 0 && (
+                            <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/75 p-2.5">
+                              <div
+                                className={`grid gap-2.5 ${
+                                  rootLeaves.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                                }`}
+                              >
+                                {rootLeaves.map((emp) => (
+                                  <OrgEmployeeCard
+                                    key={emp.id}
+                                    employee={emp}
+                                    positionTitle={positionTitleOf(emp)}
+                                    isManager={managerIds.has(emp.id)}
+                                    directCount={0}
+                                    palette={group.palette}
+                                    onOpen={(id) => navigate(`/employees/${id}`)}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    )}
                   </div>
                 );
               })}
@@ -544,7 +697,7 @@ export default function OrgChartPage() {
         </div>
       ) : (
         /* ==================== CHẾ ĐỘ MA TRẬN PHÒNG BAN ==================== */
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           {groups.map((group) => {
             const pct = employees.length
               ? Math.round((group.members.length / employees.length) * 100)
@@ -552,28 +705,28 @@ export default function OrgChartPage() {
             return (
               <Card key={group.key} className="overflow-hidden">
                 <div className={`h-1.5 w-full ${group.palette.top}`} />
-                <div className="flex items-center justify-between gap-3 border-b border-gray-100 px-5 py-4">
+                <div className="flex items-center justify-between gap-3 border-b border-zinc-100 px-5 py-3.5">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <h3 className="truncate text-[15px] font-bold text-gray-900">
+                      <h3 className="truncate text-[15px] font-bold text-zinc-900">
                         {group.name}
                       </h3>
-                      <Badge tone="blue">{group.members.length} nhân sự</Badge>
+                      <Badge tone="teal">{group.members.length} nhân sự</Badge>
                     </div>
                     <div className="mt-1.5 flex items-center gap-2">
-                      <div className="h-1.5 w-28 overflow-hidden rounded-full bg-gray-100">
+                      <div className="h-1.5 w-28 overflow-hidden rounded-full bg-zinc-100">
                         <div
                           className={`h-full rounded-full ${group.palette.top}`}
                           style={{ width: `${pct}%` }}
                         />
                       </div>
-                      <span className="text-[11.5px] font-medium text-gray-500">
+                      <span className="text-[11.5px] font-medium text-zinc-500">
                         {pct}% tổng nhân sự
                       </span>
                     </div>
                   </div>
                 </div>
-                <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2.5 p-4 sm:grid-cols-2">
                   {group.members.map((emp) => (
                     <OrgEmployeeCard
                       key={emp.id}

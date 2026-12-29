@@ -183,7 +183,7 @@ export default function DisplayPage() {
         {/* Đầu trang: logo + tên công ty | đồng hồ ICT */}
         <header className="flex items-start justify-between gap-8">
           <div className="flex items-center gap-5">
-            <img src="/logo.jpg" alt="Logo Kora" className="h-16 w-16 rounded-2xl bg-white object-cover p-1" />
+            <img src="/logo.jpg" alt="Logo Kora" className="h-16 w-16 rounded-2xl bg-white object-cover" />
             <div>
               <p className="text-[32px] font-bold leading-tight">Kora</p>
               <p className="text-base text-white/55">People Operations · Màn hình sảnh</p>

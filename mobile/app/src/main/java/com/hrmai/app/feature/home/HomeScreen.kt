@@ -4,9 +4,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,12 +20,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DynamicFeed
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Favorite
@@ -39,9 +44,9 @@ import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -62,17 +68,25 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hrmai.app.core.di.AppContainer
 import com.hrmai.app.core.ui.EmptyState
 import com.hrmai.app.core.ui.HrmCard
-import com.hrmai.app.core.ui.listItemEnter
-import com.hrmai.app.core.ui.pressable
 import com.hrmai.app.core.ui.InitialAvatar
+import com.hrmai.app.core.ui.KoraMascotAvatar
 import com.hrmai.app.core.ui.SectionHeader
 import com.hrmai.app.core.ui.SkeletonBlock
 import com.hrmai.app.core.ui.StatusChip
+import com.hrmai.app.core.ui.listItemEnter
+import com.hrmai.app.core.ui.pressable
+import com.hrmai.app.core.ui.theme.BorderGray
 import com.hrmai.app.core.ui.theme.BrandBlue
 import com.hrmai.app.core.ui.theme.BrandBlueSoft
 import com.hrmai.app.core.ui.theme.CanvasGray
+import com.hrmai.app.core.ui.theme.CharcoalElevated
+import com.hrmai.app.core.ui.theme.CharcoalPrimary
+import com.hrmai.app.core.ui.theme.InkDark
 import com.hrmai.app.core.ui.theme.InkMuted
 import com.hrmai.app.core.ui.theme.SuccessGreen
+import com.hrmai.app.core.ui.theme.TealGlow
+import com.hrmai.app.core.ui.theme.WarningAmber
+import com.hrmai.app.core.ui.theme.WarningSoft
 import com.hrmai.app.core.util.Format
 import com.hrmai.app.navigation.Routes
 import java.util.Locale
@@ -119,29 +133,53 @@ private fun HomeScreen(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item { HomeHeader(state = state, onOpenNotifications = onOpenNotifications) }
+            item {
+                HomeHeader(
+                    state = state,
+                    onOpenNotifications = onOpenNotifications,
+                    modifier = Modifier.listItemEnter(0),
+                )
+            }
+
+            item {
+                KoraQuickAskBanner(
+                    onClick = { onOpenRoute(Routes.CHATBOT) },
+                    modifier = Modifier.listItemEnter(1),
+                )
+            }
 
             item {
                 TodayAttendanceCard(
                     block = state.today,
                     onOpenRoute = onOpenRoute,
                     onRetry = onRefresh,
+                    modifier = Modifier.listItemEnter(2),
                 )
             }
 
             item {
                 if (shortcutsFirst) {
-                    ShortcutsGrid(role = role, hasEmployee = state.user?.employeeId != null, onOpenRoute = onOpenRoute)
+                    ShortcutsGrid(
+                        role = role,
+                        hasEmployee = state.user?.employeeId != null,
+                        onOpenRoute = onOpenRoute,
+                        modifier = Modifier.listItemEnter(2),
+                    )
                 } else {
-                    StatsRow(state = state)
+                    StatsRow(state = state, modifier = Modifier.listItemEnter(2))
                 }
             }
 
             item {
                 if (shortcutsFirst) {
-                    StatsRow(state = state)
+                    StatsRow(state = state, modifier = Modifier.listItemEnter(3))
                 } else {
-                    ShortcutsGrid(role = role, hasEmployee = state.user?.employeeId != null, onOpenRoute = onOpenRoute)
+                    ShortcutsGrid(
+                        role = role,
+                        hasEmployee = state.user?.employeeId != null,
+                        onOpenRoute = onOpenRoute,
+                        modifier = Modifier.listItemEnter(3),
+                    )
                 }
             }
 
@@ -212,10 +250,14 @@ private fun HomeScreen(
 }
 
 @Composable
-private fun HomeHeader(state: HomeUiState, onOpenNotifications: () -> Unit) {
+private fun HomeHeader(
+    state: HomeUiState,
+    onOpenNotifications: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val user = state.user
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         InitialAvatar(user?.fullName, 52)
@@ -261,18 +303,78 @@ private fun HomeHeader(state: HomeUiState, onOpenNotifications: () -> Unit) {
                 )
             }
         }
-        IconButton(onClick = onOpenNotifications) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.White)
+                .border(1.dp, BorderGray, RoundedCornerShape(14.dp))
+                .pressable { onOpenNotifications() },
+            contentAlignment = Alignment.Center,
+        ) {
             BadgedBox(
                 badge = {
                     if (state.unreadCount > 0) {
-                        Badge { Text(if (state.unreadCount > 99) "99+" else state.unreadCount.toString()) }
+                        Badge(containerColor = Color(0xFFBE123C)) {
+                            Text(if (state.unreadCount > 99) "99+" else state.unreadCount.toString())
+                        }
                     }
                 },
             ) {
                 Icon(
                     Icons.Filled.Notifications,
                     contentDescription = "Thông báo",
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = InkDark,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KoraQuickAskBanner(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    HrmCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .pressable { onClick() },
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KoraMascotAvatar(sizeDp = 34, showOnlineDot = true)
+            Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(
+                    text = "Hỏi trợ lý Kora AI",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = InkDark,
+                )
+                Text(
+                    text = "Tra cứu quy chế, phép năm, lương, báo cáo...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(BrandBlueSoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.ChevronRight,
+                    contentDescription = "Mở Kora AI",
+                    tint = BrandBlue,
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
@@ -284,95 +386,158 @@ private fun TodayAttendanceCard(
     block: Block<TodayAttendanceResponse>,
     onOpenRoute: (String) -> Unit,
     onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    HrmCard(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(Brush.linearGradient(listOf(CharcoalPrimary, CharcoalElevated)))
+            .padding(18.dp),
+    ) {
         when (block) {
-            is Block.Loading -> SkeletonBlock(heightDp = 72)
+            is Block.Loading -> SkeletonBlock(heightDp = 92)
             is Block.Failed -> Column {
                 Text(
                     text = "Chấm công hôm nay",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = block.message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = InkMuted,
+                    color = Color.White.copy(alpha = 0.72f),
                 )
-                TextButton(onClick = onRetry) { Text("Thử lại") }
+                TextButton(onClick = onRetry) {
+                    Text("Thử lại", color = TealGlow)
+                }
             }
             is Block.Content -> {
                 val resp = block.value
                 val record = resp.data
                 val checkedIn = resp.hasCheckedIn ?: (record?.checkInAt != null)
                 val checkedOut = resp.hasCheckedOut ?: (record?.checkOutAt != null)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier.size(44.dp).clip(CircleShape).background(BrandBlueSoft),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Filled.Fingerprint, contentDescription = null, tint = BrandBlue)
-                    }
-                    Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text(
-                            text = "Chấm công hôm nay",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        when {
-                            !checkedIn -> Text(
-                                text = "Bạn chưa chấm công vào hôm nay.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = InkMuted,
-                            )
-                            checkedOut -> Row(verticalAlignment = Alignment.CenterVertically) {
-                                StatusChip(
-                                    text = "Đã hoàn thành",
-                                    bg = BrandBlueSoft,
-                                    fg = SuccessGreen,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "Vào ${Format.time(record?.checkInAt)} · Ra ${Format.time(record?.checkOutAt)}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
-                            else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                                StatusChip(
-                                    text = "Đang làm việc",
-                                    bg = BrandBlueSoft,
-                                    fg = BrandBlue,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "Vào lúc ${Format.time(record?.checkInAt)}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
-                        }
-                        val statusNote = when (record?.status) {
-                            "late" -> "Hôm nay bạn đi muộn."
-                            "leave", "on_leave" -> "Hôm nay bạn đang nghỉ phép."
-                            "absent" -> "Hôm nay bạn được ghi nhận vắng."
-                            else -> null
-                        }
-                        if (statusNote != null && checkedIn) {
-                            Text(
-                                text = statusNote,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = InkMuted,
-                            )
-                        }
-                    }
+                val pillText = when {
+                    checkedOut -> "Đã hoàn thành"
+                    checkedIn -> "Đang làm việc"
+                    else -> "Chưa chấm công"
                 }
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = { onOpenRoute(Routes.ATTENDANCE) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(if (checkedIn && !checkedOut) "Đi chấm công ra" else "Đi chấm công")
+                val pillColor = when {
+                    checkedOut -> Color(0xFF34D399)
+                    checkedIn -> TealGlow
+                    else -> Color(0xFFFBBF24)
+                }
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(BrandBlue.copy(alpha = 0.28f))
+                                    .border(1.dp, TealGlow.copy(alpha = 0.3f), RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.Fingerprint,
+                                    contentDescription = null,
+                                    tint = TealGlow,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.padding(start = 10.dp)) {
+                                Text(
+                                    text = "Chấm công hôm nay",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                                Text(
+                                    text = Format.dateOf(Format.today()),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.62f),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(pillColor.copy(alpha = 0.16f))
+                                .border(1.dp, pillColor.copy(alpha = 0.35f), RoundedCornerShape(50))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(pillColor),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = pillText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = pillColor,
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        DarkTimeChip(
+                            label = "Giờ vào",
+                            value = if (checkedIn) Format.time(record?.checkInAt) else "— : —",
+                            modifier = Modifier.weight(1f),
+                        )
+                        DarkTimeChip(
+                            label = "Giờ ra",
+                            value = if (checkedOut) Format.time(record?.checkOutAt) else "— : —",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    val statusNote = when (record?.status) {
+                        "late" -> "Hôm nay bạn đi muộn."
+                        "leave", "on_leave" -> "Hôm nay bạn đang nghỉ phép."
+                        "absent" -> "Hôm nay bạn được ghi nhận vắng."
+                        else -> null
+                    }
+                    if (statusNote != null && checkedIn) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = statusNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFDE68A),
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    Button(
+                        onClick = { onOpenRoute(Routes.ATTENDANCE) },
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BrandBlue,
+                            contentColor = Color.White,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(
+                            text = if (checkedIn && !checkedOut) "Đi chấm công ra" else "Đi chấm công ngay",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
         }
@@ -380,9 +545,33 @@ private fun TodayAttendanceCard(
 }
 
 @Composable
-private fun StatsRow(state: HomeUiState) {
+private fun DarkTimeChip(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.6f),
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+        )
+    }
+}
+
+@Composable
+private fun StatsRow(state: HomeUiState, modifier: Modifier = Modifier) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Phép còn
@@ -461,7 +650,12 @@ private fun StatsRow(state: HomeUiState) {
 }
 
 @Composable
-private fun ShortcutsGrid(role: String?, hasEmployee: Boolean, onOpenRoute: (String) -> Unit) {
+private fun ShortcutsGrid(
+    role: String?,
+    hasEmployee: Boolean,
+    onOpenRoute: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     // Bộ lối tắt theo role — mọi route đều lấy từ Routes; "Duyệt đơn team" trỏ vào
     // màn Nghỉ phép (nơi có tab duyệt đơn của manager/HR).
     // Hành trình cá nhân cần hồ sơ nhân viên (needsEmployee, như bản web).
@@ -493,7 +687,7 @@ private fun ShortcutsGrid(role: String?, hasEmployee: Boolean, onOpenRoute: (Str
             }
         }
     }
-    HrmCard(modifier = Modifier.fillMaxWidth()) {
+    HrmCard(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -510,21 +704,27 @@ private fun ShortcutItem(label: String, icon: ImageVector, onClick: () -> Unit) 
     Column(
         modifier = Modifier
             .width(80.dp)
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .pressable { onClick() }
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            modifier = Modifier.size(48.dp).clip(CircleShape).background(BrandBlueSoft),
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(BrandBlueSoft)
+                .border(1.dp, BrandBlue.copy(alpha = 0.14f), RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = label, tint = BrandBlue)
+            Icon(icon, contentDescription = label, tint = BrandBlue, modifier = Modifier.size(22.dp))
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(7.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = InkDark,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,

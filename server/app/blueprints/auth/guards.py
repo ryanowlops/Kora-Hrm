@@ -98,3 +98,25 @@ def require_roles(*roles: str):
         return wrapper
 
     return decorator
+
+
+def require_permission(perm_key: str):
+    """Decorator kiểm tra quyền chi tiết theo Ma trận phân quyền động (RBAC)."""
+    from app.blueprints.auth.permissions import has_permission
+
+    def decorator(view_func):
+        @wraps(view_func)
+        @jwt_required()
+        def wrapper(*args, **kwargs):
+            user = load_current_user()
+            if not has_permission(user, perm_key):
+                raise ApiError(
+                    "FORBIDDEN",
+                    f"Vai trò của bạn hiện không được cấp quyền '{perm_key}'. Vui lòng liên hệ Quản trị viên.",
+                    status_code=403,
+                )
+            return view_func(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
