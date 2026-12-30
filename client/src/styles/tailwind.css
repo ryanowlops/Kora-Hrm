@@ -3,29 +3,43 @@
 @tailwind utilities;
 
 /* =====================================================================
-   Kora Enterprise Design System — Warm Stone × Charcoal × Deep Forest Teal.
-   Áp dụng đồng bộ toàn bộ 30+ màn hình: thẻ phẳng viền mảnh, bảng dữ liệu
-   mật độ chuẩn doanh nghiệp, khoảng thở dưới đáy tránh nút nổi Kora AI.
+   Kora Enterprise Design System — Warm Neutral × Deep Forest Teal
+   Light & Dark mode thông qua CSS variables từ tokens.css.
    ===================================================================== */
 @layer components {
   .ui-card {
-    @apply rounded-2xl border border-zinc-200/85 bg-white shadow-[0_1px_2px_rgba(24,24,27,0.04)];
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-card);
+    @apply rounded-xl;
   }
   .ui-card-hover {
-    @apply transition-all duration-150 hover:border-zinc-300 hover:shadow-[0_6px_20px_-6px_rgba(24,24,27,0.09)];
+    @apply transition-all duration-150;
+  }
+  .ui-card-hover:hover {
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-lift);
   }
 
   .ui-label {
-    @apply mb-1.5 block text-xs font-semibold text-zinc-700;
+    color: var(--text-secondary);
+    @apply mb-1.5 block text-xs font-medium;
   }
   .ui-input {
-    @apply h-9 w-full rounded-xl border border-zinc-200/90 bg-white px-3 text-[13.5px] text-zinc-900
-      shadow-[0_1px_2px_rgba(24,24,27,0.03)]
-      placeholder:text-zinc-400
-      transition-all duration-150
-      hover:border-zinc-300
-      focus:border-teal-700 focus:outline-none focus:ring-4 focus:ring-teal-700/15
-      disabled:cursor-not-allowed disabled:bg-zinc-50 disabled:text-zinc-400;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-card);
+    @apply h-9 w-full rounded-lg px-3 text-[13.5px] transition-colors duration-150
+      placeholder:text-[color:var(--text-placeholder)]
+      focus:outline-none focus:ring-2 focus:ring-teal-600/20
+      disabled:cursor-not-allowed disabled:opacity-55;
+  }
+  .ui-input:hover:not(:disabled) {
+    border-color: var(--border-strong);
+  }
+  .ui-input:focus {
+    border-color: var(--accent);
   }
   .ui-select {
     @apply ui-input pr-7;
@@ -34,51 +48,66 @@
     @apply h-auto ui-input resize-y py-2 leading-relaxed;
   }
 
-  /* Bảng dữ liệu chuẩn Enterprise: header Warm Stone, dòng cuối không double-border */
+  /* Bảng dữ liệu chuẩn Enterprise: header sticky cố định, số canh phải tabular-nums */
+  .ui-table-wrap {
+    @apply max-h-[68vh] overflow-auto;
+  }
   .ui-table {
     @apply w-full border-collapse text-left text-[13px];
   }
   .ui-th {
-    @apply whitespace-nowrap border-b border-zinc-200/80 bg-[#FAF9F6] px-4 py-2.5 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-zinc-500;
+    background: var(--bg-header);
+    border-bottom: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+    @apply sticky top-0 z-10 whitespace-nowrap px-4 py-2.5 text-[11px] font-semibold uppercase tracking-[0.05em];
   }
   .ui-td {
-    @apply border-b border-zinc-100 px-4 py-2.5 align-middle text-zinc-700;
+    border-bottom: 1px solid var(--border-row);
+    color: var(--text-primary);
+    @apply px-4 py-2.5 align-middle;
+  }
+  .ui-num {
+    @apply text-right tabular-nums;
   }
   .ui-table tbody tr:last-child .ui-td {
     @apply border-b-0;
   }
   .ui-tr {
-    @apply transition-colors duration-150 hover:bg-[#FAF9F6];
+    @apply transition-colors duration-150;
+  }
+  .ui-tr:hover {
+    background: var(--bg-hover);
   }
 
   /* Huy hiệu trạng thái sắc nét */
   .ui-badge {
-    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-[-0.005em] ring-1 ring-inset;
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium tracking-[-0.005em] ring-1 ring-inset;
   }
 
-  /* Khung trang căn giữa gọn gàng (pb-20 chống đè nút nổi Hỏi Kora AI trên mọi màn hình) */
+  /* Khung trang căn giữa gọn gàng (pb-20 tránh nút nổi Kora AI) */
   .page-shell {
-    @apply mx-auto w-full max-w-[1260px] px-4 pt-5 pb-20 sm:px-6 lg:px-7 lg:pt-6;
+    @apply mx-auto w-full max-w-[1280px] px-4 pt-5 pb-20 sm:px-6 lg:px-7 lg:pt-6;
   }
 
   /* Thanh cuộn mảnh tinh tế */
   .nice-scroll {
     scrollbar-width: thin;
-    scrollbar-color: rgb(212 212 216 / 0.9) transparent;
+    scrollbar-color: var(--border-strong) transparent;
   }
   .nice-scroll::-webkit-scrollbar {
     width: 7px;
     height: 7px;
   }
   .nice-scroll::-webkit-scrollbar-thumb {
-    background: rgb(212 212 216 / 0.9);
+    background: var(--border-strong);
     border-radius: 999px;
   }
   .nice-scroll::-webkit-scrollbar-thumb:hover {
-    background: rgb(161 161 170 / 0.95);
+    background: var(--text-muted);
   }
 
   .ui-skeleton {
-    @apply animate-pulse rounded-xl bg-zinc-200/65;
+    background: var(--bg-subtle);
+    @apply animate-pulse rounded-lg;
   }
 }

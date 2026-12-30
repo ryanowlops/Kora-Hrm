@@ -57,8 +57,8 @@ SOURCE_LINE = "Nguồn: dữ liệu trực tiếp từ hệ thống (theo quyề
 _TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 _NO_PROFILE_TEXT = (
-    "Tài khoản của bạn chưa được gắn với hồ sơ nhân viên nên mình chưa tra "
-    "được dữ liệu cá nhân. Vui lòng liên hệ HR để được gắn hồ sơ nhé."
+    "Tài khoản của bạn hiện chưa liên kết với hồ sơ nhân viên nên mình chưa "
+    "xem được số liệu cá nhân. Bạn nhắn HR gắn hồ sơ giúp là tra được ngay nhé."
 )
 
 
@@ -838,8 +838,8 @@ def tool_executive_report(user, question: str = "", **_) -> str:
     expiring_contracts = contract_q.count()
 
     lines = [
-        f"**Báo cáo thống kê tổng hợp ({scope_label}) — ngày {_fmt_date(today)}**",
-        f"- **Tổng nhân sự hoạt động:** {total_employees} nhân viên ({total_departments} phòng ban)",
+        f"Tình hình nhân sự {scope_label} tính đến hôm nay ({_fmt_date(today)}) như sau:",
+        f"- **Nhân sự đang làm việc:** {total_employees} người ({total_departments} phòng ban)",
         f"- **Chấm công hôm nay:** {checked_in}/{total_employees} đã check-in (đúng giờ: {present}, đi muộn: {late}, nghỉ phép: {on_leave})",
         f"- **Đơn nghỉ phép chờ duyệt:** {pending_leaves} đơn",
         f"- **Hợp đồng sắp hết hạn (30 ngày tới):** {expiring_contracts} hợp đồng",
@@ -1184,6 +1184,7 @@ def _build_attendance_widget(user, month: int | None = None, year: int | None = 
     }
 
 
+from app.blueprints.chat.deep_analytics import DEEP_ANALYTICS_TOOLS
 from app.blueprints.chat.tools_extra import (
     EXTRA_RICH_TOOLS,
     build_leave_balance_widget,
@@ -1207,7 +1208,7 @@ TOOLS = {
     "attendance_report": tool_attendance_report,
 }
 
-ALL_INTENTS = set(TOOLS) | set(EXTRA_RICH_TOOLS)
+ALL_INTENTS = set(TOOLS) | set(EXTRA_RICH_TOOLS) | set(DEEP_ANALYTICS_TOOLS)
 
 
 # ---------------------------------------------------------------------------
@@ -1352,6 +1353,30 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
             or "tuan nay lam ca" in folded or "ca tuan nay" in folded):
         return "my_schedule", {}
 
+    # Deep SQL Analytics (ưu tiên trước tool cơ bản để bắt đúng câu hỏi phân tích sâu)
+    if (("phan tich luong" in folded or "quy luong theo phong" in folded
+            or "luong theo phong ban" in folded or "so sanh luong" in folded
+            or "luong trung binh" in folded or "trung vi luong" in folded
+            or "tong quy luong" in folded or "chi phi luong" in folded)
+            and "cua toi" not in folded):
+        return "payroll_deep_analytics", {"month": month, "year": year}
+
+    if (("chua check" in folded or "chua cham cong" in folded or "di muon nhieu nhat" in folded
+            or "top di muon" in folded or "top tang ca" in folded or "ot nhieu nhat" in folded
+            or "cham cong theo phong" in folded or "chuyen can theo phong" in folded
+            or "phan tich cham cong" in folded or "phan tich chuyen can" in folded)
+            and "cua toi" not in folded):
+        return "attendance_deep_analytics", {"month": month, "year": year}
+
+    if (re.search(r"luong\s*(tren|>=|>|tu|duoi|<=|<)\s*\d+", folded)
+            or re.search(r"vao lam nam\s*\d{4}", folded)
+            or "chua co hop dong" in folded or "thieu hop dong" in folded
+            or "tham nien" in folded or "turnover" in folded or "ty le nghi viec" in folded
+            or "co cau nhan su" in folded or "co cau gioi tinh" in folded
+            or "so sanh phong ban" in folded or "so sanh cac phong" in folded
+            or "phan tich nhan su" in folded):
+        return "workforce_deep_analytics", {}
+
     if ("bao cao thong ke" in folded or "thong ke tong hop" in folded
             or "bao cao tong hop" in folded or "bao cao dieu hanh" in folded
             or "thong ke nhan su" in folded or "thong ke toan cong ty" in folded
@@ -1477,11 +1502,14 @@ _POLICY_HINT_TOKENS = (
 def _quick_datetime_answer(question: str) -> str | None:
     """Trả lời tức thì (<5ms) câu hỏi ngày/thứ/giờ hiện tại theo giờ Việt Nam."""
     folded = _fold(question).strip(" ?!.")
-    if any(p in folded for p in ("hom nay thu may", "nay thu may", "hom nay ngay may", "nay ngay may", "bay gio may gio", "may gio roi")):
+    if any(p in folded for p in (
+        "hom nay thu may", "nay thu may", "hom nay ngay may", "nay ngay may",
+        "hom nay la ngay bao nhieu", "ngay bao nhieu", "bay gio may gio", "may gio roi",
+    )):
         from datetime import datetime
         now = datetime.now(_TZ)
         weekday = _WEEKDAY_VI[now.weekday()]
-        return f"Hôm nay là {weekday}, ngày {now.strftime('%d/%m/%Y')} (giờ hiện tại: {now.strftime('%H:%M')} GMT+7)."
+        return f"Hôm nay là {weekday}, {now.strftime('%d/%m/%Y')} (bây giờ là {now.strftime('%H:%M')}) nhé."
     return None
 
 
@@ -1623,30 +1651,79 @@ def _executive_report_rich(user) -> tuple[str, dict | None]:
     expiring_contracts = contract_q.count()
 
     lines = [
-        f"**Báo cáo thống kê tổng hợp ({scope_label}) — ngày {_fmt_date(today)}**",
-        f"- **Tổng nhân sự hoạt động:** {total_employees} nhân viên ({total_departments} phòng ban)",
+        f"Tình hình nhân sự {scope_label} tính đến hôm nay ({_fmt_date(today)}) như sau:",
+        f"- **Nhân sự đang làm việc:** {total_employees} người ({total_departments} phòng ban)",
         f"- **Chấm công hôm nay:** {checked_in}/{total_employees} đã check-in (đúng giờ: {present}, đi muộn: {late}, nghỉ phép: {on_leave})",
         f"- **Đơn nghỉ phép chờ duyệt:** {pending_leaves} đơn",
         f"- **Hợp đồng sắp hết hạn (30 ngày tới):** {expiring_contracts} hợp đồng",
     ]
 
-    # 5. Quỹ lương kỳ gần nhất (chỉ HR/Admin)
+    # 5. Quỹ lương kỳ gần nhất + so sánh MoM (chỉ HR/Admin)
+    latest_payroll_text = None
     if role in ("admin", "hr"):
-        latest_period = (
+        periods = (
             PayrollPeriod.query
             .order_by(PayrollPeriod.year.desc(), PayrollPeriod.month.desc())
-            .first()
+            .limit(2)
+            .all()
         )
-        if latest_period:
-            total_payroll = (
+        if periods:
+            latest_period = periods[0]
+            total_payroll = int(
                 db.session.query(func.coalesce(func.sum(PayrollItem.total_salary), 0))
                 .filter(PayrollItem.period_id == latest_period.id)
-                .scalar()
+                .scalar() or 0
             )
+            mom_txt = ""
+            if len(periods) > 1:
+                prev_total = int(
+                    db.session.query(func.coalesce(func.sum(PayrollItem.total_salary), 0))
+                    .filter(PayrollItem.period_id == periods[1].id)
+                    .scalar() or 0
+                )
+                if prev_total > 0:
+                    dpct = round((total_payroll - prev_total) * 100 / prev_total, 1)
+                    mom_txt = f" ({'+' if dpct >= 0 else ''}{dpct}% vs T{periods[1].month}/{periods[1].year})"
+            latest_payroll_text = f"{_fmt_money(total_payroll)}{mom_txt}"
             lines.append(
                 f"- **Quỹ lương kỳ gần nhất (T{latest_period.month}/{latest_period.year}):** "
-                f"{_fmt_money(total_payroll)}"
+                f"{latest_payroll_text}"
             )
+
+    # 5b. Chuyên cần 30 ngày + trạng thái nhân sự + tuân thủ hợp đồng
+    since_30 = today - timedelta(days=29)
+    att30_q = db.session.query(Attendance.status, func.count(Attendance.id)).filter(
+        Attendance.work_date >= since_30
+    )
+    if emp_ids is not None:
+        att30_q = att30_q.filter(Attendance.employee_id.in_(emp_ids)) if emp_ids else att30_q.filter(False)
+    att30_map = dict(att30_q.group_by(Attendance.status).all())
+    p30 = att30_map.get("present", 0)
+    l30 = att30_map.get("late", 0)
+    a30 = att30_map.get("absent", 0)
+    d30 = p30 + l30 + a30
+    rate_30 = round(p30 * 100 / d30) if d30 else 0
+
+    all_emp_q = Employee.query
+    if dept_ids is not None:
+        all_emp_q = all_emp_q.filter(Employee.department_id.in_(dept_ids)) if dept_ids else all_emp_q.filter(False)
+    resigned_cnt = all_emp_q.filter(Employee.status == Employee.STATUS_RESIGNED).count()
+    turnover_pct = round(resigned_cnt * 100 / (total_employees + resigned_cnt), 1) if (total_employees + resigned_cnt) else 0.0
+
+    active_with_contract = db.session.query(func.count(func.distinct(Contract.employee_id))).filter(
+        Contract.status == Contract.STATUS_ACTIVE
+    )
+    if emp_ids is not None:
+        active_with_contract = active_with_contract.filter(Contract.employee_id.in_(emp_ids)) if emp_ids else active_with_contract.filter(False)
+    has_contract_cnt = int(active_with_contract.scalar() or 0)
+    missing_contract_cnt = max(0, total_employees - has_contract_cnt)
+
+    lines.append(
+        f"- **Chuyên cần 30 ngày gần nhất:** {rate_30}% đúng giờ ({p30} đúng giờ, {l30} muộn, {a30} vắng)"
+    )
+    lines.append(
+        f"- **Biến động & tuân thủ:** {resigned_cnt} đã nghỉ (turnover {turnover_pct}%) · {missing_contract_cnt} NV thiếu HĐ hiệu lực"
+    )
 
     # 6. Tuyển dụng
     job_q = JobPosting.query.filter_by(status=JobPosting.STATUS_OPEN)
@@ -1685,18 +1762,27 @@ def _executive_report_rich(user) -> tuple[str, dict | None]:
     insights = []
     if top_dept:
         insights.append(f"Phòng {top_dept['label']} có quy mô lớn nhất ({top_dept['count']} NV, chiếm {top_dept['pct']}% tổng nhân sự).")
-    insights.append(f"Tỷ lệ chấm công hôm nay đạt {checkin_rate}% ({checked_in}/{total_employees} NV; đi muộn: {late}, nghỉ phép: {on_leave}).")
-    if pending_leaves > 0 or expiring_contracts > 0:
-        insights.append(f"Cần lưu ý: {pending_leaves} đơn phép chờ duyệt và {expiring_contracts} hợp đồng sắp hết hạn trong 30 ngày.")
+    insights.append(f"Chuyên cần 30 ngày đạt {rate_30}% đúng giờ ({p30}/{d30} lượt); hôm nay check-in {checked_in}/{total_employees}.")
+    if pending_leaves > 0 or expiring_contracts > 0 or missing_contract_cnt > 0:
+        insights.append(
+            f"Cần lưu ý: {pending_leaves} đơn phép chờ, {expiring_contracts} HĐ sắp hết hạn (30N), {missing_contract_cnt} NV thiếu HĐ."
+        )
     else:
-        insights.append("Không có đơn phép tồn đọng hay hợp đồng sắp hết hạn trong 30 ngày tới.")
+        insights.append("Không có đơn phép tồn đọng, hợp đồng sắp hết hạn hay nhân sự thiếu HĐ.")
 
+    _st_map = {
+        "working": "Đang làm",
+        "active": "Đang làm",
+        "probation": "Thử việc",
+        "on_leave": "Nghỉ phép",
+        "resigned": "Đã nghỉ",
+    }
     table_rows = [
         [
             e.code or f"NV#{e.id}",
             e.full_name,
             e.department.name if e.department else "—",
-            "Đang làm việc" if e.status == "active" else (e.status or "—"),
+            _st_map.get(e.status, e.status or "—"),
         ]
         for e in sample_emps
     ]
@@ -1705,8 +1791,8 @@ def _executive_report_rich(user) -> tuple[str, dict | None]:
         "title": f"Thống kê nhân sự ({scope_label})",
         "subtitle": f"Truy vấn trực tiếp DB · {_fmt_date(today)}",
         "metrics": [
-            {"label": "Tổng nhân sự", "value": str(total_employees), "sub": f"{total_departments} phòng ban"},
-            {"label": "Check-in hôm nay", "value": f"{checked_in}/{total_employees}", "sub": f"Đạt {checkin_rate}% · Muộn {late}"},
+            {"label": "Tổng nhân sự", "value": str(total_employees), "sub": f"{total_departments} phòng · TO {turnover_pct}%"},
+            {"label": "Đúng giờ 30N", "value": f"{rate_30}%", "sub": f"Hôm nay {checked_in}/{total_employees}"},
             {"label": "Đơn phép chờ", "value": str(pending_leaves), "sub": f"HĐ sắp hạn: {expiring_contracts}"},
             {"label": "Tuyển dụng", "value": f"{open_jobs} vị trí", "sub": f"{total_candidates} hồ sơ ứng viên"},
         ],
@@ -1866,13 +1952,20 @@ def try_answer_rich(user, question: str) -> dict | None:
         return None
     name, kwargs = found
 
-    def _finish(text: str | None, widget: dict | None, add_source: bool = True):
+    def _finish(text: str | None, widget: dict | None, add_source: bool = False):
         if not text or not str(text).strip():
             return None
         answer = str(text).strip()
-        if add_source and not answer.endswith(SOURCE_LINE):
-            answer = f"{answer}\n\n{SOURCE_LINE}"
         return {"answer": answer, "widget": widget}
+
+    if name in DEEP_ANALYTICS_TOOLS:
+        try:
+            text, widget = DEEP_ANALYTICS_TOOLS[name](user, question=question, **kwargs)
+        except Exception:
+            current_app.logger.warning(
+                "Chatbot: deep analytics tool %s lỗi, chuyển sang luồng RAG.", name, exc_info=True)
+            return None
+        return _finish(text, widget)
 
     if name in EXTRA_RICH_TOOLS:
         try:

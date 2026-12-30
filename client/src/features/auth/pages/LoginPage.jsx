@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { motion, useReducedMotion } from 'motion/react';
-import { ArrowRight, CheckCircle2, Lock, Mail, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { AnimatePresence, motion, useAnimate, useReducedMotion } from 'motion/react';
+import { ArrowRight, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../../app/AuthContext.jsx';
 import { prefetchRoute } from '../../../app/pages.js';
 import api from '../../../api/axiosClient';
 import { login } from '../services';
 import { Alert, Button } from '../../../components/ui';
 import { IconEye, IconEyeOff } from '../../../components/icons.jsx';
+import LoginShowcase from '../components/LoginShowcase.jsx';
+
+const EASE = [0.22, 1, 0.36, 1];
+const REMEMBER_EMAIL_KEY = 'kora_remembered_email';
 
 const ERROR_MESSAGES = {
   INVALID_CREDENTIALS: 'Email hoặc mật khẩu không đúng. Vui lòng kiểm tra lại.',
@@ -19,6 +23,12 @@ const ERROR_MESSAGES = {
   NETWORK_ERROR: 'Không kết nối được tới máy chủ. Vui lòng kiểm tra mạng và thử lại.',
   SERVER_ERROR: 'Máy chủ đang gặp sự cố. Vui lòng thử lại sau ít phút.',
 };
+
+const INPUT_BASE =
+  'h-11 w-full rounded-xl border bg-white text-sm text-[#171918] placeholder:text-[#A3A6A4] transition-[border-color,box-shadow] duration-150 focus:outline-none focus:ring-4 disabled:bg-[#F7F7F5]';
+const INPUT_OK =
+  'border-[#DAD7CE] hover:border-[#BDB8AC] focus:border-[#0D6E66] focus:ring-[#0D6E66]/10';
+const INPUT_ERR = 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/12';
 
 function validateForm({ email, password }) {
   const errors = {};
@@ -34,28 +44,85 @@ function validateForm({ email, password }) {
   return errors;
 }
 
+function formatTodayVi() {
+  const s = new Intl.DateTimeFormat('vi-VN', {
+    weekday: 'long',
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date());
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function readRememberedEmail() {
+  try {
+    return window.localStorage.getItem(REMEMBER_EMAIL_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function FieldError({ id, message, reduce }) {
+  return (
+    <AnimatePresence initial={false}>
+      {message && (
+        <motion.div
+          key={id}
+          id={id}
+          role="alert"
+          initial={reduce ? false : { opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reduce ? undefined : { opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: EASE }}
+          className="mt-1.5 text-xs font-medium text-rose-600"
+        >
+          {message}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const reduce = useReducedMotion();
+  const [formScope, animateForm] = useAnimate();
   const { user: authUser, loading: authLoading, refreshUser } = useAuth();
 
-  const [values, setValues] = useState({ email: '', password: '' });
+  const [values, setValues] = useState(() => ({ email: readRememberedEmail(), password: '' }));
+  const [rememberEmail, setRememberEmail] = useState(() => Boolean(readRememberedEmail()));
   const [fieldErrors, setFieldErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showForgot, setShowForgot] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [serverReady, setServerReady] = useState(null);
+  const [shakeTick, setShakeTick] = useState(0);
+
+  const todayLabel = useMemo(() => formatTodayVi(), []);
 
   useEffect(() => {
-    if (!authLoading && authUser) {
-      navigate('/', { replace: true });
-    }
+    if (!authLoading && authUser) navigate('/', { replace: true });
   }, [authLoading, authUser, navigate]);
 
   useEffect(() => {
-    api.get('/health').catch(() => {});
+    let active = true;
+    api
+      .get('/health')
+      .then(() => active && setServerReady(true))
+      .catch(() => active && setServerReady(false));
     prefetchRoute('/');
+    return () => {
+      active = false;
+    };
   }, []);
+
+  useEffect(() => {
+    if (shakeTick > 0 && !reduce && formScope.current) {
+      animateForm(formScope.current, { x: [0, -8, 8, -5, 5, -2, 0] }, { duration: 0.36, ease: 'easeInOut' });
+    }
+  }, [shakeTick, reduce, formScope, animateForm]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -71,265 +138,140 @@ export default function LoginPage() {
     const errors = validateForm(values);
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
+      setShakeTick((n) => n + 1);
       return;
     }
 
+    const email = values.email.trim();
     setSubmitting(true);
     try {
-      await login(values.email.trim(), values.password);
+      await login(email, values.password);
+      try {
+        if (rememberEmail) window.localStorage.setItem(REMEMBER_EMAIL_KEY, email);
+        else window.localStorage.removeItem(REMEMBER_EMAIL_KEY);
+      } catch {
+        // Private mode / storage bị chặn: bỏ qua, không chặn đăng nhập.
+      }
       await refreshUser();
-      const redirectTo = location.state?.from?.pathname || '/';
-      navigate(redirectTo, { replace: true });
+      navigate(location.state?.from?.pathname || '/', { replace: true });
     } catch (err) {
       const serverFieldErrors = err?.fieldErrors || {};
-      if (Object.keys(serverFieldErrors).length > 0) {
-        setFieldErrors(serverFieldErrors);
-      }
-      setFormError(
-        ERROR_MESSAGES[err?.code] ||
-          err?.message ||
-          'Đăng nhập thất bại. Vui lòng thử lại.',
-      );
+      if (Object.keys(serverFieldErrors).length > 0) setFieldErrors(serverFieldErrors);
+      setFormError(ERROR_MESSAGES[err?.code] || err?.message || 'Đăng nhập thất bại. Vui lòng thử lại.');
+      setShakeTick((n) => n + 1);
     } finally {
       setSubmitting(false);
     }
   };
 
+  const status =
+    serverReady === true
+      ? { dot: 'bg-emerald-500', ring: 'bg-emerald-500/25', label: 'Hệ thống hoạt động' }
+      : serverReady === false
+        ? { dot: 'bg-amber-500', ring: 'bg-amber-500/25', label: 'Mất kết nối máy chủ' }
+        : { dot: 'bg-zinc-300', ring: 'bg-zinc-300/40', label: 'Đang kiểm tra…' };
+
+  const rise = (delay) =>
+    reduce
+      ? {}
+      : {
+          initial: { opacity: 0, y: 10 },
+          animate: { opacity: 1, y: 0 },
+          transition: { duration: 0.4, delay, ease: EASE },
+        };
+
   return (
-    <div className="min-h-screen bg-[#F5F4F0] p-3 font-sans text-zinc-900 antialiased sm:p-4 lg:p-5">
-      <div className="mx-auto grid min-h-[calc(100vh-2.5rem)] max-w-[1440px] grid-cols-1 overflow-hidden rounded-[28px] border border-zinc-200/90 bg-white shadow-pop lg:grid-cols-12">
-        {/* ================= Cột trái: Showcase nổi bật có Preview Card thật ================= */}
-        <div
-          className="relative hidden flex-col justify-between overflow-hidden bg-[#121619] p-10 text-white lg:col-span-7 lg:flex xl:p-12"
-          style={{
-            backgroundImage:
-              'radial-gradient(ellipse 75% 55% at 85% 15%, rgba(20,184,166,0.22), transparent 60%), radial-gradient(ellipse 65% 55% at 10% 95%, rgba(217,119,6,0.16), transparent 60%)',
-          }}
-        >
-          {/* Lưới kiến trúc siêu mờ */}
-          <div
-            className="pointer-events-none absolute inset-0 opacity-[0.06]"
-            style={{
-              backgroundImage:
-                'linear-gradient(to right, #ffffff 1px, transparent 1px), linear-gradient(to bottom, #ffffff 1px, transparent 1px)',
-              backgroundSize: '44px 44px',
-            }}
-            aria-hidden="true"
-          />
-
-          {/* Top brand bar */}
-          <div className="relative z-10 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <img
-                src="/logo.jpg"
-                alt="Kora"
-                className="h-11 w-11 rounded-2xl object-cover shadow-lg ring-2 ring-white/15"
-              />
-              <div>
-                <div className="text-lg font-bold leading-tight tracking-[-0.03em] text-white">
-                  Kora
-                </div>
-                <div className="text-xs font-medium text-zinc-400">
-                  People Operations & AI
-                </div>
-              </div>
+    <div className="grid min-h-screen grid-cols-1 bg-white font-sans text-[#171918] antialiased lg:grid-cols-12">
+      {/* ================= Cột trái: form ================= */}
+      <section className="flex min-h-screen flex-col px-6 py-6 sm:px-10 lg:col-span-5 lg:px-12 xl:px-16">
+        <header className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/logo.jpg"
+              alt="Kora"
+              className="h-9 w-9 rounded-xl object-cover ring-1 ring-black/10"
+            />
+            <div className="leading-tight">
+              <div className="text-[15px] font-bold tracking-[-0.02em]">Kora HRM</div>
+              <div className="text-[11px] text-[#7A7D7B]">People Operations</div>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3 py-1 text-[11px] font-medium text-teal-300 backdrop-blur-sm">
-              <span className="h-1.5 w-1.5 rounded-full bg-teal-400" />
-              Enterprise Suite 2026
+          </div>
+          <div className="flex items-center gap-2 text-xs text-[#6B6E6C]" aria-live="polite">
+            <span className="relative flex h-2 w-2">
+              {serverReady === true && !reduce && (
+                <span className={`absolute inline-flex h-full w-full animate-ping rounded-full ${status.ring}`} />
+              )}
+              <span className={`relative inline-flex h-2 w-2 rounded-full ${status.dot}`} />
             </span>
+            {status.label}
           </div>
+        </header>
 
-          {/* Middle: Headline + Floating Visual Product Preview */}
-          <div className="relative z-10 my-auto py-8">
-            <motion.div
-              initial={reduce ? false : { opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-              className="max-w-xl"
-            >
-              <h2 className="text-3xl font-bold leading-[1.15] tracking-[-0.03em] text-white xl:text-[40px]">
-                Quản trị đội ngũ{' '}
-                <span className="bg-gradient-to-r from-teal-300 via-emerald-200 to-amber-200 bg-clip-text text-transparent">
-                  tinh gọn, minh bạch
-                </span>{' '}
-                và thông minh hơn.
-              </h2>
-              <p className="mt-3.5 max-w-lg text-sm leading-relaxed text-zinc-400">
-                Tất cả hồ sơ nhân sự, chấm công realtime, bảng lương, sơ đồ tổ chức và Trợ lý AI tra cứu quy chế trong một không gian thống nhất.
-              </p>
-            </motion.div>
-
-            {/* Cụm Preview Cards nổi — tạo chiều sâu sản phẩm thật */}
-            <div className="mt-8 grid max-w-xl grid-cols-1 gap-4 sm:grid-cols-12">
-              {/* Card 1: Mini Live Workforce Analytics */}
-              <motion.div
-                initial={reduce ? false : { opacity: 0, y: 18 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.45, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-                className="rounded-2xl border border-white/10 bg-white/[0.06] p-4 backdrop-blur-md sm:col-span-7"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300">
-                    <Users className="h-3.5 w-3.5 text-teal-400" />
-                    Tổng quan nhân sự
-                  </span>
-                  <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-300">
-                    Live DB
-                  </span>
-                </div>
-                <div className="mt-3 flex items-baseline gap-2.5">
-                  <span className="text-3xl font-bold tabular-nums tracking-tight text-white">
-                    98.4%
-                  </span>
-                  <span className="text-xs text-zinc-400">chuyên cần đúng giờ</span>
-                </div>
-                {/* Mini animated bar visual */}
-                <div className="mt-4 flex h-12 items-end gap-2">
-                  {[58, 76, 68, 92, 84, 96, 88].map((h, i) => (
-                    <motion.div
-                      key={i}
-                      initial={reduce ? false : { height: 0 }}
-                      animate={{ height: `${h}%` }}
-                      transition={{ duration: 0.55, delay: 0.2 + i * 0.05, ease: [0.22, 1, 0.36, 1] }}
-                      className={`flex-1 rounded-t-md ${
-                        i === 5
-                          ? 'bg-gradient-to-t from-teal-600 to-teal-300'
-                          : 'bg-white/15'
-                      }`}
-                    />
-                  ))}
-                </div>
-              </motion.div>
-
-              {/* Card 2: Cute Kora AI Assistant Preview */}
-              <motion.div
-                initial={reduce ? false : { opacity: 0, y: 18 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.45, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="flex flex-col justify-between rounded-2xl border border-white/10 bg-white/[0.06] p-4 backdrop-blur-md sm:col-span-5"
-              >
-                <div className="flex items-center gap-2.5">
-                  <motion.img
-                    src="/logo.jpg"
-                    alt="Kora AI"
-                    animate={
-                      reduce
-                        ? undefined
-                        : { y: [0, -3, 0], rotate: [-2, 2, -2] }
-                    }
-                    transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut' }}
-                    className="h-10 w-10 rounded-xl object-cover ring-2 ring-teal-400/40"
-                  />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1 text-xs font-semibold text-white">
-                      <Sparkles className="h-3 w-3 text-amber-300" />
-                      Kora AI
-                    </div>
-                    <div className="text-[10.5px] text-teal-300">RAG + Thống kê</div>
-                  </div>
-                </div>
-                <div className="mt-3 rounded-xl bg-black/30 p-2.5 text-[11.5px] leading-relaxed text-zinc-200">
-                  “Phòng Kỹ thuật có <strong className="text-white">17 NV</strong> · Phép năm còn <strong className="text-teal-300">12 ngày</strong>.”
-                </div>
-              </motion.div>
-            </div>
-          </div>
-
-          {/* Bottom trust strip */}
-          <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-5 text-xs text-zinc-400">
-            <div className="flex flex-wrap items-center gap-4">
-              <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="h-3.5 w-3.5 text-teal-400" />
-                Phân quyền 4 cấp
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="h-3.5 w-3.5 text-teal-400" />
-                Bảo mật JWT
-              </span>
-            </div>
-            <span>© 2026 Kora People Operations</span>
-          </div>
-        </div>
-
-        {/* ================= Cột phải: Form đăng nhập sắc nét ================= */}
-        <div className="flex flex-col items-center justify-center bg-white px-6 py-10 sm:px-10 lg:col-span-5">
-          <motion.div
-            className="w-full max-w-[380px]"
-            initial={reduce ? false : { opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={reduce ? { duration: 0 } : { duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+        <main className="mx-auto flex w-full max-w-[384px] flex-1 flex-col justify-center py-10">
+          <motion.p
+            {...rise(0.05)}
+            className="text-[11.5px] font-semibold uppercase tracking-[0.12em] text-[#0D6E66]"
           >
-            {/* Mobile / Form header */}
-            <div className="mb-8">
-              <div className="mb-5 flex items-center gap-3">
-                <img
-                  src="/logo.jpg"
-                  alt="Kora"
-                  className="h-12 w-12 rounded-2xl object-cover shadow-lift ring-1 ring-zinc-200"
-                />
-                <div>
-                  <span className="block text-xs font-semibold uppercase tracking-wider text-teal-700">
-                    Kora Workspace
-                  </span>
-                  <h1 className="text-2xl font-bold tracking-[-0.025em] text-zinc-950">
-                    Chào mừng trở lại
-                  </h1>
-                </div>
-              </div>
-              <p className="text-sm leading-relaxed text-zinc-500">
-                Đăng nhập bằng tài khoản doanh nghiệp để tiếp tục quản trị nhân sự.
-              </p>
-            </div>
+            Cổng nhân sự nội bộ
+          </motion.p>
+          <motion.h1 {...rise(0.1)} className="mt-2 text-[30px] font-semibold leading-tight tracking-[-0.035em]">
+            Đăng nhập vào Kora
+          </motion.h1>
+          <motion.p {...rise(0.15)} className="mt-2 text-[14.5px] leading-relaxed text-[#5B5F5D]">
+            Sử dụng email công ty để tiếp tục.
+          </motion.p>
 
+          <AnimatePresence initial={false}>
             {formError && (
-              <Alert tone="error" className="mb-5">
-                {formError}
-              </Alert>
+              <motion.div
+                key="form-error"
+                initial={reduce ? false : { opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reduce ? undefined : { opacity: 0, y: -4 }}
+                transition={{ duration: 0.18, ease: EASE }}
+                className="mt-6"
+              >
+                <Alert tone="error">{formError}</Alert>
+              </motion.div>
             )}
+          </AnimatePresence>
 
-            <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <motion.div {...rise(0.2)} ref={formScope}>
+            <form onSubmit={handleSubmit} noValidate className="mt-7 space-y-5">
               <div>
-                <label htmlFor="login-email" className="ui-label">
+                <label htmlFor="login-email" className="mb-1.5 block text-[13px] font-medium text-[#2A2D2B]">
                   Email công ty
                 </label>
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-                  <input
-                    id="login-email"
-                    name="email"
-                    type="email"
-                    placeholder="ten@congty.vn"
-                    autoComplete="email"
-                    value={values.email}
-                    onChange={handleChange}
-                    aria-invalid={Boolean(fieldErrors.email)}
-                    aria-describedby={fieldErrors.email ? 'login-email-error' : undefined}
-                    disabled={submitting}
-                    className={`h-11 w-full rounded-xl border bg-zinc-50/70 pl-10 pr-3.5 text-sm text-zinc-950 placeholder:text-zinc-400 transition-all focus:bg-white focus:outline-none focus:ring-4 ${
-                      fieldErrors.email
-                        ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
-                        : 'border-zinc-200 hover:border-zinc-300 focus:border-zinc-900 focus:ring-zinc-900/10'
-                    }`}
-                  />
-                </div>
-                {fieldErrors.email && (
-                  <div
-                    id="login-email-error"
-                    className="mt-1.5 text-xs font-medium text-rose-600"
-                    role="alert"
-                  >
-                    {fieldErrors.email}
-                  </div>
-                )}
+                <input
+                  id="login-email"
+                  name="email"
+                  type="email"
+                  placeholder="ten@congty.vn"
+                  autoComplete="email"
+                  value={values.email}
+                  onChange={handleChange}
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  aria-describedby={fieldErrors.email ? 'login-email-error' : undefined}
+                  disabled={submitting}
+                  className={`${INPUT_BASE} px-3.5 ${fieldErrors.email ? INPUT_ERR : INPUT_OK}`}
+                />
+                <FieldError id="login-email-error" message={fieldErrors.email} reduce={reduce} />
               </div>
 
               <div>
-                <label htmlFor="login-password" className="ui-label">
-                  Mật khẩu
-                </label>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label htmlFor="login-password" className="text-[13px] font-medium text-[#2A2D2B]">
+                    Mật khẩu
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowForgot((v) => !v)}
+                    className="rounded text-[12.5px] font-medium text-[#0D6E66] hover:text-[#0A544E] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D6E66]/30"
+                  >
+                    Quên mật khẩu?
+                  </button>
+                </div>
                 <div className="relative">
-                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
                   <input
                     id="login-password"
                     name="password"
@@ -341,59 +283,88 @@ export default function LoginPage() {
                     aria-invalid={Boolean(fieldErrors.password)}
                     aria-describedby={fieldErrors.password ? 'login-password-error' : undefined}
                     disabled={submitting}
-                    className={`h-11 w-full rounded-xl border bg-zinc-50/70 pl-10 pr-11 text-sm text-zinc-950 placeholder:text-zinc-400 transition-all focus:bg-white focus:outline-none focus:ring-4 ${
-                      fieldErrors.password
-                        ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
-                        : 'border-zinc-200 hover:border-zinc-300 focus:border-zinc-900 focus:ring-zinc-900/10'
-                    }`}
+                    className={`${INPUT_BASE} pl-3.5 pr-11 ${fieldErrors.password ? INPUT_ERR : INPUT_OK}`}
                   />
                   <button
                     type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#8A8D8B] transition-colors hover:bg-[#F4F2EC] hover:text-[#171918]"
                     tabIndex={-1}
                     aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                   >
                     {showPassword ? <IconEyeOff size={17} /> : <IconEye size={17} />}
                   </button>
                 </div>
-                {fieldErrors.password && (
-                  <div
-                    id="login-password-error"
-                    className="mt-1.5 text-xs font-medium text-rose-600"
-                    role="alert"
-                  >
-                    {fieldErrors.password}
-                  </div>
-                )}
-              </div>
-
-              <div className="pt-2">
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  loading={submitting}
-                  className="h-11 w-full rounded-xl text-sm font-semibold"
-                >
-                  {submitting ? (
-                    'Đang đăng nhập…'
-                  ) : (
-                    <>
-                      <span>Đăng nhập vào Kora</span>
-                      <ArrowRight className="h-4 w-4" />
-                    </>
+                <FieldError id="login-password-error" message={fieldErrors.password} reduce={reduce} />
+                <AnimatePresence initial={false}>
+                  {showForgot && (
+                    <motion.p
+                      key="forgot"
+                      initial={reduce ? false : { opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={reduce ? undefined : { opacity: 0, height: 0 }}
+                      transition={{ duration: 0.2, ease: EASE }}
+                      className="overflow-hidden"
+                    >
+                      <span className="mt-2 block rounded-lg bg-[#F4F2EC] px-3 py-2 text-xs leading-relaxed text-[#4A4E4C]">
+                        Vì lý do bảo mật, mật khẩu chỉ được đặt lại bởi phòng Nhân sự (HR) hoặc quản trị viên hệ thống.
+                      </span>
+                    </motion.p>
                   )}
-                </Button>
+                </AnimatePresence>
               </div>
-            </form>
 
-            <div className="mt-8 border-t border-zinc-100 pt-5 text-center text-xs leading-relaxed text-zinc-500">
-              Chưa có tài khoản hoặc quên mật khẩu? Liên hệ phòng Nhân sự (HR) để được cấp quyền truy cập.
-            </div>
+              <label className="flex cursor-pointer select-none items-center gap-2.5 text-[13px] text-[#4A4E4C]">
+                <input
+                  type="checkbox"
+                  checked={rememberEmail}
+                  onChange={(e) => setRememberEmail(e.target.checked)}
+                  disabled={submitting}
+                  className="h-4 w-4 rounded border-[#DAD7CE] accent-[#0D6E66]"
+                />
+                Ghi nhớ email trên thiết bị này
+              </label>
+
+              <Button
+                type="submit"
+                variant="primary"
+                size="lg"
+                loading={submitting}
+                className="group h-11 w-full rounded-xl !bg-[#0D6E66] text-[14px] font-semibold !text-white shadow-[0_1px_2px_rgba(13,110,102,0.25),inset_0_1px_0_rgba(255,255,255,0.12)] hover:!bg-[#0A5A53]"
+              >
+                {submitting ? (
+                  'Đang xác thực…'
+                ) : (
+                  <>
+                    <span>Đăng nhập</span>
+                    <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1" />
+                  </>
+                )}
+              </Button>
+            </form>
           </motion.div>
-        </div>
-      </div>
+
+          <motion.div
+            {...rise(0.28)}
+            className="mt-8 flex items-start gap-3 rounded-xl border border-[#ECEAE3] bg-[#FAFAF7] px-4 py-3"
+          >
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#0D6E66]" />
+            <p className="text-xs leading-relaxed text-[#5B5F5D]">
+              Phiên đăng nhập được bảo vệ bằng JWT. Quyền truy cập dữ liệu được phân theo vai trò: Nhân viên, Quản lý, HR và Quản trị.
+            </p>
+          </motion.div>
+        </main>
+
+        <footer className="flex items-center justify-between gap-4 text-xs text-[#8A8D8B]">
+          <span>© 2026 Kora People Operations</span>
+          <span>Phiên bản Enterprise</span>
+        </footer>
+      </section>
+
+      {/* ================= Cột phải: xem trước sản phẩm ================= */}
+      <aside className="hidden h-screen p-3.5 lg:sticky lg:top-0 lg:col-span-7 lg:flex xl:p-4">
+        <LoginShowcase todayLabel={todayLabel} />
+      </aside>
     </div>
   );
 }

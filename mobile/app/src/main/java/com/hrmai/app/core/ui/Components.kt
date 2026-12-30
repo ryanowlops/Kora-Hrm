@@ -16,8 +16,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,52 +44,43 @@ import com.hrmai.app.core.ui.theme.InkDark
 import com.hrmai.app.core.ui.theme.InkMuted
 import com.hrmai.app.core.ui.theme.SurfaceSubtle
 
-/** Thẻ trắng hiện đại bo 20dp, viền mảnh Warm Stone + đổ bóng siêu nhẹ đồng bộ toàn app. */
+/** Thẻ trắng phẳng tối giản (tonal contrast trên nền Warm Stone #F5F5F0 + hairline ấm). */
 @Composable
 fun HrmCard(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(18.dp)
     Surface(
         modifier = modifier.border(1.dp, BorderGray, shape),
         shape = shape,
         color = Color.White,
-        shadowElevation = 1.dp,
+        shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
         Box(modifier = Modifier.padding(contentPadding)) { content() }
     }
 }
 
+/** Tiêu đề mục sentence-case gọn gàng — phân cấp bằng cỡ chữ, độ đậm và khoảng thở. */
 @Composable
 fun SectionHeader(title: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .width(3.5.dp)
-                    .height(15.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(BrandBlue),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = InkDark,
-            )
-        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = InkDark,
+        )
         if (actionLabel != null && onAction != null) {
             TextButton(
                 onClick = onAction,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             ) {
                 Text(
                     text = actionLabel,
@@ -107,7 +98,7 @@ fun LoadingState(modifier: Modifier = Modifier) {
         CircularProgressIndicator(
             color = BrandBlue,
             strokeWidth = 3.dp,
-            modifier = Modifier.size(32.dp),
+            modifier = Modifier.size(30.dp),
         )
     }
 }
@@ -117,9 +108,9 @@ fun ErrorState(message: String, onRetry: () -> Unit, modifier: Modifier = Modifi
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(DangerSoft)
-            .border(1.dp, DangerRed.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
+            .border(1.dp, DangerRed.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -127,11 +118,11 @@ fun ErrorState(message: String, onRetry: () -> Unit, modifier: Modifier = Modifi
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(DangerRed.copy(alpha = 0.12f)),
+                .background(DangerRed.copy(alpha = 0.10f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Filled.ErrorOutline,
+                Icons.Outlined.ErrorOutline,
                 contentDescription = null,
                 tint = DangerRed,
                 modifier = Modifier.size(22.dp),
@@ -152,7 +143,7 @@ fun ErrorState(message: String, onRetry: () -> Unit, modifier: Modifier = Modifi
                 containerColor = CharcoalPrimary,
                 contentColor = Color.White,
             ),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
         ) {
             Text("Thử lại", style = MaterialTheme.typography.labelLarge)
         }
@@ -164,8 +155,8 @@ fun EmptyState(message: String, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(SurfaceSubtle.copy(alpha = 0.7f))
+            .clip(RoundedCornerShape(16.dp))
+            .background(SurfaceSubtle.copy(alpha = 0.65f))
             .padding(horizontal = 20.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -178,7 +169,7 @@ fun EmptyState(message: String, modifier: Modifier = Modifier) {
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Filled.Inbox,
+                Icons.Outlined.Inbox,
                 contentDescription = null,
                 tint = InkMuted,
                 modifier = Modifier.size(20.dp),
@@ -194,19 +185,19 @@ fun EmptyState(message: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** Khối xương shimmer trong lúc tải dữ liệu (bo 20dp khớp HrmCard). */
+/** Khối xương shimmer tông đá ấm trong lúc tải dữ liệu. */
 @Composable
 fun SkeletonBlock(modifier: Modifier = Modifier, heightDp: Int = 84) {
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(heightDp.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(shimmerBrush()),
     )
 }
 
-/** Avatar tròn gradient tinh tế với viền sáng nhẹ, chữ cái đầu của họ tên. */
+/** Avatar tròn gradient tinh tế đồng bộ bảng màu Kora. */
 @Composable
 fun InitialAvatar(name: String?, sizeDp: Int = 40, modifier: Modifier = Modifier) {
     val initials = name?.trim()?.split(" ")
@@ -215,11 +206,11 @@ fun InitialAvatar(name: String?, sizeDp: Int = 40, modifier: Modifier = Modifier
         ?.map { it.first().uppercaseChar() }
         ?.joinToString("") ?: "?"
     val palette = listOf(
-        Color(0xFF0F766E) to Color(0xFF115E59),
-        Color(0xFF27272A) to Color(0xFF18181B),
-        Color(0xFFD97706) to Color(0xFFB45309),
+        Color(0xFF0D6E66) to Color(0xFF0A544E),
+        Color(0xFF232725) to Color(0xFF171918),
+        Color(0xFFB45309) to Color(0xFF92400E),
         Color(0xFF475569) to Color(0xFF334155),
-        Color(0xFF059669) to Color(0xFF047857),
+        Color(0xFF047857) to Color(0xFF065F46),
         Color(0xFFBE123C) to Color(0xFF9F1239),
     )
     val (c1, c2) = palette[(name?.hashCode()?.mod(palette.size) ?: 0).let { if (it < 0) -it else it }]
@@ -227,8 +218,7 @@ fun InitialAvatar(name: String?, sizeDp: Int = 40, modifier: Modifier = Modifier
         modifier = modifier
             .size(sizeDp.dp)
             .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(c1, c2)))
-            .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+            .background(Brush.linearGradient(listOf(c1, c2))),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -244,10 +234,9 @@ fun InitialAvatar(name: String?, sizeDp: Int = 40, modifier: Modifier = Modifier
 fun StatusChip(text: String, bg: Color, fg: Color) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(8.dp))
             .background(bg)
-            .border(1.dp, fg.copy(alpha = 0.14f), RoundedCornerShape(50))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -256,7 +245,7 @@ fun StatusChip(text: String, bg: Color, fg: Color) {
                 .clip(CircleShape)
                 .background(fg),
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(5.dp))
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,

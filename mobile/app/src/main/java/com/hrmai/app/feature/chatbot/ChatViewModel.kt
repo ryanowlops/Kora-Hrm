@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,7 +38,179 @@ class ChatViewModel(
     private fun nextId(prefix: String): String = "$prefix-${System.currentTimeMillis()}-${seq++}"
 
     init {
+        loadModels()
+        loadMemories()
         loadHistory()
+    }
+
+    /* ---------------------------- Bộ nhớ dài hạn ---------------------------- */
+
+    fun loadMemories() {
+        viewModelScope.launch {
+            runCatching {
+                val raw = api.memories().string()
+                val arr = JSONObject(raw).optJSONArray("data") ?: JSONArray()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val content = o.optString("content").takeIf { it.isNotBlank() } ?: continue
+                        add(
+                            AgentMemoryItem(
+                                id = o.optInt("id"),
+                                category = o.optString("category").ifBlank { "preference" },
+                                content = content,
+                                source = o.optString("source").ifBlank { "auto" },
+                            ),
+                        )
+                    }
+                }
+            }.onSuccess { list ->
+                _state.update { it.copy(memories = list) }
+            }
+        }
+    }
+
+    fun addMemory(rawContent: String) {
+        val content = rawContent.trim()
+        if (content.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                val body = JSONObject()
+                    .put("content", content)
+                    .put("category", "preference")
+                    .toString()
+                    .toRequestBody(JSON_MEDIA_TYPE)
+                api.addMemory(body).string()
+            }.onSuccess {
+                loadMemories()
+            }.onFailure { e ->
+                _state.update { it.copy(noticeMessage = e.toApiException().message) }
+            }
+        }
+    }
+
+    fun deleteMemory(id: Int) {
+        viewModelScope.launch {
+            runCatching {
+                api.deleteMemory(id).string()
+            }.onSuccess {
+                _state.update { s -> s.copy(memories = s.memories.filterNot { it.id == id }) }
+            }
+        }
+    }
+
+    fun clearMemories() {
+        viewModelScope.launch {
+            runCatching {
+                api.clearMemories().string()
+            }.onSuccess {
+                _state.update { it.copy(memories = emptyList()) }
+            }
+        }
+    }
+
+    /* ------------------------------- Mô hình AI ---------------------------- */
+
+    fun loadModels() {
+        viewModelScope.launch {
+            runCatching {
+                val raw = api.models().string()
+                val root = JSONObject(raw)
+                val configured = root.optString("configuredModel")
+                val arr = root.optJSONArray("models") ?: JSONArray()
+                val list = mutableListOf<ChatModelOption>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    list.add(
+                        ChatModelOption(
+                            id = id,
+                            label = o.optString("label").ifBlank { id },
+                            subtitle = o.optString("subtitle"),
+                            tier = o.optString("tier").ifBlank { "default" },
+                            provider = o.optString("provider"),
+                        ),
+                    )
+                }
+                Triple(configured, root.optString("defaultModel").ifBlank { "auto" }, list)
+            }.onSuccess { (configured, defId, list) ->
+                if (list.isNotEmpty()) {
+                    _state.update { s ->
+                        val keep = list.any { it.id == s.selectedModelId }
+                        s.copy(
+                            models = list,
+                            configuredModel = configured,
+                            selectedModelId = if (keep) s.selectedModelId else defId,
+                        )
+                    }
+                }
+            }.onFailure {
+                _state.update { s ->
+                    if (s.models.isEmpty()) {
+                        s.copy(
+                            models = listOf(
+                                ChatModelOption("auto", "Auto (Thông minh)", "Tự chọn Fast-Path hoặc LLM mặc định", "auto", "kora"),
+                                ChatModelOption("fast_path", "Fast-Path (0 LLM)", "Tức thì · Chỉ truy vấn DB & trích xuất nội bộ", "fast", "kora"),
+                            ),
+                        )
+                    } else {
+                        s
+                    }
+                }
+            }
+        }
+    }
+
+    fun selectModel(modelId: String) {
+        _state.update { it.copy(selectedModelId = modelId) }
+    }
+
+    fun selectEffort(effort: String) {
+        val clean = if (effort in listOf("low", "medium", "high")) effort else "medium"
+        _state.update { it.copy(selectedEffort = clean) }
+    }
+
+    fun attachFile(file: AttachedFile) {
+        _state.update { it.copy(attachedFile = file, noticeMessage = null) }
+    }
+
+    fun clearAttachment() {
+        _state.update { it.copy(attachedFile = null) }
+    }
+
+    fun clearNotice() {
+        _state.update { it.copy(noticeMessage = null) }
+    }
+
+    fun uploadToKb(file: AttachedFile) {
+        if (_state.value.kbUploading) return
+        _state.update { it.copy(kbUploading = true, noticeMessage = null) }
+        viewModelScope.launch {
+            runCatching {
+                val part = MultipartBody.Part.createFormData(
+                    "file",
+                    file.name,
+                    file.bytes.toRequestBody(file.mimeType.toMediaTypeOrNull()),
+                )
+                val title = file.name.substringBeforeLast('.')
+                    .toRequestBody("text/plain; charset=utf-8".toMediaType())
+                api.uploadKbDocument(part, title).string()
+            }.onSuccess {
+                _state.update {
+                    it.copy(
+                        kbUploading = false,
+                        noticeMessage = "Đã nạp \"${file.name}\" vào Kho tri thức (KB).",
+                    )
+                }
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(
+                        kbUploading = false,
+                        noticeMessage = "Nạp KB thất bại: ${e.toApiException().message}",
+                    )
+                }
+            }
+        }
     }
 
     /* ------------------------------- Lịch sử ------------------------------- */
@@ -87,6 +261,8 @@ class ChatViewModel(
             )
             val action = parseAction(log.optJSONObject("action"))
             val widget = parseWidget(log.optJSONObject("widget"))
+            val agentMeta = log.optJSONObject("agent_meta") ?: log.optJSONObject("agentMeta")
+            val modelUsed = agentMeta?.optString("modelUsed")?.takeIf { it.isNotBlank() }
             out.add(
                 ChatMessage(
                     id = "h-$id-a",
@@ -94,6 +270,7 @@ class ChatViewModel(
                     text = log.optString("answer"),
                     sources = parseSources(log.optJSONArray("sources")),
                     mode = log.optString("mode").takeIf { it.isNotBlank() },
+                    modelUsed = modelUsed,
                     widget = widget,
                     action = action,
                     actionStatus = if (action != null) ActionStatus.HISTORY else null,
@@ -108,22 +285,45 @@ class ChatViewModel(
     /* -------------------------------- Gửi hỏi ------------------------------ */
 
     fun send(rawQuestion: String) {
-        val question = rawQuestion.trim()
+        val file = _state.value.attachedFile
+        val trimmed = rawQuestion.trim()
+        val question = trimmed.ifEmpty {
+            if (file != null) "Tóm tắt và phân tích nội dung chính của tài liệu đính kèm." else ""
+        }
         if (question.isEmpty() || _state.value.sending) return
+        val selectedModel = _state.value.selectedModelId
+        val selectedEffort = _state.value.selectedEffort
         val now = Instant.now().toString()
-        val userMsg = ChatMessage(id = nextId("u"), fromUser = true, text = question, createdAt = now)
+        val displayQuestion = if (file != null) "[Đính kèm: ${file.name}]\n$question" else question
+        val userMsg = ChatMessage(id = nextId("u"), fromUser = true, text = displayQuestion, createdAt = now)
         val typingId = nextId("t")
         _state.update {
             it.copy(
                 messages = it.messages + userMsg +
                     ChatMessage(id = typingId, fromUser = false, isTyping = true, createdAt = now),
                 sending = true,
+                attachedFile = null,
                 lastFailedQuestion = null,
             )
         }
         viewModelScope.launch {
             runCatching {
-                val raw = api.ask(AskRequest(question)).string()
+                val raw = if (file != null) {
+                    val textPlain = "text/plain; charset=utf-8".toMediaType()
+                    val filePart = MultipartBody.Part.createFormData(
+                        "file",
+                        file.name,
+                        file.bytes.toRequestBody(file.mimeType.toMediaTypeOrNull()),
+                    )
+                    api.askMultipart(
+                        question = question.toRequestBody(textPlain),
+                        model = selectedModel.toRequestBody(textPlain),
+                        effort = selectedEffort.toRequestBody(textPlain),
+                        file = filePart,
+                    ).string()
+                } else {
+                    api.ask(AskRequest(question = question, model = selectedModel, effort = selectedEffort)).string()
+                }
                 parseAsk(raw)
             }.onSuccess { parsed ->
                 _state.update { s ->
@@ -139,6 +339,7 @@ class ChatViewModel(
                                     sources = parsed.sources,
                                     mode = parsed.mode,
                                     retrievalMode = parsed.retrievalMode,
+                                    modelUsed = parsed.modelUsed,
                                     widget = parsed.widget,
                                     action = parsed.action,
                                     actionStatus = if (parsed.action != null) {
@@ -154,6 +355,7 @@ class ChatViewModel(
                         sending = false,
                     )
                 }
+                loadMemories()
             }.onFailure { e ->
                 val message = e.toApiException().message
                 _state.update { s ->
@@ -187,6 +389,7 @@ class ChatViewModel(
         val sources: List<ChatSource>,
         val mode: String?,
         val retrievalMode: String?,
+        val modelUsed: String?,
         val widget: ChatWidget?,
         val action: ChatAction?,
     )
@@ -202,11 +405,15 @@ class ChatViewModel(
             retrievalMode = retrievalMode ?: mode
             mode = "rag"
         }
+        val agentMeta = payload.optJSONObject("agent_meta") ?: payload.optJSONObject("agentMeta")
+        val modelUsed = payload.optString("model_used").takeIf { it.isNotBlank() }
+            ?: agentMeta?.optString("modelUsed")?.takeIf { it.isNotBlank() }
         return AskResult(
             answer = payload.optString("answer"),
             sources = parseSources(payload.optJSONArray("sources")),
             mode = mode,
             retrievalMode = retrievalMode,
+            modelUsed = modelUsed,
             widget = parseWidget(payload.optJSONObject("widget")),
             action = parseAction(payload.optJSONObject("action")),
         )

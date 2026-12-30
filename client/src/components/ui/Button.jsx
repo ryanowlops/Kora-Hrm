@@ -6,17 +6,17 @@ import { motion, useReducedMotion } from 'motion/react';
 // size: sm | md | lg — chiều cao 36–40px, rounded-lg, chữ 14px medium.
 const VARIANTS = {
   primary:
-    'bg-zinc-900 text-white shadow-card hover:bg-zinc-800 active:bg-zinc-950 focus-visible:ring-zinc-900/20',
+    'bg-zinc-900 text-white shadow-card hover:bg-zinc-800 active:bg-zinc-950 focus-visible:ring-zinc-900/20 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200 dark:active:bg-white dark:focus-visible:ring-zinc-100/25',
   accent:
-    'bg-teal-700 text-white shadow-card hover:bg-teal-800 active:bg-teal-900 focus-visible:ring-teal-700/25',
+    'bg-teal-700 text-white shadow-card hover:bg-teal-800 active:bg-teal-900 focus-visible:ring-teal-700/25 dark:bg-teal-600 dark:hover:bg-teal-500 dark:active:bg-teal-700',
   secondary:
-    'bg-white text-zinc-700 border border-zinc-200/90 shadow-card hover:bg-zinc-50 hover:border-zinc-300 active:bg-zinc-100 focus-visible:ring-zinc-900/15',
+    'bg-[var(--bg-surface)] text-[color:var(--text-primary)] border border-[color:var(--border-subtle)] shadow-card hover:bg-[var(--bg-hover)] hover:border-[color:var(--border-strong)] focus-visible:ring-teal-600/20',
   ghost:
-    'bg-transparent text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 active:bg-zinc-200/60 focus-visible:ring-zinc-900/15',
+    'bg-transparent text-[color:var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[color:var(--text-primary)] focus-visible:ring-teal-600/20',
   danger:
-    'bg-red-600 text-white shadow-card hover:bg-red-700 active:bg-red-800 focus-visible:ring-red-600/25',
+    'bg-red-600 text-white shadow-card hover:bg-red-700 active:bg-red-800 focus-visible:ring-red-600/25 dark:bg-red-600 dark:hover:bg-red-500',
   dark:
-    'bg-zinc-950 text-white shadow-card hover:bg-zinc-800 active:bg-black focus-visible:ring-zinc-500/30',
+    'bg-zinc-950 text-white shadow-card hover:bg-zinc-800 active:bg-black focus-visible:ring-zinc-500/30 dark:bg-zinc-800 dark:hover:bg-zinc-700',
 };
 
 const SIZES = {

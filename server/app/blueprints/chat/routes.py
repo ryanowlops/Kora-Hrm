@@ -19,14 +19,25 @@
 Mọi vai trò đã đăng nhập đều dùng được (A2); mỗi người chỉ xem được
 lịch sử của mình. Giới hạn độ dài câu hỏi ngay ở route để chặn lạm dụng.
 """
+import os
+
 from flask import Response, jsonify, request
 
+from app import ai_service
 from app.blueprints.auth.guards import load_current_user, require_permission, require_roles
 from app.blueprints.chat import bp, exports, services
 from app.errors import ApiError
 from app.extensions import limiter, user_or_ip_key
 
 MAX_QUESTION_CHARS = 2000
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+
+
+@bp.get("/models")
+@require_permission("ai.chat")
+def list_models():
+    """Danh sách mô hình AI & chế độ chạy khả dụng cho khung chat Kora AI."""
+    return jsonify(ai_service.get_available_chat_models())
 
 
 @bp.post("/ask")
@@ -34,8 +45,56 @@ MAX_QUESTION_CHARS = 2000
 @require_permission("ai.chat")
 def ask():
     user = load_current_user()
-    payload = request.get_json(silent=True) or {}
-    question = (payload.get("question") or "").strip()
+    attachment = None
+    content_type = (request.content_type or "").lower()
+    if content_type.startswith("multipart/form-data"):
+        question = (request.form.get("question") or "").strip()
+        model = (request.form.get("model") or "").strip() or None
+        effort = (request.form.get("effort") or "medium").strip().lower() or "medium"
+        file_obj = request.files.get("file")
+        if file_obj and (file_obj.filename or "").strip():
+            ext = os.path.splitext(file_obj.filename)[1].lower()
+            if ext not in services.ALLOWED_ATTACHMENT_EXTS:
+                raise ApiError(
+                    400,
+                    "VALIDATION_ERROR",
+                    "Định dạng tệp chưa hỗ trợ. Chấp nhận: PDF, DOCX, XLSX, DOC, XLS, CSV, TXT.",
+                    [{"field": "file", "message": f"Định dạng {ext or 'không rõ'} không được hỗ trợ."}],
+                )
+            file_obj.stream.seek(0, os.SEEK_END)
+            size_bytes = file_obj.stream.tell()
+            file_obj.stream.seek(0)
+            if size_bytes > MAX_ATTACHMENT_BYTES:
+                raise ApiError(
+                    400,
+                    "VALIDATION_ERROR",
+                    "Tệp đính kèm quá lớn (tối đa 10MB).",
+                    [{"field": "file", "message": "Vượt quá dung lượng 10MB."}],
+                )
+            try:
+                attachment = services.extract_attachment_text(file_obj)
+            except Exception as exc:
+                raise ApiError(
+                    400,
+                    "VALIDATION_ERROR",
+                    f"Không đọc được nội dung tệp đính kèm: {exc}",
+                    [{"field": "file", "message": "Tệp bị lỗi hoặc được bảo vệ bằng mật khẩu."}],
+                ) from exc
+            if not attachment.get("text"):
+                raise ApiError(
+                    400,
+                    "VALIDATION_ERROR",
+                    "Không trích xuất được văn bản từ tệp đính kèm (có thể là bản scan ảnh).",
+                    [{"field": "file", "message": "Tệp không có nội dung văn bản."}],
+                )
+            if not question:
+                question = "Tóm tắt và phân tích nội dung chính của tài liệu đính kèm."
+    else:
+        payload = request.get_json(silent=True) or {}
+        question = (payload.get("question") or "").strip()
+        model = (payload.get("model") or "").strip() or None
+        effort = (payload.get("effort") or "medium").strip().lower() or "medium"
+
     if not question:
         raise ApiError(400, "VALIDATION_ERROR", "Vui lòng nhập câu hỏi.",
                        [{"field": "question", "message": "Câu hỏi không được để trống."}])
@@ -43,7 +102,9 @@ def ask():
         raise ApiError(400, "VALIDATION_ERROR",
                        f"Câu hỏi quá dài (tối đa {MAX_QUESTION_CHARS} ký tự).",
                        [{"field": "question", "message": "Câu hỏi vượt quá độ dài cho phép."}])
-    return jsonify(services.ask_question(user=user, question=question))
+    return jsonify(services.ask_question(
+        user=user, question=question, model_override=model, effort=effort, attachment=attachment,
+    ))
 
 
 @bp.post("/actions/execute")
@@ -187,3 +248,51 @@ def proactive_pulse():
         "notifications": notifications,
         "nudges": nudges,
     })
+
+
+@bp.get("/memories")
+@require_permission("ai.chat")
+def list_memories():
+    """Lấy danh sách bộ nhớ dài hạn của chính người dùng đang đăng nhập."""
+    from app.blueprints.chat import memory as chat_memory
+
+    user = load_current_user()
+    items = chat_memory.list_memories(user.id)
+    return jsonify({"data": items, "total": len(items)})
+
+
+@bp.post("/memories")
+@require_permission("ai.chat")
+def create_memory():
+    """Thêm 1 ghi nhớ dài hạn cho người dùng hiện tại."""
+    from app.blueprints.chat import memory as chat_memory
+
+    user = load_current_user()
+    payload = request.get_json(silent=True) or {}
+    content = (payload.get("content") or "").strip()
+    category = (payload.get("category") or "preference").strip()
+    item = chat_memory.add_memory(user.id, content=content, category=category, source="manual", importance=8)
+    return jsonify(item), 201
+
+
+@bp.delete("/memories/<int:memory_id>")
+@require_permission("ai.chat")
+def remove_memory(memory_id: int):
+    """Xoá 1 ghi nhớ dài hạn thuộc sở hữu của người dùng hiện tại."""
+    from app.blueprints.chat import memory as chat_memory
+
+    user = load_current_user()
+    if not chat_memory.delete_memory(user.id, memory_id):
+        raise ApiError(404, "NOT_FOUND", "Không tìm thấy ghi nhớ.")
+    return jsonify({"deleted": True})
+
+
+@bp.delete("/memories")
+@require_permission("ai.chat")
+def clear_all_memories():
+    """Xoá toàn bộ bộ nhớ dài hạn của người dùng hiện tại."""
+    from app.blueprints.chat import memory as chat_memory
+
+    user = load_current_user()
+    deleted_count = chat_memory.clear_memories(user.id)
+    return jsonify({"deletedCount": deleted_count})

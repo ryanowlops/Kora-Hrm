@@ -5,6 +5,7 @@
  * v4: KHÔNG gradient, KHÔNG shadow nổi — thẻ chỉ border gray-200 + shadow-card siêu nhẹ.
  */
 export default {
+  darkMode: 'class',
   content: ['./index.html', './src/**/*.{js,jsx}'],
   theme: {
     extend: {
@@ -34,8 +35,10 @@ export default {
           50: '#F0FDFA', 100: '#CCFBF1', 300: '#5EEAD4', 400: '#2DD4BF',
           500: '#14B8A6', 600: '#0F766E', 700: '#115E59',
         },
-        // Nền ứng dụng — Warm Stone
-        canvas: '#F7F7F5',
+        // Semantic tokens mapped to CSS variables (Light + Dark)
+        canvas: 'var(--bg-canvas)',
+        surface: 'var(--bg-surface)',
+        subtle: 'var(--bg-subtle)',
       },
       fontFamily: {
         sans: ['"Inter Variable"', 'Inter', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'sans-serif'],
@@ -79,10 +82,10 @@ export default {
         },
       },
       animation: {
-        'fade-up': 'fade-up .45s cubic-bezier(.21,.9,.35,1) both',
-        'fade-in': 'fade-in .3s ease both',
-        'scale-in': 'scale-in .28s cubic-bezier(.21,.9,.35,1) both',
-        'slide-in': 'slide-in .35s cubic-bezier(.21,.9,.35,1) both',
+        'fade-up': 'fade-up .18s cubic-bezier(.22,1,.36,1) both',
+        'fade-in': 'fade-in .16s ease both',
+        'scale-in': 'scale-in .18s cubic-bezier(.22,1,.36,1) both',
+        'slide-in': 'slide-in .2s cubic-bezier(.22,1,.36,1) both',
         shimmer: 'shimmer 1.4s linear infinite',
         'pulse-soft': 'pulse-soft 1.6s ease-in-out infinite',
       },

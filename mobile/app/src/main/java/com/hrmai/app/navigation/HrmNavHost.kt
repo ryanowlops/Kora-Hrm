@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -20,6 +21,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +58,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.DynamicFeed
+import androidx.compose.material.icons.outlined.DynamicFeed
+import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.ExitToApp
@@ -107,13 +114,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import com.hrmai.app.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -131,6 +146,7 @@ import com.hrmai.app.core.ui.EmptyState
 import com.hrmai.app.core.ui.HrmCard
 import com.hrmai.app.core.ui.InitialAvatar
 import com.hrmai.app.core.ui.KoraMascotAvatar
+import com.hrmai.app.core.ui.KoraMotion
 import com.hrmai.app.core.ui.LoadingState
 import com.hrmai.app.core.ui.pressable
 import com.hrmai.app.core.ui.theme.BorderGray
@@ -242,7 +258,12 @@ object Routes {
     const val DISCIPLINARY = "disciplinary"
 }
 
-private data class Tab(val route: String, val label: String, val icon: ImageVector)
+private data class Tab(
+    val route: String,
+    val label: String,
+    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+)
 
 /** Ma trận quyền mobile — mirror bản web (router.jsx guardedPage + AppLayout NAV_ITEMS).
  *  Màn hình không thuộc về role/hồ sơ thì ẨN HẲN: điều hướng về Trang chủ,
@@ -272,11 +293,11 @@ private fun isRouteAllowed(route: String, role: String?, hasEmployee: Boolean): 
 }
 
 private val TABS = listOf(
-    Tab(Routes.HOME, "Trang chủ", Icons.Filled.Home),
-    Tab(Routes.ATTENDANCE, "Chấm công", Icons.Filled.Fingerprint),
-    Tab(Routes.CHATBOT, "Kora AI", Icons.Filled.SmartToy),
-    Tab(Routes.FEED, "Bảng tin", Icons.Filled.DynamicFeed),
-    Tab(Routes.MORE, "Thêm", Icons.Filled.GridView),
+    Tab(Routes.HOME, "Trang chủ", Icons.Outlined.Home, Icons.Filled.Home),
+    Tab(Routes.ATTENDANCE, "Chấm công", Icons.Outlined.Fingerprint, Icons.Filled.Fingerprint),
+    Tab(Routes.CHATBOT, "Kora AI", Icons.Outlined.SmartToy, Icons.Filled.SmartToy),
+    Tab(Routes.FEED, "Bảng tin", Icons.Outlined.DynamicFeed, Icons.Filled.DynamicFeed),
+    Tab(Routes.MORE, "Thêm", Icons.Outlined.GridView, Icons.Filled.GridView),
 )
 
 private val DETAIL_TITLES = mapOf(
@@ -327,10 +348,10 @@ private enum class AppStage { SPLASH, LOGIN, MAIN }
 fun HrmNavHost(container: AppContainer) {
     val session by container.sessionStore.sessionFlow.collectAsState()
     val sessionKnown by container.sessionStore.sessionKnown.collectAsState()
-    // Giữ màn mở app tối thiểu 900ms để hiệu ứng thương hiệu Kora chạy trọn vẹn, không bị chớp.
+    // Giữ màn mở app tối thiểu 1050ms để nhịp thương hiệu Kora chạy trọn vẹn, không bị chớp.
     var introDone by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        delay(900L)
+        delay(1050L)
         introDone = true
     }
     val stage = when {
@@ -341,9 +362,9 @@ fun HrmNavHost(container: AppContainer) {
     AnimatedContent(
         targetState = stage,
         transitionSpec = {
-            (fadeIn(tween(380, easing = FastOutSlowInEasing)) +
-                scaleIn(tween(380, easing = FastOutSlowInEasing), initialScale = 0.97f)) togetherWith
-                (fadeOut(tween(260)) + scaleOut(tween(260), targetScale = 1.03f))
+            (fadeIn(tween(340, easing = FastOutSlowInEasing)) +
+                scaleIn(tween(340, easing = FastOutSlowInEasing), initialScale = 0.985f)) togetherWith
+                fadeOut(tween(240))
         },
         label = "appStage",
     ) { target ->
@@ -355,83 +376,161 @@ fun HrmNavHost(container: AppContainer) {
     }
 }
 
-/** Màn mở app Kora: nền Charcoal sang trọng, quầng sáng Deep Teal thở chậm, mascot bật spring. */
+/** Màn mở app Kora: phong cách Warm Ivory Editorial, huy hiệu sứ và đường kẻ kiến trúc mảnh. */
 @Composable
 private fun SessionSplash() {
-    val mascotProgress = remember { Animatable(0f) }
+    val frameProgress = remember { Animatable(0f) }
+    val medallionProgress = remember { Animatable(0f) }
     val textProgress = remember { Animatable(0f) }
+    val ruleProgress = remember { Animatable(0f) }
+    val sheenProgress = remember { Animatable(0f) }
     val barProgress = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
-        mascotProgress.animateTo(
+        frameProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(620, easing = FastOutSlowInEasing),
+        )
+    }
+    LaunchedEffect(Unit) {
+        medallionProgress.animateTo(
             targetValue = 1f,
             animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
+                dampingRatio = 0.82f,
                 stiffness = Spring.StiffnessMediumLow,
             ),
         )
     }
     LaunchedEffect(Unit) {
-        delay(170L)
+        delay(160L)
         textProgress.animateTo(
             targetValue = 1f,
             animationSpec = tween(420, easing = FastOutSlowInEasing),
         )
     }
     LaunchedEffect(Unit) {
-        delay(280L)
+        delay(240L)
+        ruleProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(400, easing = FastOutSlowInEasing),
+        )
+    }
+    LaunchedEffect(Unit) {
+        delay(340L)
+        sheenProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(560, easing = FastOutSlowInEasing),
+        )
+    }
+    LaunchedEffect(Unit) {
+        delay(260L)
         barProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(550, easing = FastOutSlowInEasing),
+            animationSpec = tween(650, easing = FastOutSlowInEasing),
         )
     }
 
-    val infinite = rememberInfiniteTransition(label = "splashGlow")
-    val glowPulse by infinite.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.12f,
-        animationSpec = infiniteRepeatable(
-            tween(durationMillis = 2200, easing = FastOutSlowInEasing),
-            RepeatMode.Reverse,
-        ),
-        label = "glowPulse",
-    )
-
     Box(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF141417)),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFFF8F7F2), Color(0xFFEFECE3)),
+                ),
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        // Quầng sáng Deep Forest Teal lan tỏa mềm sau mascot
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val radius = size.minDimension * 0.52f * glowPulse
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        BrandBlue.copy(alpha = 0.34f),
-                        BrandBlue.copy(alpha = 0.08f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.5f, size.height * 0.44f),
-                    radius = radius,
-                ),
-                center = Offset(size.width * 0.5f, size.height * 0.44f),
-                radius = radius,
-            )
-        }
-
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(horizontal = 32.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 32.dp)
+                .graphicsLayer { translationY = -20.dp.toPx() },
         ) {
-            Box(
-                modifier = Modifier.graphicsLayer {
-                    val p = mascotProgress.value
-                    scaleX = 0.72f + 0.28f * p
-                    scaleY = 0.72f + 0.28f * p
-                    alpha = p.coerceIn(0f, 1f)
-                },
-            ) {
-                KoraMascotAvatar(sizeDp = 104, thinking = true)
+            // Neo vòng tròn kiến trúc trực tiếp vào tâm huy hiệu sứ để luôn đồng tâm mọi tỷ lệ màn hình
+            Box(contentAlignment = Alignment.Center) {
+                Canvas(modifier = Modifier.size(112.dp)) {
+                    val f = frameProgress.value
+                    val strokePx = 1.dp.toPx()
+                    val lineColor = Color(0xFFD9D5C9)
+
+                    drawCircle(
+                        color = lineColor.copy(alpha = 0.62f * f),
+                        radius = 84.dp.toPx(),
+                        center = center,
+                        style = Stroke(width = strokePx),
+                    )
+                    drawCircle(
+                        color = lineColor.copy(alpha = 0.34f * f),
+                        radius = 126.dp.toPx(),
+                        center = center,
+                        style = Stroke(width = strokePx),
+                    )
+
+                    val halfSpan = 165.dp.toPx() * f
+                    drawLine(
+                        color = lineColor.copy(alpha = 0.45f * f),
+                        start = Offset(center.x - halfSpan, center.y),
+                        end = Offset(center.x + halfSpan, center.y),
+                        strokeWidth = strokePx,
+                    )
+                }
+
+                // Huy hiệu sứ Kora viền ấm 1dp + ánh lướt chéo 1 nhịp
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            val p = medallionProgress.value
+                            scaleX = 0.88f + 0.12f * p
+                            scaleY = 0.88f + 0.12f * p
+                            translationY = (1f - p) * 18f
+                            alpha = p.coerceIn(0f, 1f)
+                        }
+                        .size(112.dp)
+                        .shadow(
+                            elevation = 10.dp,
+                            shape = CircleShape,
+                            ambientColor = Color(0x1A171918),
+                            spotColor = Color(0x1A171918),
+                        )
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .border(1.dp, Color(0xFFE2DDD0), CircleShape)
+                        .padding(6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.kora_logo),
+                        contentDescription = "Kora",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .border(1.dp, Color(0xFFC83E32).copy(alpha = 0.22f), CircleShape),
+                    )
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape),
+                    ) {
+                        val s = sheenProgress.value
+                        if (s in 0.01f..0.99f) {
+                            val x = size.width * (-0.5f + 2.0f * s)
+                            val band = size.width * 0.42f
+                            drawRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.White.copy(alpha = 0.26f),
+                                        Color.Transparent,
+                                    ),
+                                    start = Offset(x - band, 0f),
+                                    end = Offset(x + band, size.height),
+                                ),
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(22.dp))
@@ -441,57 +540,64 @@ private fun SessionSplash() {
                 modifier = Modifier.graphicsLayer {
                     val p = textProgress.value
                     alpha = p
-                    translationY = (1f - p) * 20f
+                    translationY = (1f - p) * 14f
                 },
             ) {
                 Text(
                     text = "Kora",
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.8).sp,
-                    color = Color.White,
+                    fontSize = 38.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-1.2).sp,
+                    color = InkDark,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .width((28f * ruleProgress.value).dp)
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(BrandBlue),
+                )
+                Spacer(Modifier.height(10.dp))
                 Text(
                     text = "PEOPLE OPERATIONS",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 2.6.sp,
-                    color = Color(0xFF5EEAD4),
+                    letterSpacing = 3.2.sp,
+                    color = InkMuted,
                 )
             }
 
             Spacer(Modifier.height(28.dp))
 
-            // Thanh tải mỏng mượt tông Teal trên nền tối
+            // Đường nạp mực siêu mảnh
             Box(
                 modifier = Modifier
-                    .width(128.dp)
-                    .height(3.dp)
+                    .width(56.dp)
+                    .height(2.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.12f)),
+                    .background(InkDark.copy(alpha = 0.10f)),
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(barProgress.value.coerceAtLeast(0.08f))
-                        .height(3.dp)
+                        .fillMaxWidth(barProgress.value.coerceIn(0f, 1f))
+                        .height(2.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(BrandBlue, Color(0xFF2DD4BF)),
-                            ),
-                        ),
+                        .background(InkDark.copy(alpha = 0.72f)),
                 )
             }
         }
 
         Text(
-            text = "Kora Workspace · AI-Powered HRM",
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.38f),
+            text = "Kora Workspace",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 1.2.sp,
+            color = Color(0xFF8B887E),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 36.dp),
+                .navigationBarsPadding()
+                .padding(bottom = 28.dp),
         )
     }
 }
@@ -588,40 +694,63 @@ private fun MainShell(container: AppContainer) {
                     shadowElevation = 8.dp,
                     tonalElevation = 0.dp,
                 ) {
+                    // Pill trượt spring đa sắc bằng drawBehind (phase deferral: 0 recomposition theo từng frame)
+                    val selectedIndex = TABS.indexOfFirst { tab ->
+                        backStack?.destination?.hierarchy?.any { it.route == tab.route } == true
+                    }.coerceAtLeast(0)
+                    val tabPillColors = listOf(
+                        Color(0xFFCCFBF1) to Color(0xFF0D9488), // Trang chủ: Emerald Teal
+                        Color(0xFFE0F2FE) to Color(0xFF0284C7), // Chấm công: Sky Blue
+                        CharcoalPrimary to Color.White,          // Kora AI: Charcoal
+                        Color(0xFFFEF3C7) to Color(0xFFD97706), // Bảng tin: Warm Amber
+                        Color(0xFFEDE9FE) to Color(0xFF7C3AED), // Thêm: Vivid Violet
+                    )
+                    val indicatorSlot = animateFloatAsState(
+                        targetValue = selectedIndex.toFloat(),
+                        animationSpec = KoraMotion.expressiveSpring(),
+                        label = "dockIndicatorSlot",
+                    )
+                    val indicatorColor = animateColorAsState(
+                        targetValue = tabPillColors[selectedIndex % tabPillColors.size].first,
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        label = "dockIndicatorColor",
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                            .drawBehind {
+                                val slotWidth = size.width / TABS.size
+                                val left = indicatorSlot.value * slotWidth
+                                val r = 20.dp.toPx()
+                                drawRoundRect(
+                                    color = indicatorColor.value,
+                                    topLeft = Offset(left, 0f),
+                                    size = Size(slotWidth, size.height),
+                                    cornerRadius = CornerRadius(r, r),
+                                )
+                            },
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TABS.forEach { tab ->
+                        TABS.forEachIndexed { tabIdx, tab ->
                             val selected = backStack?.destination?.hierarchy?.any { it.route == tab.route } == true
                             val isKora = tab.route == Routes.CHATBOT
-                            val iconScale by animateFloatAsState(
+                            val iconScale = animateFloatAsState(
                                 targetValue = if (selected) 1.12f else 1f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMedium,
-                                ),
+                                animationSpec = KoraMotion.expressiveSpring(),
                                 label = "navIconScale",
                             )
-                            val pillBg = when {
-                                selected && isKora -> CharcoalPrimary
-                                selected -> BrandBlueSoft
-                                else -> Color.Transparent
-                            }
-                            val fg = when {
-                                selected && isKora -> Color.White
-                                selected -> BrandBlue
-                                else -> InkMuted
-                            }
+                            val fg by animateColorAsState(
+                                targetValue = if (selected) tabPillColors[tabIdx % tabPillColors.size].second else InkMuted,
+                                animationSpec = tween(180),
+                                label = "navFgColor",
+                            )
                             val interaction = remember { MutableInteractionSource() }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(20.dp))
-                                    .background(pillBg)
                                     .clickable(
                                         interactionSource = interaction,
                                         indication = null,
@@ -635,8 +764,9 @@ private fun MainShell(container: AppContainer) {
                             ) {
                                 Box(
                                     modifier = Modifier.graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
+                                        val s = iconScale.value
+                                        scaleX = s
+                                        scaleY = s
                                     },
                                 ) {
                                     if (isKora) {
@@ -646,7 +776,7 @@ private fun MainShell(container: AppContainer) {
                                         )
                                     } else {
                                         Icon(
-                                            tab.icon,
+                                            imageVector = if (selected) tab.selectedIcon else tab.icon,
                                             contentDescription = tab.label,
                                             tint = fg,
                                             modifier = Modifier.size(22.dp),
@@ -1075,12 +1205,11 @@ private fun MoreRoute(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (section.title != null) {
                         Text(
-                            section.title.uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp,
+                            section.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
                             color = InkMuted,
-                            modifier = Modifier.padding(start = 6.dp, top = 4.dp),
+                            modifier = Modifier.padding(start = 4.dp, top = 6.dp),
                         )
                     }
                     HrmCard(
@@ -1175,7 +1304,7 @@ private fun MoreMenuRow(
         Box(
             modifier = Modifier
                 .size(36.dp)
-                .clip(RoundedCornerShape(11.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(iconBg ?: BrandBlueSoft),
             contentAlignment = Alignment.Center,
         ) {

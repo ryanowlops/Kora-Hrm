@@ -17,6 +17,9 @@ from app.blueprints.chat import tools_extra
 
 PLANNER_WHITELIST = {
     "executive_report",
+    "payroll_deep_analytics",
+    "attendance_deep_analytics",
+    "workforce_deep_analytics",
     "attrition_risk",
     "expiring_contracts",
     "recruitment_stats",
@@ -37,6 +40,9 @@ _LLM_PLANNER_SYSTEM_PROMPT = (
     "Nhiệm vụ: phân tích câu hỏi ghép/tự do của người dùng và chọn TỐI ĐA 4 công cụ cần chạy theo thứ tự.\n"
     "Danh sách công cụ ĐƯỢC PHÉP (CHỈ dùng đúng tên này):\n"
     "- executive_report: tổng hợp nhân sự, phòng ban, check-in, đơn phép, tuyển dụng\n"
+    "- payroll_deep_analytics: phân tích quỹ lương theo phòng ban, TB/trung vị, so sánh MoM, OT\n"
+    "- attendance_deep_analytics: chưa check-in hôm nay, top đi muộn, top OT, tỷ lệ đúng giờ theo phòng\n"
+    "- workforce_deep_analytics: thâm niên, turnover, lọc lương/năm vào làm/thiếu HĐ, đối chiếu phòng ban\n"
     "- attrition_risk: phân tích rủi ro / nguy cơ nghỉ việc\n"
     "- expiring_contracts: hợp đồng sắp hết hạn / cần gia hạn\n"
     "- recruitment_stats: tuyển dụng, vị trí mở, phễu ứng viên\n"
@@ -64,6 +70,9 @@ ROLE_SCOPE_LABELS = {
 
 TOOL_LABELS = {
     "executive_report": "Tổng hợp KPI & nhân sự",
+    "payroll_deep_analytics": "Phân tích sâu quỹ lương & MoM",
+    "attendance_deep_analytics": "Phân tích sâu chuyên cần & OT",
+    "workforce_deep_analytics": "Phân tích cơ cấu, thâm niên & lọc động",
     "recruitment_stats": "Phễu tuyển dụng & ứng viên",
     "attendance_report": "Thống kê chuyên cần",
     "attrition_risk": "Phân tích rủi ro nghỉ việc",
@@ -243,18 +252,19 @@ def _extract_json_obj(raw: str) -> dict | None:
             return None
 
 
-def _plan_with_llm(user, question: str) -> tuple[list[tuple[str, dict]], int]:
+def _plan_with_llm(user, question: str, model_override: str | None = None) -> tuple[list[tuple[str, dict]], int, str | None]:
     """Lập kế hoạch đa bước bằng LLM cho câu hỏi ghép tự do — ép whitelist chặt 100%."""
     if not _should_use_llm_planner(question):
-        return [], 0
+        return [], 0, None
     try:
         from app import ai_service
-        provider = ai_service.get_provider()
+        provider = ai_service.get_provider(model_override=model_override)
     except Exception:
-        return [], 0
+        return [], 0, None
     if provider is None or not getattr(provider, "is_available", False):
-        return [], 0
+        return [], 0, None
 
+    effective_model = getattr(provider, "model", None) or model_override
     t0 = time.perf_counter()
     role = getattr(user, "role", "employee")
     try:
@@ -265,13 +275,13 @@ def _plan_with_llm(user, question: str) -> tuple[list[tuple[str, dict]], int]:
         )
     except Exception:
         current_app.logger.warning("Agent LLM planner failed, falling back.", exc_info=True)
-        return [], 0
+        return [], 0, None
     planner_ms = max(1, round((time.perf_counter() - t0) * 1000))
 
     parsed = _extract_json_obj(raw)
     items = (parsed or {}).get("plan")
     if not isinstance(items, list):
-        return [], planner_ms
+        return [], planner_ms, effective_model
 
     folded = chat_tools._fold(question)
     month, year = chat_tools._parse_month_year(folded)
@@ -299,10 +309,13 @@ def _plan_with_llm(user, question: str) -> tuple[list[tuple[str, dict]], int]:
         if len(plan) >= 4:
             break
 
-    return (plan if len(plan) >= 2 else []), planner_ms
+    return (plan if len(plan) >= 2 else []), planner_ms, effective_model
 
 
 def _run_single_tool(user, name: str, kwargs: dict, question: str) -> tuple[str | None, dict | None]:
+    from app.blueprints.chat.deep_analytics import DEEP_ANALYTICS_TOOLS
+    if name in DEEP_ANALYTICS_TOOLS:
+        return DEEP_ANALYTICS_TOOLS[name](user, question=question, **kwargs)
     if name in tools_extra.EXTRA_RICH_TOOLS:
         return tools_extra.EXTRA_RICH_TOOLS[name](user, question=question, **kwargs)
     if name == "executive_report":
@@ -371,16 +384,17 @@ def suggest_followups(role: str, tools_used: list[str], mode: str) -> list[str]:
     return ["Chấm công vào giúp tôi", "Tôi còn bao nhiêu ngày phép?", "Phiếu lương tháng này của tôi"]
 
 
-def try_run_multi_step(user, question: str) -> dict | None:
+def try_run_multi_step(user, question: str, model_override: str | None = None) -> dict | None:
     """Thực thi kế hoạch đa bước (ưu tiên deterministic siêu nhanh, fallback sang LLM Planner cho câu tự do)."""
     from app.blueprints.auth.permissions import has_permission
     if not has_permission(user, "ai.multi_step"):
         return None
     used_llm_planner = False
     planner_ms = 1
+    planner_model: str | None = None
     plan = _detect_multi_intents(question)
-    if not plan:
-        plan, planner_ms = _plan_with_llm(user, question)
+    if not plan and (model_override or "").strip() != "fast_path":
+        plan, planner_ms, planner_model = _plan_with_llm(user, question, model_override=model_override)
         used_llm_planner = bool(plan)
     if not plan:
         return None
@@ -459,12 +473,14 @@ def try_run_multi_step(user, question: str) -> dict | None:
         primary_widget["title"] = f"Báo cáo tổng hợp đa chiều ({len(tools_used)} nguồn dữ liệu)"
 
     total_ms = max(1, round((time.perf_counter() - t0) * 1000))
-    answer = "\n\n---\n\n".join(sections) + f"\n\n{chat_tools.SOURCE_LINE}"
+    answer = "\n\n---\n\n".join(sections)
     follow_ups = suggest_followups(role, tools_used, mode="live_data")
 
+    model_used = planner_model if used_llm_planner else "Fast-Path (0 LLM)"
     return {
         "answer": answer,
         "widget": primary_widget,
+        "model_used": model_used,
         "agent_meta": {
             "mode": "multi_step",
             "role": role,
@@ -472,6 +488,7 @@ def try_run_multi_step(user, question: str) -> dict | None:
             "totalMs": total_ms,
             "steps": trace,
             "followUps": follow_ups,
+            "modelUsed": model_used,
             "routing": {
                 "used_llm": bool(used_llm_planner),
                 "reason": "llm_multi_step_planner" if used_llm_planner else "deterministic_multi_step",
@@ -489,6 +506,7 @@ def build_single_step_meta(
     duration_ms: int,
     detail: str = "",
     routing: dict | None = None,
+    model_used: str | None = None,
 ) -> dict:
     """Chuẩn hoá metadata chuỗi suy luận (trace) & gợi ý tiếp theo cho luồng đơn bước / RAG / Action."""
     role = getattr(user, "role", "employee")
@@ -516,7 +534,7 @@ def build_single_step_meta(
             "detail": detail or "Hoàn tất",
         },
     ]
-    return {
+    meta = {
         "mode": mode,
         "role": role,
         "scope": scope,
@@ -525,3 +543,6 @@ def build_single_step_meta(
         "followUps": suggest_followups(role, [tool_key], mode=mode),
         "routing": route_info,
     }
+    if model_used:
+        meta["modelUsed"] = model_used
+    return meta

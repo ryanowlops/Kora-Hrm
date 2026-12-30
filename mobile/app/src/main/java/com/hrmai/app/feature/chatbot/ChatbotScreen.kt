@@ -1,5 +1,9 @@
 package com.hrmai.app.feature.chatbot
 
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -37,29 +41,48 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -162,6 +185,16 @@ fun ChatbotRoute(container: AppContainer) {
         userName = session?.user?.fullName,
         userRole = session?.user?.role?.lowercase(),
         onSend = vm::send,
+        onSelectModel = vm::selectModel,
+        onSelectEffort = vm::selectEffort,
+        onAttachFile = vm::attachFile,
+        onClearAttachment = vm::clearAttachment,
+        onUploadToKb = vm::uploadToKb,
+        onAddMemory = vm::addMemory,
+        onDeleteMemory = vm::deleteMemory,
+        onClearMemories = vm::clearMemories,
+        onRefreshMemories = vm::loadMemories,
+        onClearNotice = vm::clearNotice,
         onRetryLast = vm::retryLast,
         onRetryHistory = vm::loadHistory,
         onConfirmAction = vm::confirmAction,
@@ -170,21 +203,89 @@ fun ChatbotRoute(container: AppContainer) {
     )
 }
 
+private fun readAttachedFile(context: android.content.Context, uri: Uri): AttachedFile? {
+    val resolver = context.contentResolver
+    var displayName = "tai-lieu"
+    var sizeBytes = 0L
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+            val nIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val sIdx = c.getColumnIndex(OpenableColumns.SIZE)
+            if (nIdx >= 0 && !c.isNull(nIdx)) displayName = c.getString(nIdx)
+            if (sIdx >= 0 && !c.isNull(sIdx)) sizeBytes = c.getLong(sIdx)
+        }
+    }
+    val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+    val actualSize = if (sizeBytes > 0) sizeBytes else bytes.size.toLong()
+    val sizeLabel = when {
+        actualSize < 1024 -> "$actualSize B"
+        actualSize < 1024 * 1024 -> String.format(Locale.US, "%.1f KB", actualSize / 1024f)
+        else -> String.format(Locale.US, "%.1f MB", actualSize / (1024f * 1024f))
+    }
+    val mime = resolver.getType(uri) ?: "application/octet-stream"
+    return AttachedFile(name = displayName, mimeType = mime, bytes = bytes, sizeLabel = sizeLabel)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatbotScreen(
     state: ChatUiState,
     userName: String?,
     userRole: String?,
     onSend: (String) -> Unit,
+    onSelectModel: (String) -> Unit,
+    onSelectEffort: (String) -> Unit,
+    onAttachFile: (AttachedFile) -> Unit,
+    onClearAttachment: () -> Unit,
+    onUploadToKb: (AttachedFile) -> Unit,
+    onAddMemory: (String) -> Unit,
+    onDeleteMemory: (Int) -> Unit,
+    onClearMemories: () -> Unit,
+    onRefreshMemories: () -> Unit,
+    onClearNotice: () -> Unit,
     onRetryLast: () -> Unit,
     onRetryHistory: () -> Unit,
     onConfirmAction: (String) -> Unit,
     onCancelAction: (String) -> Unit,
     onLoadExportPreview: suspend (String, String, Int?, Int?) -> Result<String>,
 ) {
+    val context = LocalContext.current
     var input by rememberSaveable { mutableStateOf("") }
+    var showModelSheet by remember { mutableStateOf(false) }
+    var showAttachSheet by remember { mutableStateOf(false) }
+    var showMemorySheet by remember { mutableStateOf(false) }
+    var memoryInput by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val canManageKb = userRole == "admin" || userRole == "hr"
+
+    val attachLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            readAttachedFile(context, uri)?.let(onAttachFile)
+        }
+    }
+    val kbLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            readAttachedFile(context, uri)?.let(onUploadToKb)
+        }
+    }
+
+    val activeModel = state.models.firstOrNull { it.id == state.selectedModelId }
+    val effortSuffix = when (state.selectedEffort) {
+        "high" -> " · Cao"
+        "low" -> " · Thấp"
+        else -> ""
+    }
+    val baseModelLabel = when {
+        activeModel != null -> activeModel.label
+        state.configuredModel.isNotBlank() -> state.configuredModel
+        else -> "Auto"
+    }
+    val activeModelLabel = "$baseModelLabel$effortSuffix"
     var previewExport by remember { mutableStateOf<WidgetExport?>(null) }
     var previewTitle by remember { mutableStateOf("") }
     var previewFormat by remember { mutableStateOf("excel") }
@@ -209,22 +310,25 @@ private fun ChatbotScreen(
         }
     }
 
-    LaunchedEffect(state.messages.size, state.sending) {
+    val lastMsg = state.messages.lastOrNull()
+    LaunchedEffect(state.messages.size, state.sending, lastMsg?.id, lastMsg?.isTyping, lastMsg?.text?.length) {
         if (state.messages.isEmpty()) return@LaunchedEffect
-        val lastIndex = state.messages.lastIndex
+        val anchorIndex = state.messages.size
         val info = listState.layoutInfo
         val neverLaidOut = info.totalItemsCount == 0
         val lastVisibleIndex = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-        val nearBottom = lastVisibleIndex >= lastIndex - 1
-        val lastIsMine = state.messages.last().fromUser
-        if (neverLaidOut || nearBottom || lastIsMine) {
-            listState.animateScrollToItem(lastIndex)
+        val nearBottom = lastVisibleIndex >= info.totalItemsCount - 3
+        val shouldForceBottom = state.sending || lastMsg?.isTyping == true || lastMsg?.fromUser == true
+        if (neverLaidOut) {
+            listState.scrollToItem(anchorIndex)
+        } else if (shouldForceBottom || nearBottom) {
+            listState.animateScrollToItem(anchorIndex)
         }
     }
 
     fun submit(text: String) {
         val q = text.trim()
-        if (q.isEmpty() || state.sending) return
+        if ((q.isEmpty() && state.attachedFile == null) || state.sending) return
         input = ""
         onSend(q)
     }
@@ -250,8 +354,8 @@ private fun ChatbotScreen(
                 else -> LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     itemsIndexed(state.messages, key = { _, it -> it.id }) { index, msg ->
                         MessageRow(
@@ -273,6 +377,9 @@ private fun ChatbotScreen(
                             },
                         )
                     }
+                    item(key = "bottom-anchor") {
+                        Spacer(Modifier.height(4.dp))
+                    }
                 }
             }
         }
@@ -281,8 +388,437 @@ private fun ChatbotScreen(
             input = input,
             onInputChange = { input = it },
             sending = state.sending,
+            attachedFile = state.attachedFile,
+            onClearAttachment = onClearAttachment,
+            activeModelLabel = activeModelLabel,
+            kbUploading = state.kbUploading,
+            noticeMessage = state.noticeMessage,
+            onClearNotice = onClearNotice,
+            onOpenAttachSheet = { showAttachSheet = true },
+            onOpenModelSheet = { showModelSheet = true },
             onSubmit = { submit(input) },
         )
+    }
+
+    if (showModelSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showModelSheet = false },
+            sheetState = sheetState,
+            containerColor = Color.White,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+            ) {
+                Text(
+                    text = "Mô hình",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = InkMuted,
+                )
+                Spacer(Modifier.height(8.dp))
+                val items = state.models.ifEmpty {
+                    listOf(
+                        ChatModelOption("auto", state.configuredModel.ifBlank { "Auto" }, "Tự động", "auto", "kora"),
+                        ChatModelOption("fast_path", "Fast-Path", "0 LLM · Tra DB tức thì", "fast", "kora"),
+                    )
+                }
+                items.forEach { opt ->
+                    val selected = opt.id == state.selectedModelId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) BrandBlueSoft else Color.Transparent)
+                            .clickable { onSelectModel(opt.id) }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = opt.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) BrandBlue else InkDark,
+                            )
+                            if (opt.subtitle.isNotBlank()) {
+                                Text(
+                                    text = opt.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = InkMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Đang chọn",
+                                tint = BrandBlue,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = BorderGray)
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    text = "Mức suy luận",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = InkMuted,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SurfaceSubtle)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf(
+                        "low" to "Thấp",
+                        "medium" to "Vừa",
+                        "high" to "Cao",
+                    ).forEach { (id, label) ->
+                        val active = state.selectedEffort == id
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) CharcoalPrimary else Color.Transparent)
+                                .clickable { onSelectEffort(id) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (active) Color.White else InkMuted,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAttachSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showAttachSheet = false },
+            sheetState = sheetState,
+            containerColor = Color.White,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+            ) {
+                Text(
+                    text = "Thêm tệp hoặc tài liệu",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = InkDark,
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CanvasGray)
+                        .border(1.dp, BorderGray, RoundedCornerShape(14.dp))
+                        .clickable {
+                            showAttachSheet = false
+                            attachLauncher.launch(
+                                arrayOf(
+                                    "application/pdf",
+                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                    "application/msword",
+                                    "application/vnd.ms-excel",
+                                    "text/csv",
+                                    "text/plain",
+                                ),
+                            )
+                        }
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(BrandBlueSoft),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AttachFile,
+                            contentDescription = null,
+                            tint = BrandBlue,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Đính kèm tệp hỏi ngay",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = InkDark,
+                        )
+                        Text(
+                            text = "PDF, Word, Excel, CSV, TXT (≤10MB)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkMuted,
+                        )
+                    }
+                }
+                if (canManageKb) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CanvasGray)
+                            .border(1.dp, BorderGray, RoundedCornerShape(14.dp))
+                            .clickable {
+                                showAttachSheet = false
+                                kbLauncher.launch(arrayOf("application/pdf", "text/plain"))
+                            }
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(SurfaceSubtle),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudUpload,
+                                contentDescription = null,
+                                tint = InkDark,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Nạp vào Kho tri thức (KB)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = InkDark,
+                            )
+                            Text(
+                                text = "Lưu quy chế PDF/TXT để toàn công ty tra cứu",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkMuted,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CanvasGray)
+                        .border(1.dp, BorderGray, RoundedCornerShape(14.dp))
+                        .clickable {
+                            showAttachSheet = false
+                            onRefreshMemories()
+                            showMemorySheet = true
+                        }
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SurfaceSubtle),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.BookmarkBorder,
+                            contentDescription = null,
+                            tint = InkDark,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (state.memories.isNotEmpty()) {
+                                "Bộ nhớ dài hạn (${state.memories.size})"
+                            } else {
+                                "Bộ nhớ dài hạn"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = InkDark,
+                        )
+                        Text(
+                            text = "Kora ghi nhớ sở thích & thói quen của bạn",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkMuted,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showMemorySheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showMemorySheet = false },
+            sheetState = sheetState,
+            containerColor = Color.White,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Bộ nhớ dài hạn",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = InkDark,
+                    )
+                    if (state.memories.isNotEmpty()) {
+                        TextButton(onClick = onClearMemories) {
+                            Text("Xoá tất cả", color = DangerRed)
+                        }
+                    }
+                }
+                Text(
+                    text = "Áp dụng tự động ở các lượt chat sau. Nhắn \"Hãy nhớ rằng…\" để thêm nhanh.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkMuted,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CanvasGray)
+                            .border(1.dp, BorderGray, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                    ) {
+                        BasicTextField(
+                            value = memoryInput,
+                            onValueChange = { memoryInput = it },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = InkDark),
+                            cursorBrush = SolidColor(BrandBlue),
+                            singleLine = true,
+                            decorationBox = { inner ->
+                                if (memoryInput.isEmpty()) {
+                                    Text(
+                                        text = "VD: Luôn trả lời ngắn gọn…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = InkMuted,
+                                    )
+                                }
+                                inner()
+                            },
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            val txt = memoryInput.trim()
+                            if (txt.isNotEmpty()) {
+                                onAddMemory(txt)
+                                memoryInput = ""
+                            }
+                        },
+                        enabled = memoryInput.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = CharcoalPrimary),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text("Lưu")
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                if (state.memories.isEmpty()) {
+                    Text(
+                        text = "Chưa có ghi nhớ dài hạn nào.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkMuted,
+                        modifier = Modifier.padding(vertical = 16.dp),
+                    )
+                } else {
+                    state.memories.forEach { mem ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CanvasGray)
+                                .border(1.dp, BorderGray, RoundedCornerShape(12.dp))
+                                .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = mem.content,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkDark,
+                                )
+                                Text(
+                                    text = when (mem.source) {
+                                        "auto" -> "Tự động học"
+                                        "explicit" -> "Từ tin nhắn"
+                                        else -> "Thêm tay"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = InkMuted,
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDeleteMemory(mem.id) },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Xoá ghi nhớ",
+                                    tint = InkMuted,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     previewExport?.let { exp ->
@@ -311,60 +847,55 @@ private fun ChatbotScreen(
 /* --------------------------------- Header --------------------------------- */
 
 @Composable
-private fun ChatHeader(historyLoading: Boolean, sending: Boolean, onRefresh: () -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().background(Color.White)) {
+private fun ChatHeader(
+    historyLoading: Boolean,
+    sending: Boolean,
+    onRefresh: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().background(CanvasGray)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             KoraMascotAvatar(
-                sizeDp = 42,
+                sizeDp = 32,
                 thinking = sending,
-                showOnlineDot = true,
+                showOnlineDot = false,
             )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.width(10.dp))
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Kora AI",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = InkDark,
+                )
+                AnimatedVisibility(visible = sending) {
                     Text(
-                        text = "Kora AI",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = InkDark,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    StatusChip(text = "RAG + Live DB", bg = BrandBlueSoft, fg = BrandBlue)
-                }
-                AnimatedContent(
-                    targetState = sending,
-                    transitionSpec = {
-                        (fadeIn() + slideInVertically { it / 3 }) togetherWith fadeOut()
-                    },
-                    label = "headerStatus",
-                ) { isBusy ->
-                    Text(
-                        text = if (isBusy) "Đang truy vấn dữ liệu thời gian thực…"
-                        else "Sẵn sàng · 24 công cụ tra cứu & 11 thao tác",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isBusy) BrandBlue else InkMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        text = "Đang trả lời…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrandBlue,
                     )
                 }
             }
             IconButton(
                 onClick = onRefresh,
                 enabled = !historyLoading && !sending,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(36.dp),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Refresh,
                     contentDescription = "Đồng bộ lịch sử",
                     tint = InkMuted,
-                    modifier = Modifier.size(21.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
-        HorizontalDivider(color = BorderGray)
+        HorizontalDivider(color = BorderGray.copy(alpha = 0.7f))
     }
 }
 
@@ -459,9 +990,17 @@ private fun InputBar(
     input: String,
     onInputChange: (String) -> Unit,
     sending: Boolean,
+    attachedFile: AttachedFile?,
+    onClearAttachment: () -> Unit,
+    activeModelLabel: String,
+    kbUploading: Boolean,
+    noticeMessage: String?,
+    onClearNotice: () -> Unit,
+    onOpenAttachSheet: () -> Unit,
+    onOpenModelSheet: () -> Unit,
     onSubmit: () -> Unit,
 ) {
-    val canSend = input.isNotBlank() && !sending
+    val canSend = (input.isNotBlank() || attachedFile != null) && !sending
     val sendScale by animateFloatAsState(
         targetValue = if (canSend) 1f else 0.92f,
         animationSpec = spring(
@@ -470,53 +1009,215 @@ private fun InputBar(
         ),
         label = "sendBtnScale",
     )
-    Surface(color = Color.White, shadowElevation = 0.dp) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Bottom,
+    Surface(color = CanvasGray, shadowElevation = 0.dp) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            OutlinedTextField(
-                value = input,
-                onValueChange = onInputChange,
-                modifier = Modifier.weight(1f).onKeyEvent { event ->
-                    if (event.key == Key.Enter && event.type == KeyEventType.KeyUp) {
-                        onSubmit()
-                        true
-                    } else {
-                        false
+            AnimatedVisibility(visible = noticeMessage != null) {
+                noticeMessage?.let { msg ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(BrandBlueSoft)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BrandBlue,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                        )
+                        IconButton(
+                            onClick = onClearNotice,
+                            modifier = Modifier.size(24.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Đóng",
+                                tint = BrandBlue,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                     }
-                },
-                placeholder = { Text("Hỏi Kora về quy chế, số liệu, chấm công…", color = InkMuted) },
-                maxLines = 4,
-                shape = RoundedCornerShape(24.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = SurfaceSubtle,
-                    unfocusedContainerColor = SurfaceSubtle,
-                    disabledContainerColor = SurfaceSubtle,
-                    focusedBorderColor = BrandBlue.copy(alpha = 0.4f),
-                    unfocusedBorderColor = Color.Transparent,
-                    disabledBorderColor = Color.Transparent,
-                    cursorColor = BrandBlue,
-                ),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { onSubmit() }),
-            )
-            Spacer(Modifier.width(8.dp))
-            IconButton(
-                onClick = onSubmit,
-                enabled = canSend,
+                }
+            }
+
+            Column(
                 modifier = Modifier
-                    .size(46.dp)
-                    .graphicsLayer { scaleX = sendScale; scaleY = sendScale }
-                    .clip(CircleShape)
-                    .background(if (canSend) CharcoalPrimary else SurfaceSubtle),
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color.White)
+                    .border(1.dp, BorderGray, RoundedCornerShape(22.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Gửi câu hỏi",
-                    tint = if (canSend) Color.White else InkMuted,
-                    modifier = Modifier.size(20.dp),
+                AnimatedVisibility(visible = attachedFile != null) {
+                    attachedFile?.let { file ->
+                        Row(
+                            modifier = Modifier
+                                .padding(bottom = 8.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(CanvasGray)
+                                .border(1.dp, BorderGray, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Description,
+                                contentDescription = null,
+                                tint = BrandBlue,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "${file.name} · ${file.sizeLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = InkDark,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Gỡ tệp",
+                                tint = InkMuted,
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .clickable(onClick = onClearAttachment),
+                            )
+                        }
+                    }
+                }
+
+                BasicTextField(
+                    value = input,
+                    onValueChange = onInputChange,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                        .onKeyEvent { event ->
+                            if (event.key == Key.Enter && event.type == KeyEventType.KeyUp) {
+                                onSubmit()
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = InkDark),
+                    cursorBrush = SolidColor(BrandBlue),
+                    maxLines = 4,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { onSubmit() }),
+                    decorationBox = { innerTextField ->
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            if (input.isEmpty()) {
+                                Text(
+                                    text = if (attachedFile != null) "Hỏi về tệp đính kèm…" else "Nhắn cho Kora…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = InkMuted,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
                 )
+
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(SurfaceSubtle)
+                                .pressable(onOpenAttachSheet),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Thêm tệp hoặc tài liệu",
+                                tint = InkDark,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        if (kbUploading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = BrandBlue,
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(SurfaceSubtle)
+                                .clickable(onClick = onOpenModelSheet)
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = BrandBlue,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = activeModelLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = InkDark,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 190.dp),
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Chọn mô hình",
+                                tint = InkMuted,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onSubmit,
+                            enabled = canSend,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .graphicsLayer { scaleX = sendScale; scaleY = sendScale }
+                                .clip(CircleShape)
+                                .background(if (canSend) CharcoalPrimary else Color(0xFFDAD9D0)),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Gửi câu hỏi",
+                                tint = if (canSend) Color.White else InkMuted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -567,100 +1268,92 @@ private fun MessageRow(
             }
         }
     } else {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth().listItemEnter(0),
-            horizontalArrangement = Arrangement.Start,
-            verticalAlignment = Alignment.Top,
+            horizontalAlignment = Alignment.Start,
         ) {
-            KoraMascotAvatar(
-                sizeDp = 32,
-                thinking = msg.isTyping,
-                celebrate = msg.actionStatus == ActionStatus.DONE,
-            )
-            Spacer(Modifier.width(8.dp))
-            Column(
-                horizontalAlignment = Alignment.Start,
-                modifier = Modifier.weight(1f),
-            ) {
-                when {
-                    msg.isTyping -> AgentThinkingCard()
-                    msg.isError -> {
-                        Box(
-                            modifier = Modifier
-                                .clip(
-                                    RoundedCornerShape(
-                                        topStart = 4.dp,
-                                        topEnd = 18.dp,
-                                        bottomStart = 18.dp,
-                                        bottomEnd = 18.dp,
-                                    ),
-                                )
-                                .background(Color(0xFFFFF1F2))
-                                .border(
-                                    1.dp,
-                                    Color(0xFFFECDD3),
-                                    RoundedCornerShape(
-                                        topStart = 4.dp,
-                                        topEnd = 18.dp,
-                                        bottomStart = 18.dp,
-                                        bottomEnd = 18.dp,
-                                    ),
-                                )
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                        ) {
-                            Text(
-                                text = msg.text,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = DangerRed,
-                            )
-                        }
-                        if (showRetry) {
-                            TextButton(onClick = onRetry) {
-                                Text("Thử gửi lại", color = BrandBlue)
-                            }
-                        }
-                    }
-                    else -> {
-                        val bubbleShape = RoundedCornerShape(
-                            topStart = 4.dp,
-                            topEnd = 18.dp,
-                            bottomStart = 18.dp,
-                            bottomEnd = 18.dp,
+            when {
+                msg.isTyping -> AgentThinkingCard()
+                msg.isError -> {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFFFF1F2))
+                            .border(1.dp, Color(0xFFFECDD3), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = msg.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DangerRed,
                         )
-                        Box(
-                            modifier = Modifier
-                                .clip(bubbleShape)
-                                .background(Color.White)
-                                .border(1.dp, BorderGray, bubbleShape)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                    }
+                    if (showRetry) {
+                        TextButton(
+                            onClick = onRetry,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                         ) {
-                            RevealBotText(
-                                fullText = msg.text,
-                                animate = msg.isFresh,
-                            )
+                            Text("Thử gửi lại", color = BrandBlue)
                         }
-                        if (msg.widget != null) {
-                            Spacer(Modifier.height(8.dp))
-                            ChatAnalyticsCard(
-                                widget = msg.widget,
-                                onPreviewExport = onPreviewExport,
-                            )
-                        }
-                        if (msg.sources.isNotEmpty()) {
-                            SourcesSection(sources = msg.sources)
-                        }
-                        if (msg.action != null) {
-                            Spacer(Modifier.height(8.dp))
-                            ActionCard(
-                                msg = msg,
-                                onConfirm = { onConfirmAction(msg.id) },
-                                onCancel = { onCancelAction(msg.id) },
-                            )
-                        }
-                        ModeRow(msg)
                     }
                 }
-                if (!msg.isTyping && isLast) TimeLabel(msg.createdAt, alignEnd = false)
+                else -> {
+                    RevealBotText(
+                        fullText = msg.text,
+                        animate = msg.isFresh,
+                    )
+                    if (msg.widget != null) {
+                        Spacer(Modifier.height(10.dp))
+                        ChatAnalyticsCard(
+                            widget = msg.widget,
+                            onPreviewExport = onPreviewExport,
+                        )
+                    }
+                    if (msg.sources.isNotEmpty()) {
+                        SourcesSection(sources = msg.sources)
+                    }
+                    if (msg.action != null) {
+                        Spacer(Modifier.height(10.dp))
+                        ActionCard(
+                            msg = msg,
+                            onConfirm = { onConfirmAction(msg.id) },
+                            onCancel = { onCancelAction(msg.id) },
+                        )
+                    }
+                    ModeRow(msg, showTime = isLast)
+                }
+            }
+        }
+    }
+}
+
+private fun formatBotMarkdown(raw: String): AnnotatedString {
+    val lines = raw.replace("\r\n", "\n").split("\n")
+    return buildAnnotatedString {
+        lines.forEachIndexed { lineIdx, origLine ->
+            if (lineIdx > 0) append('\n')
+            val line = if (origLine.trimStart().startsWith("- ")) {
+                origLine.replaceFirst("- ", "• ")
+            } else {
+                origLine
+            }
+            var idx = 0
+            while (idx < line.length) {
+                val start = line.indexOf("**", idx)
+                if (start == -1) {
+                    append(line.substring(idx))
+                    break
+                }
+                val end = line.indexOf("**", start + 2)
+                if (end == -1) {
+                    append(line.substring(idx))
+                    break
+                }
+                append(line.substring(idx, start))
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = InkDark)) {
+                    append(line.substring(start + 2, end))
+                }
+                idx = end + 2
             }
         }
     }
@@ -669,9 +1362,10 @@ private fun MessageRow(
 /** Gõ chữ mượt cho câu trả lời vừa nhận (lịch sử hiện ngay không trễ). */
 @Composable
 private fun RevealBotText(fullText: String, animate: Boolean) {
-    if (!animate || fullText.length <= 12) {
+    val formatted = remember(fullText) { formatBotMarkdown(fullText) }
+    if (!animate || formatted.length <= 12) {
         Text(
-            text = fullText,
+            text = formatted,
             style = MaterialTheme.typography.bodyMedium,
             color = InkDark,
         )
@@ -679,15 +1373,18 @@ private fun RevealBotText(fullText: String, animate: Boolean) {
     }
     var shownCount by remember(fullText) { mutableIntStateOf(0) }
     LaunchedEffect(fullText) {
-        val step = (fullText.length / 40).coerceIn(4, 18)
-        while (shownCount < fullText.length) {
-            shownCount = (shownCount + step).coerceAtMost(fullText.length)
+        val step = (formatted.length / 40).coerceIn(4, 18)
+        while (shownCount < formatted.length) {
+            shownCount = (shownCount + step).coerceAtMost(formatted.length)
             delay(16L)
         }
     }
-    val finished = shownCount >= fullText.length
+    val finished = shownCount >= formatted.length
     Text(
-        text = if (finished) fullText else fullText.take(shownCount) + "▌",
+        text = if (finished) formatted else buildAnnotatedString {
+            append(formatted.subSequence(0, shownCount))
+            append("▌")
+        },
         style = MaterialTheme.typography.bodyMedium,
         color = InkDark,
     )
@@ -924,62 +1621,91 @@ private fun ChatAnalyticsCard(
                 }
             }
 
-            // 3. Bảng dữ liệu rút gọn
+            // 3. Bảng dữ liệu thu gọn mặc định để không chiếm hết màn hình
             val table = widget.table
             if (table != null && table.rows.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                if (widget.tableTitle.isNotBlank()) {
-                    Text(
-                        text = widget.tableTitle,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = InkMuted,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                }
-                Column(
+                var tableExpanded by remember(widget.tableTitle, table.rows.size) { mutableStateOf(false) }
+                Spacer(Modifier.height(10.dp))
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .border(1.dp, BorderGray, RoundedCornerShape(10.dp)),
+                        .background(CanvasGray)
+                        .clickable { tableExpanded = !tableExpanded }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    if (table.columns.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(CanvasGray)
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                        ) {
-                            table.columns.take(4).forEach { col ->
-                                Text(
-                                    text = col,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = InkMuted,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                    Text(
+                        text = if (tableExpanded) "Ẩn bảng chi tiết" else "Xem bảng chi tiết (${table.rows.size} dòng)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = InkDark,
+                    )
+                    Icon(
+                        imageVector = if (tableExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = InkMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                AnimatedVisibility(
+                    visible = tableExpanded,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, BorderGray, RoundedCornerShape(10.dp)),
+                    ) {
+                        if (table.columns.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(CanvasGray)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                            ) {
+                                table.columns.take(4).forEach { col ->
+                                    Text(
+                                        text = col,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = InkMuted,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
-                    }
-                    table.rows.take(6).forEachIndexed { rIdx, row ->
-                        HorizontalDivider(color = BorderGray)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(if (rIdx % 2 == 1) CanvasGray.copy(alpha = 0.5f) else Color.White)
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                        ) {
-                            row.take(4).forEach { cell ->
-                                Text(
-                                    text = cell,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = InkDark,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                        table.rows.take(6).forEachIndexed { rIdx, row ->
+                            HorizontalDivider(color = BorderGray)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (rIdx % 2 == 1) CanvasGray.copy(alpha = 0.5f) else Color.White)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                            ) {
+                                row.take(4).forEach { rawCell ->
+                                    val cell = when (rawCell.lowercase()) {
+                                        "working" -> "Đang làm"
+                                        "probation" -> "Thử việc"
+                                        "resigned" -> "Đã nghỉ"
+                                        "on_leave" -> "Nghỉ phép"
+                                        else -> rawCell
+                                    }
+                                    Text(
+                                        text = cell,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = InkDark,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
@@ -989,26 +1715,29 @@ private fun ChatAnalyticsCard(
             // 4. Xem trực tiếp báo cáo Office (Excel / Word / Bản in A4) ngay trong app
             val exp = widget.export
             if (exp != null) {
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = { onPreviewExport(widget.title, exp) },
-                    modifier = Modifier.fillMaxWidth().height(42.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = BrandBlueSoft,
-                        contentColor = BrandBlue,
-                    ),
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(BrandBlueSoft)
+                        .clickable { onPreviewExport(widget.title, exp) },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Visibility,
                         contentDescription = null,
-                        modifier = Modifier.size(17.dp),
+                        tint = BrandBlue,
+                        modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Xem trực tiếp (Excel / Word / A4)",
-                        style = MaterialTheme.typography.labelLarge,
+                        text = "Xem bản Excel / Word / A4",
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
+                        color = BrandBlue,
                     )
                 }
             }
@@ -1213,29 +1942,35 @@ private fun ActionCard(
 /* --------------------------------- Chip chế độ ----------------------------- */
 
 @Composable
-private fun ModeRow(msg: ChatMessage) {
+private fun ModeRow(msg: ChatMessage, showTime: Boolean = false) {
     if (msg.isError) return
-    Row(
-        modifier = Modifier.padding(top = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val parts = buildList {
         when (msg.mode) {
-            "live_data" ->
-                StatusChip("Dữ liệu trực tiếp", BrandBlueSoft, SuccessGreen)
-            "action" ->
-                StatusChip("Thao tác 2 bước", Color(0xFFF4F3FF), Color(0xFF5B21B6))
+            "live_data" -> add("Dữ liệu trực tiếp")
+            "action" -> add("Thao tác 2 bước")
             "rag" -> {
-                StatusChip("Tài liệu nội bộ", BrandBlueSoft, BrandBlue)
-                RETRIEVAL_LABELS[msg.retrievalMode]?.let { label ->
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = InkMuted,
-                    )
-                }
+                add("Tài liệu nội bộ")
+                RETRIEVAL_LABELS[msg.retrievalMode]?.let { add(it) }
             }
-            else -> Unit
+        }
+        msg.modelUsed?.takeIf { it.isNotBlank() }?.let { add(it) }
+        if (showTime) {
+            val parsed = Format.parseDateTime(msg.createdAt)
+            if (parsed != null) {
+                val label = if (parsed.toLocalDate() == LocalDate.now(Format.ICT)) {
+                    Format.time(msg.createdAt)
+                } else {
+                    Format.dateTime(msg.createdAt)
+                }
+                add(label)
+            }
         }
     }
+    if (parts.isEmpty()) return
+    Text(
+        text = parts.joinToString(" · "),
+        style = MaterialTheme.typography.labelSmall,
+        color = InkMuted,
+        modifier = Modifier.padding(top = 6.dp),
+    )
 }

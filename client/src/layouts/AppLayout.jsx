@@ -30,6 +30,7 @@ import {
   Menu,
   Megaphone,
   Mic,
+  Moon,
   Network,
   Newspaper,
   PanelLeftClose,
@@ -39,6 +40,7 @@ import {
   Search,
   Shield,
   Sparkles,
+  Sun,
   Target,
   TrendingUp,
   UserCheck,
@@ -48,6 +50,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../app/AuthContext.jsx';
+import { useTheme } from '../app/ThemeContext.jsx';
 import { prefetchRoute } from '../app/pages.js';
 import { notificationsApi } from '../api/index.js';
 import { fetchOverview } from '../features/dashboard/services';
@@ -125,19 +128,19 @@ function QuickSearchModal({ open, onClose, items, onSelect }) {
       aria-label="Tìm kiếm nhanh"
     >
       <div
-        className="w-full max-w-xl overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl"
+        className="w-full max-w-xl overflow-hidden rounded-[14px] border border-[color:var(--border-subtle)] bg-[var(--bg-surface)] shadow-pop"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
-        <div className="flex items-center gap-3 border-b border-gray-200 px-4 py-3.5">
-          <Search className="h-4 w-4 shrink-0 text-gray-400" />
+        <div className="flex items-center gap-3 border-b border-[color:var(--border-subtle)] px-4 py-3.5">
+          <Search className="h-4 w-4 shrink-0 text-[color:var(--text-muted)]" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Tìm trang chức năng (gõ không dấu cũng được)..."
-            className="w-full bg-transparent text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none"
+            className="w-full bg-transparent text-sm text-[color:var(--text-primary)] placeholder:text-[color:var(--text-placeholder)] focus:outline-none"
           />
           <kbd className="rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-[11px] font-medium text-gray-500">
             ESC
@@ -207,6 +210,7 @@ function QuickSearchModal({ open, onClose, items, onSelect }) {
 export default function AppLayout() {
   const reduce = useReducedMotion();
   const { user, logout } = useAuth();
+  const { isDark, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -465,23 +469,23 @@ export default function AppLayout() {
                                   : 'gap-2.5 px-2.5 py-1.5'
                               } ${
                                 selected
-                                  ? 'font-semibold text-zinc-950'
-                                  : 'font-medium text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-950'
+                                  ? 'font-semibold text-[color:var(--text-primary)]'
+                                  : 'font-medium text-[color:var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[color:var(--text-primary)]'
                               }`}
                             >
                               {selected && (
                                 <motion.span
                                   layoutId="sidebar-active-pill"
                                   transition={{ type: 'spring', stiffness: 450, damping: 36 }}
-                                  className="absolute inset-0 rounded-lg bg-white shadow-card ring-1 ring-zinc-200/90"
+                                  className="absolute inset-0 rounded-lg bg-[var(--bg-surface)] shadow-card ring-1 ring-[color:var(--border-subtle)]"
                                   aria-hidden="true"
                                 />
                               )}
                               <IconComp
                                 className={`relative z-10 h-[17px] w-[17px] shrink-0 transition-colors ${
                                   selected
-                                    ? 'text-zinc-950'
-                                    : 'text-zinc-400 group-hover:text-zinc-700'
+                                    ? 'text-[color:var(--accent-text)]'
+                                    : 'text-[color:var(--text-muted)] group-hover:text-[color:var(--text-primary)]'
                                 }`}
                               />
                               {!isCompact && (
@@ -501,28 +505,28 @@ export default function AppLayout() {
       </nav>
 
       {/* Sidebar Footer */}
-      <div className="shrink-0 space-y-1.5 border-t border-zinc-200/80 bg-[#EFEFED]/70 p-2.5">
+      <div className="shrink-0 space-y-1.5 border-t border-[color:var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-2.5">
         {['admin', 'hr', 'manager'].includes(role) && (
           <NavLink
             to="/jobs"
             title={isCompact ? 'Trang tuyển dụng công khai' : undefined}
             onMouseEnter={() => prefetchRoute('/jobs')}
-            className={`flex items-center rounded-lg text-xs font-medium text-zinc-500 transition-colors hover:bg-zinc-200/60 hover:text-zinc-900 ${
+            className={`flex items-center rounded-lg text-xs font-medium text-[color:var(--text-muted)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[color:var(--text-primary)] ${
               isCompact ? 'justify-center p-2' : 'gap-2 px-2.5 py-1.5'
             }`}
           >
-            <Globe className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            <Globe className="h-3.5 w-3.5 shrink-0 text-[color:var(--text-muted)]" />
             {!isCompact && <span className="truncate">Cổng tuyển dụng công khai</span>}
           </NavLink>
         )}
 
         <div
-          className={`flex items-center rounded-xl border border-zinc-200/80 bg-white p-2 shadow-card ${
+          className={`flex items-center rounded-xl border border-[color:var(--border-subtle)] bg-[var(--bg-surface)] p-2 shadow-card ${
             isCompact ? 'justify-center' : 'gap-2.5'
           }`}
         >
           <div
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-xs font-semibold text-white"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--action-bg)] text-xs font-semibold text-[color:var(--action-text)]"
             title={isCompact ? `${displayName} (${roleMeta.label})` : undefined}
           >
             {getInitials(displayName)}
@@ -530,17 +534,17 @@ export default function AppLayout() {
           {!isCompact && (
             <>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px] font-semibold leading-tight text-zinc-950">
+                <div className="truncate text-[13px] font-semibold leading-tight text-[color:var(--text-primary)]">
                   {displayName}
                 </div>
-                <div className="mt-0.5 truncate text-[11px] font-medium text-zinc-500">
+                <div className="mt-0.5 truncate text-[11px] font-medium text-[color:var(--text-muted)]">
                   {roleMeta.label}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setLogoutConfirmOpen(true)}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[color:var(--text-muted)] transition-colors duration-150 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-400"
                 title="Đăng xuất"
                 aria-label="Đăng xuất"
               >
@@ -554,10 +558,10 @@ export default function AppLayout() {
   );
 
   return (
-    <div className="flex min-h-dvh bg-[#F7F7F5] text-zinc-900">
+    <div className="flex min-h-dvh bg-[var(--bg-canvas)] text-[color:var(--text-primary)]">
       {/* Desktop Fixed Sidebar */}
       <aside
-        className={`hidden shrink-0 border-r border-zinc-200/80 bg-[#F5F5F3] transition-[width] duration-200 lg:sticky lg:top-0 lg:block lg:h-dvh ${
+        className={`hidden shrink-0 border-r border-[color:var(--border-subtle)] bg-[var(--bg-header)] transition-[width] duration-200 lg:sticky lg:top-0 lg:block lg:h-dvh ${
           collapsed ? 'w-[64px]' : 'w-[232px]'
         }`}
       >
@@ -573,10 +577,10 @@ export default function AppLayout() {
           aria-label="Menu điều hướng"
         >
           <div
-            className="fixed inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-zinc-950/45"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 h-dvh w-[272px] max-w-[85vw] border-r border-zinc-200 bg-[#F5F5F3] shadow-2xl">
+          <aside className="relative z-10 h-dvh w-[272px] max-w-[85vw] border-r border-[color:var(--border-subtle)] bg-[var(--bg-header)] shadow-pop">
             {renderSidebarContent(false)}
           </aside>
         </div>
@@ -585,13 +589,13 @@ export default function AppLayout() {
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Sticky Topbar */}
-        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-zinc-200/80 bg-white/90 px-4 backdrop-blur-md lg:px-6">
+        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[color:var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 backdrop-blur-sm lg:px-6">
           {/* Left: Toggle + Breadcrumb */}
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 transition-colors hover:bg-gray-50 lg:hidden"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[color:var(--border-subtle)] bg-[var(--bg-surface)] text-[color:var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--bg-hover)] lg:hidden"
               aria-label="Mở menu"
             >
               <Menu className="h-4 w-4" />
@@ -599,7 +603,7 @@ export default function AppLayout() {
             <button
               type="button"
               onClick={() => setCollapsed((v) => !v)}
-              className="hidden h-9 w-9 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-800 lg:flex"
+              className="hidden h-8 w-8 items-center justify-center rounded-lg border border-[color:var(--border-subtle)] bg-[var(--bg-surface)] text-[color:var(--text-muted)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[color:var(--text-primary)] lg:flex"
               aria-label={collapsed ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'}
               title={collapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'}
             >
@@ -613,16 +617,16 @@ export default function AppLayout() {
             <div className="min-w-0">
               {activeRouteInfo ? (
                 <div className="flex items-center gap-1.5 text-sm">
-                  <span className="hidden text-gray-400 sm:inline">
+                  <span className="hidden text-[color:var(--text-muted)] sm:inline">
                     {activeRouteInfo.sectionLabel}
                   </span>
-                  <ChevronRight className="hidden h-3.5 w-3.5 text-gray-300 sm:inline" />
-                  <span className="truncate font-semibold text-gray-900">
+                  <ChevronRight className="hidden h-3.5 w-3.5 text-[color:var(--text-placeholder)] sm:inline" />
+                  <span className="truncate font-semibold text-[color:var(--text-primary)]">
                     {activeRouteInfo.label}
                   </span>
                 </div>
               ) : (
-                <span className="truncate text-sm font-semibold text-zinc-950">
+                <span className="truncate text-sm font-semibold text-[color:var(--text-primary)]">
                   Kora
                 </span>
               )}
@@ -633,17 +637,17 @@ export default function AppLayout() {
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="hidden h-9 w-full max-w-xs items-center gap-2 rounded-lg border border-gray-200 bg-gray-50/80 px-3 text-xs text-gray-500 transition-colors hover:border-gray-300 hover:bg-white md:flex lg:max-w-sm"
+            className="hidden h-8 w-full max-w-xs items-center gap-2 rounded-lg border border-[color:var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-3 text-xs text-[color:var(--text-muted)] transition-colors duration-150 hover:border-[color:var(--border-strong)] hover:bg-[var(--bg-surface)] md:flex lg:max-w-sm"
             aria-label="Tìm kiếm nhanh trang"
           >
-            <Search className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+            <Search className="h-3.5 w-3.5 shrink-0 text-[color:var(--text-muted)]" />
             <span className="flex-1 truncate text-left">Tìm nhanh chức năng...</span>
-            <kbd className="rounded border border-gray-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-gray-500">
+            <kbd className="rounded border border-[color:var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[color:var(--text-muted)]">
               ⌘K
             </kbd>
           </button>
 
-          {/* Right: Role Pill + Quick AI + Notification Bell + Mobile Logout */}
+          {/* Right: Role Pill + Theme Toggle + Notification Bell + Collapsed Logout */}
           <div className="flex items-center gap-2">
             <span
               className={`hidden items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ring-1 ring-inset xl:inline-flex ${roleMeta.badge}`}
@@ -654,8 +658,18 @@ export default function AppLayout() {
 
             <button
               type="button"
+              onClick={toggleTheme}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[color:var(--border-subtle)] bg-[var(--bg-surface)] text-[color:var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[color:var(--text-primary)]"
+              aria-label={isDark ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
+              title={isDark ? 'Giao diện sáng' : 'Giao diện tối'}
+            >
+              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+
+            <button
+              type="button"
               onClick={() => navigate('/notifications')}
-              className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900"
+              className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-[color:var(--border-subtle)] bg-[var(--bg-surface)] text-[color:var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[color:var(--text-primary)]"
               aria-label={
                 unreadCount > 0 ? `Thông báo, ${unreadCount} chưa đọc` : 'Thông báo'
               }
@@ -663,7 +677,7 @@ export default function AppLayout() {
             >
               <Bell className="h-4 w-4" />
               {unreadCount > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white ring-2 ring-white">
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white ring-2 ring-[color:var(--bg-surface)]">
                   {unreadCount > 9 ? '9+' : unreadCount}
                 </span>
               )}
@@ -673,7 +687,7 @@ export default function AppLayout() {
               <button
                 type="button"
                 onClick={() => setLogoutConfirmOpen(true)}
-                className="hidden h-9 w-9 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600 lg:flex"
+                className="hidden h-8 w-8 items-center justify-center rounded-lg border border-[color:var(--border-subtle)] bg-[var(--bg-surface)] text-[color:var(--text-muted)] transition-colors duration-150 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-400 lg:flex"
                 title="Đăng xuất"
                 aria-label="Đăng xuất"
               >

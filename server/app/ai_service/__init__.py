@@ -15,6 +15,7 @@ from .provider import (
     AIResponseError,
     AIUnavailableError,
     get_ai_config,
+    get_available_chat_models,
     get_provider,
 )
 
@@ -28,6 +29,7 @@ __all__ = [
     "embed_text",
     "embed_texts",
     "get_ai_config",
+    "get_available_chat_models",
     "get_provider",
 ]
 

@@ -83,6 +83,7 @@ import com.hrmai.app.core.ui.theme.CharcoalElevated
 import com.hrmai.app.core.ui.theme.CharcoalPrimary
 import com.hrmai.app.core.ui.theme.InkDark
 import com.hrmai.app.core.ui.theme.InkMuted
+import com.hrmai.app.core.ui.theme.OnDarkMuted
 import com.hrmai.app.core.ui.theme.SuccessGreen
 import com.hrmai.app.core.ui.theme.TealGlow
 import com.hrmai.app.core.ui.theme.WarningAmber
@@ -133,7 +134,7 @@ private fun HomeScreen(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item {
+            item(key = "header", contentType = "header") {
                 HomeHeader(
                     state = state,
                     onOpenNotifications = onOpenNotifications,
@@ -141,14 +142,14 @@ private fun HomeScreen(
                 )
             }
 
-            item {
+            item(key = "kora_banner", contentType = "banner") {
                 KoraQuickAskBanner(
                     onClick = { onOpenRoute(Routes.CHATBOT) },
                     modifier = Modifier.listItemEnter(1),
                 )
             }
 
-            item {
+            item(key = "attendance_card", contentType = "attendance") {
                 TodayAttendanceCard(
                     block = state.today,
                     onOpenRoute = onOpenRoute,
@@ -157,7 +158,7 @@ private fun HomeScreen(
                 )
             }
 
-            item {
+            item(key = "primary_row", contentType = if (shortcutsFirst) "shortcuts" else "stats") {
                 if (shortcutsFirst) {
                     ShortcutsGrid(
                         role = role,
@@ -170,7 +171,7 @@ private fun HomeScreen(
                 }
             }
 
-            item {
+            item(key = "secondary_row", contentType = if (shortcutsFirst) "stats" else "shortcuts") {
                 if (shortcutsFirst) {
                     StatsRow(state = state, modifier = Modifier.listItemEnter(3))
                 } else {
@@ -183,7 +184,7 @@ private fun HomeScreen(
                 }
             }
 
-            item {
+            item(key = "ann_header", contentType = "section") {
                 SectionHeader(
                     title = "Thông báo mới",
                     actionLabel = "Xem tất cả",
@@ -191,8 +192,8 @@ private fun HomeScreen(
                 )
             }
             when (val block = state.announcements) {
-                is Block.Loading -> item { SkeletonBlock(heightDp = 96) }
-                is Block.Failed -> item {
+                is Block.Loading -> item(contentType = "skeleton") { SkeletonBlock(heightDp = 96) }
+                is Block.Failed -> item(contentType = "error") {
                     Column {
                         Text(
                             text = "Chưa tải được thông báo.",
@@ -204,9 +205,13 @@ private fun HomeScreen(
                 }
                 is Block.Content -> {
                     if (block.value.isEmpty()) {
-                        item { EmptyState("Chưa có thông báo nào.") }
+                        item(contentType = "empty") { EmptyState("Chưa có thông báo nào.") }
                     } else {
-                        itemsIndexed(block.value, key = { _, ann -> ann.id ?: ann.hashCode() }) { index, ann ->
+                        itemsIndexed(
+                            items = block.value,
+                            key = { _, ann -> ann.id ?: ann.hashCode() },
+                            contentType = { _, _ -> "announcement" },
+                        ) { index, ann ->
                             AnnouncementRow(
                                 announcement = ann,
                                 onClick = { onOpenRoute(Routes.ANNOUNCEMENTS) },
@@ -217,10 +222,10 @@ private fun HomeScreen(
                 }
             }
 
-            item { SectionHeader(title = "Hoạt động gần đây") }
+            item(key = "act_header", contentType = "section") { SectionHeader(title = "Hoạt động gần đây") }
             when (val block = state.activity) {
-                is Block.Loading -> item { SkeletonBlock(heightDp = 120) }
-                is Block.Failed -> item {
+                is Block.Loading -> item(contentType = "skeleton") { SkeletonBlock(heightDp = 120) }
+                is Block.Failed -> item(contentType = "error") {
                     Column {
                         Text(
                             text = "Chưa tải được hoạt động gần đây.",
@@ -232,9 +237,13 @@ private fun HomeScreen(
                 }
                 is Block.Content -> {
                     if (block.value.isEmpty()) {
-                        item { EmptyState("Chưa có hoạt động nào gần đây.") }
+                        item(contentType = "empty") { EmptyState("Chưa có hoạt động nào gần đây.") }
                     } else {
-                        itemsIndexed(block.value) { index, act ->
+                        itemsIndexed(
+                            items = block.value,
+                            key = { idx, act -> "act_${act.hashCode()}_$idx" },
+                            contentType = { _, _ -> "activity" },
+                        ) { index, act ->
                             ActivityRow(
                                 activity = act,
                                 modifier = Modifier.listItemEnter(index),
@@ -337,17 +346,26 @@ private fun KoraQuickAskBanner(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    HrmCard(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .pressable { onClick() },
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.White)
+            .border(
+                width = 1.2.dp,
+                brush = Brush.horizontalGradient(
+                    listOf(Color(0xFF0D9488), Color(0xFF6366F1), Color(0xFFF59E0B)),
+                ),
+                shape = RoundedCornerShape(20.dp),
+            )
+            .pressable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            KoraMascotAvatar(sizeDp = 34, showOnlineDot = true)
+            KoraMascotAvatar(sizeDp = 36, showOnlineDot = true)
             Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(
                     text = "Hỏi trợ lý Kora AI",
@@ -365,15 +383,15 @@ private fun KoraQuickAskBanner(
             }
             Box(
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
-                    .background(BrandBlueSoft),
+                    .background(Brush.linearGradient(listOf(Color(0xFF0D9488), Color(0xFF4F46E5)))),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     Icons.Filled.ChevronRight,
                     contentDescription = "Mở Kora AI",
-                    tint = BrandBlue,
+                    tint = Color.White,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -391,9 +409,14 @@ private fun TodayAttendanceCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(Brush.linearGradient(listOf(CharcoalPrimary, CharcoalElevated)))
-            .padding(18.dp),
+            .clip(RoundedCornerShape(20.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF0B3B36), Color(0xFF0F5E55), Color(0xFF147E71)),
+                ),
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(20.dp))
+            .padding(16.dp),
     ) {
         when (block) {
             is Block.Loading -> SkeletonBlock(heightDp = 92)
@@ -461,7 +484,7 @@ private fun TodayAttendanceCard(
                                 Text(
                                     text = Format.dateOf(Format.today()),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.62f),
+                                    color = OnDarkMuted,
                                 )
                             }
                         }
@@ -527,7 +550,7 @@ private fun TodayAttendanceCard(
                         onClick = { onOpenRoute(Routes.ATTENDANCE) },
                         modifier = Modifier.fillMaxWidth().height(46.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = BrandBlue,
+                            containerColor = Color(0xFF10B981),
                             contentColor = Color.White,
                         ),
                         shape = RoundedCornerShape(14.dp),
@@ -548,20 +571,20 @@ private fun TodayAttendanceCard(
 private fun DarkTimeChip(label: String, value: String, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.07f))
-            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.6f),
+            color = OnDarkMuted,
         )
         Spacer(Modifier.height(2.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.Bold,
             color = Color.White,
         )
@@ -574,11 +597,28 @@ private fun StatsRow(state: HomeUiState, modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Phép còn
+        // Phép còn (Sky Blue accent)
         HrmCard(modifier = Modifier.weight(1f)) {
             Column {
-                Text("Phép còn", style = MaterialTheme.typography.labelMedium, color = InkMuted)
-                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFE0F2FE)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.CalendarToday,
+                            contentDescription = null,
+                            tint = Color(0xFF0284C7),
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text("Phép còn", style = MaterialTheme.typography.labelMedium, color = InkMuted)
+                }
+                Spacer(Modifier.height(8.dp))
                 when (state.leaveBalances) {
                     is Block.Loading -> SkeletonBlock(heightDp = 28)
                     is Block.Failed -> Text("—", style = MaterialTheme.typography.titleLarge)
@@ -593,18 +633,35 @@ private fun StatsRow(state: HomeUiState, modifier: Modifier = Modifier) {
                             text = formatDays(animated.toDouble()),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = BrandBlue,
+                            color = Color(0xFF0284C7),
                         )
                     }
                 }
                 Text("ngày", style = MaterialTheme.typography.bodySmall, color = InkMuted)
             }
         }
-        // Điểm thưởng
+        // Điểm thưởng (Warm Gold accent)
         HrmCard(modifier = Modifier.weight(1f)) {
             Column {
-                Text("Điểm thưởng", style = MaterialTheme.typography.labelMedium, color = InkMuted)
-                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFFEF3C7)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.EmojiEvents,
+                            contentDescription = null,
+                            tint = Color(0xFFD97706),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text("Điểm thưởng", style = MaterialTheme.typography.labelMedium, color = InkMuted)
+                }
+                Spacer(Modifier.height(8.dp))
                 when (val block = state.points) {
                     is Block.Loading -> SkeletonBlock(heightDp = 28)
                     is Block.Failed -> Text("—", style = MaterialTheme.typography.titleLarge)
@@ -618,7 +675,7 @@ private fun StatsRow(state: HomeUiState, modifier: Modifier = Modifier) {
                             text = animated.toString(),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = BrandBlue,
+                            color = Color(0xFFD97706),
                         )
                     }
                 }
@@ -687,20 +744,39 @@ private fun ShortcutsGrid(
             }
         }
     }
+    val shortcutPalettes = listOf(
+        Color(0xFFEEF2FF) to Color(0xFF4F46E5), // Royal Indigo
+        Color(0xFFCCFBF1) to Color(0xFF0D9488), // Emerald Teal
+        Color(0xFFFEF3C7) to Color(0xFFD97706), // Warm Amber
+        Color(0xFFFFE4E6) to Color(0xFFE11D48), // Vivid Rose
+    )
     HrmCard(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            shortcuts.forEach { (route, label, icon) ->
-                ShortcutItem(label = label, icon = icon, onClick = { onOpenRoute(route) })
+            shortcuts.forEachIndexed { idx, (route, label, icon) ->
+                val (tileBg, iconTint) = shortcutPalettes[idx % shortcutPalettes.size]
+                ShortcutItem(
+                    label = label,
+                    icon = icon,
+                    tileBg = tileBg,
+                    iconTint = iconTint,
+                    onClick = { onOpenRoute(route) },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ShortcutItem(label: String, icon: ImageVector, onClick: () -> Unit) {
+private fun ShortcutItem(
+    label: String,
+    icon: ImageVector,
+    tileBg: Color,
+    iconTint: Color,
+    onClick: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .width(80.dp)
@@ -712,12 +788,11 @@ private fun ShortcutItem(label: String, icon: ImageVector, onClick: () -> Unit) 
         Box(
             modifier = Modifier
                 .size(48.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(BrandBlueSoft)
-                .border(1.dp, BrandBlue.copy(alpha = 0.14f), RoundedCornerShape(16.dp)),
+                .clip(RoundedCornerShape(15.dp))
+                .background(tileBg),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = label, tint = BrandBlue, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription = label, tint = iconTint, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.height(7.dp))
         Text(

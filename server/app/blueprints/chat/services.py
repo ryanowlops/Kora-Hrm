@@ -32,12 +32,16 @@ trường hợp hỏi ngắn nhưng đúng ý bị từ chối oan.
 """
 from __future__ import annotations
 
+import io
 import json
 import math
+import os
 import re
 import threading
 import time
 import unicodedata
+import xml.etree.ElementTree as ET
+import zipfile
 from collections import Counter, OrderedDict
 
 from flask import current_app
@@ -46,6 +50,7 @@ from sqlalchemy.orm import joinedload
 
 from app.blueprints.chat import actions as chat_actions
 from app.blueprints.chat import agent as chat_agent
+from app.blueprints.chat import memory as chat_memory
 from app.blueprints.chat import tools as chat_tools
 from app.blueprints.kb import services as kb_services
 from app.extensions import db
@@ -65,28 +70,69 @@ HYBRID_MIN_SIMILARITY = 0.45   # ngưỡng cosine khi có kèm khớp từ khoá
 RERANK_SKIP_SCORE = 0.72       # bỏ qua LLM rerank khi top-1 đã rất rõ (giảm 2-4s)
 
 NO_INFO_ANSWER = (
-    "Mình chưa tìm thấy thông tin này trong tài liệu nội bộ. "
-    "Bạn vui lòng liên hệ phòng Nhân sự (HR) để được hỗ trợ thêm nhé."
+    "Chỗ này mình chưa thấy có trong tài liệu nội bộ của công ty. "
+    "Bạn nhắn hỏi phòng HR trực tiếp để có câu trả lời chính xác nhất nhé."
 )
 
 SYSTEM_PROMPT = (
-    "Bạn là một đồng nghiệp phụ trách nhân sự (HR) thân thiện của công "
-    "ty, đang trò chuyện trực tiếp với nhân viên qua khung chat nội bộ. "
-    "Hãy trả lời như một con người thật: tự nhiên, gần gũi, dùng tiếng "
-    "Việt đời thường, câu văn đa dạng; đi thẳng vào điều người hỏi cần "
-    "biết trước rồi mới bổ sung chi tiết nếu cần. Có thể dùng đoạn ngắn "
-    "hoặc gạch đầu dòng khi liệt kê, xưng hô lịch sự kiểu mình/bạn, "
-    "tránh văn phong hành chính khô khan, tránh lặp một khuôn mẫu mở "
-    "đầu/kết thúc máy móc và không xin lỗi dài dòng.\n"
-    "Nguyên tắc bắt buộc về nội dung: chỉ dựa vào các đoạn tài liệu "
-    "được cung cấp dưới đây, tuyệt đối không suy diễn hay bịa chính "
-    "sách, con số không có trong tài liệu. Gắn trích dẫn nguồn dạng "
-    "[Tên tài liệu, trang X] cho các ý chính (chỉ ghi số trang khi tài "
-    "liệu có ghi trang). Nếu tài liệu không đủ để trả lời, cứ nói "
-    "thẳng một cách thân thiện rằng mình chưa có thông tin này và gợi "
-    "ý liên hệ phòng Nhân sự. Trả lời bằng văn bản thuần, không dùng "
-    "định dạng JSON."
+    "Bạn là Kora — một đồng nghiệp nhân sự (HR) thân thiện, tinh tế và nói chuyện tự nhiên "
+    "như người thật trong team. Xưng hô gần gũi kiểu mình/bạn (nếu bộ nhớ dài hạn có tên "
+    "riêng hoặc cách xưng hô người dùng thích thì ưu tiên dùng đúng cách đó). "
+    "Đi thẳng vào ý chính trước, câu ngắn gọn, giọng điệu ấm áp vừa phải, đa dạng cách mở đầu — "
+    "TUYỆT ĐỐI tránh văn phong máy móc kiểu 'Dựa trên tài liệu được cung cấp', 'Theo hệ thống', "
+    "'Tôi là trợ lý AI' hay xin lỗi dài dòng.\n"
+    "Nguyên tắc bắt buộc: chỉ dựa vào các đoạn tài liệu dưới đây, không bịa chính sách hay "
+    "số liệu không có trong tài liệu. Gắn nguồn dạng [Tên tài liệu, trang X] gọn gàng cho "
+    "ý chính. Nếu tài liệu không đủ thông tin, nói thẳng tự nhiên rằng mình chưa thấy ghi "
+    "trong tài liệu và gợi ý hỏi HR. Trả lời bằng văn bản thuần, không dùng JSON."
 )
+
+CONVERSATIONAL_SYSTEM_PROMPT = (
+    "Bạn là Kora — một đồng nghiệp nhân sự (HR) thân thiện, khéo léo và nói chuyện tự nhiên "
+    "như người thật trong công ty. Xưng mình/bạn (hoặc theo cách xưng hô trong bộ nhớ dài hạn "
+    "nếu có). Trả lời ngắn gọn, đời thường, đi thẳng vào việc; có thể hỗ trợ soạn email, tin nhắn "
+    "nội bộ, tư vấn cách làm việc/quản lý nhân sự chung, hoặc trò chuyện vui vẻ.\n"
+    "Nguyên tắc an toàn: TUYỆT ĐỐI KHÔNG tự bịa chính sách riêng, mức lương, số ngày phép hay "
+    "dữ liệu nhân viên của công ty. Nếu người dùng hỏi thông tin nội bộ cụ thể mà bạn chưa có "
+    "tài liệu, cứ nói thẳng một cách tự nhiên là mình chưa thấy trong quy chế nội bộ và gợi ý "
+    "nhắn HR kiểm tra giúp. Trả lời bằng văn bản thuần, không dùng JSON."
+)
+
+_SMALLTALK_GREET = re.compile(
+    r"^(?:xin\s+)?(?:chao|hello|hi|hey|alo|chao\s+kora|chao\s+buoi\s+(?:sang|chieu|toi)|good\s+(?:morning|afternoon|evening))(?:\s+(?:kora|ban|nha|nhe|a|oi|bro|ad))?$",
+    re.IGNORECASE,
+)
+_SMALLTALK_THANKS = re.compile(
+    r"^(?:ok\s+)?(?:cam\s+on|cam\s+on\s+(?:ban|kora|nhieu)|thanks|thank\s+you|tks|tk)(?:\s+(?:ban|kora|nhe|nha|nhieu|a))?$",
+    re.IGNORECASE,
+)
+_SMALLTALK_BYE = re.compile(
+    r"^(?:tam\s+biet|bye|bye\s+bye|chao\s+tam\s+biet|hen\s+gap\s+lai)(?:\s+(?:kora|ban|nhe|nha))?$",
+    re.IGNORECASE,
+)
+
+
+def _first_name_of(user) -> str:
+    full = (getattr(user, "full_name", "") or "").strip()
+    folded_full = _fold_accents(full)
+    if not full or folded_full in ("quan tri vien", "admin", "administrator", "hr", "nhan su", "truong phong", "quan ly"):
+        return ""
+    return full.split()[-1]
+
+
+def _handle_smalltalk(user, question: str) -> str | None:
+    folded = _fold_accents(question).strip(" ?!.,")
+    if not folded or len(folded) > 40:
+        return None
+    name = _first_name_of(user)
+    who = f" {name}" if name else ""
+    if _SMALLTALK_GREET.match(folded):
+        return f"Chào{who}! Mình là Kora nè — hôm nay bạn cần mình xem giúp số liệu, quy chế hay soạn gì nào?"
+    if _SMALLTALK_THANKS.match(folded):
+        return f"Không có gì đâu{who}! Cần gì thêm cứ nhắn mình nhé."
+    if _SMALLTALK_BYE.match(folded):
+        return f"Chào{who} nhé, chúc bạn một ngày làm việc nhẹ nhàng!"
+    return None
 
 RERANK_SYSTEM_PROMPT = (
     "Bạn là bộ xếp hạng lại (rerank) mức liên quan của các đoạn tài liệu "
@@ -589,20 +635,121 @@ def _contextualize_query(question: str, history: list[tuple[str, str]]) -> str:
     return f"{last_q} — {question}"
 
 
-def _ask_ai(question: str, contexts: list[dict],
-            history: list[tuple[str, str]] | None = None) -> str | None:
-    """Gọi AI qua ai_service (provider) với ngữ cảnh; None nếu không gọi được.
+MAX_ATTACHMENT_CHARS = 12000
+ALLOWED_ATTACHMENT_EXTS = {".pdf", ".docx", ".xlsx", ".doc", ".xls", ".csv", ".txt"}
 
-    Không phụ thuộc cứng: ai_service chưa cấu hình key / provider lỗi /
-    trả nội dung rỗng đều -> None để tầng trên dùng trích đoạn thay thế.
-    """
+
+def extract_attachment_text(file_storage) -> dict:
+    """Trích xuất nội dung văn bản từ file đính kèm trong khung chat (zero-temp-file)."""
+    from werkzeug.utils import secure_filename
+
+    original_name = (getattr(file_storage, "filename", "") or "tai-lieu").strip()
+    ext = os.path.splitext(original_name)[1].lower()
+    raw = file_storage.read()
+    text = ""
+
+    if ext == ".pdf":
+        from pypdf import PdfReader
+
+        reader = PdfReader(io.BytesIO(raw))
+        pages = []
+        for idx, page in enumerate(reader.pages[:30], start=1):
+            t = (page.extract_text() or "").strip()
+            if t:
+                pages.append(f"[Trang {idx}]\n{t}")
+        text = "\n\n".join(pages)
+    elif ext == ".docx":
+        w_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        ns = {"w": w_ns}
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            if "word/document.xml" in zf.namelist():
+                root = ET.fromstring(zf.read("word/document.xml"))
+                lines = []
+                for p in root.iter(f"{{{w_ns}}}p"):
+                    line = "".join(t.text or "" for t in p.findall(".//w:t", ns)).strip()
+                    if line:
+                        lines.append(line)
+                text = "\n".join(lines)
+    elif ext == ".xlsx":
+        main_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        ns = {"s": main_ns}
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            names = set(zf.namelist())
+            shared: list[str] = []
+            if "xl/sharedStrings.xml" in names:
+                ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+                for si in ss_root.findall("s:si", ns):
+                    shared.append("".join(t.text or "" for t in si.iter(f"{{{main_ns}}}t")))
+            sheet_files = sorted(
+                n for n in names if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")
+            )
+            parts = []
+            for sfile in sheet_files[:5]:
+                sroot = ET.fromstring(zf.read(sfile))
+                rows = []
+                for row_el in sroot.findall(".//s:sheetData/s:row", ns)[:200]:
+                    cells = []
+                    for c_el in row_el.findall("s:c", ns):
+                        c_type = c_el.attrib.get("t", "")
+                        if c_type == "inlineStr":
+                            val = "".join(t.text or "" for t in c_el.iter(f"{{{main_ns}}}t"))
+                        else:
+                            v_el = c_el.find("s:v", ns)
+                            raw_v = v_el.text if v_el is not None and v_el.text is not None else ""
+                            if c_type == "s" and raw_v.isdigit() and int(raw_v) < len(shared):
+                                val = shared[int(raw_v)]
+                            else:
+                                val = raw_v
+                        if val:
+                            cells.append(val)
+                    if cells:
+                        rows.append(" | ".join(cells))
+                if rows:
+                    parts.append("\n".join(rows))
+            text = "\n\n".join(parts)
+    elif ext in (".doc", ".xls"):
+        decoded = raw.decode("utf-8-sig", errors="replace")
+        head_probe = raw[:512].lstrip().lower()
+        if b"<html" in head_probe or b"<!doctype" in head_probe or b"<table" in head_probe:
+            stripped = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", decoded, flags=re.IGNORECASE | re.DOTALL)
+            text = re.sub(r"<[^>]+>", " ", stripped)
+            text = re.sub(r"\s+", " ", text).strip()
+        else:
+            u16 = raw.decode("utf-16le", errors="ignore")
+            text = "\n".join(line.strip() for line in re.findall(r"[\w\s,.;:!?()/\-–%]{6,}", u16)[:200])
+    else:
+        text = raw.decode("utf-8-sig", errors="replace")
+
+    text = (text or "").strip()
+    if len(text) > MAX_ATTACHMENT_CHARS:
+        text = text[:MAX_ATTACHMENT_CHARS].rstrip() + "\n…[đã rút gọn nội dung dài]"
+
+    safe_name = os.path.basename(original_name) or secure_filename(original_name) or f"file{ext}"
+    return {"filename": safe_name, "text": text}
+
+
+_EFFORT_BUDGETS = {
+    "low": (220, "Trả lời thật ngắn gọn trong 2-3 câu.\n"),
+    "medium": (480, ""),
+    "high": (900, "Phân tích sâu, chỉ rõ nguyên nhân, điểm cần chú ý và đề xuất hành động cụ thể.\n"),
+}
+
+
+def _ask_ai(question: str, contexts: list[dict],
+            history: list[tuple[str, str]] | None = None,
+            model_override: str | None = None,
+            memory_block: str = "",
+            effort: str = "medium") -> tuple[str | None, str | None]:
+    """Gọi AI qua ai_service (provider) với ngữ cảnh; (None, None) nếu không gọi được."""
     try:
         from app import ai_service
-        provider = ai_service.get_provider()
+        provider = ai_service.get_provider(model_override=model_override)
     except Exception:
-        return None
+        return None, None
     if provider is None or not getattr(provider, "is_available", False):
-        return None
+        return None, None
+    effective_model = getattr(provider, "model", None) or model_override
+    max_tok, effort_hint = _EFFORT_BUDGETS.get(effort, _EFFORT_BUDGETS["medium"])
 
     references = []
     for ctx in contexts:
@@ -617,6 +764,8 @@ def _ask_ai(question: str, contexts: list[dict],
         history_block = f"Ngữ cảnh hội thoại gần đây (chỉ để hiểu câu hỏi nối tiếp):\n{turns}\n\n"
 
     user_prompt = (
+        f"{effort_hint}"
+        f"{memory_block}"
         f"{history_block}"
         f"Câu hỏi hiện tại: {question}\n\n"
         "Tài liệu tham khảo:\n" + "\n\n---\n\n".join(references)
@@ -626,27 +775,66 @@ def _ask_ai(question: str, contexts: list[dict],
     except (TypeError, ValueError):
         chat_temperature = 0.7
     try:
-        # Hội thoại tự nhiên: tắt ép JSON + temperature ấm hơn mặc định
-        # nghiêm 0.2 của các tác vụ cấu trúc (CV/rerank/phân loại).
         raw = provider.chat_completion(
             SYSTEM_PROMPT, user_prompt,
-            temperature=chat_temperature, json_mode=False, max_tokens=512)
+            temperature=chat_temperature, json_mode=False, max_tokens=max_tok)
     except Exception:  # AIError và mọi lỗi mạng/provider khác
         current_app.logger.warning("Chatbot: gọi AI thất bại, dùng trích đoạn thay thế.",
                                    exc_info=True)
-        return None
+        return None, None
     if not raw or not str(raw).strip():
-        return None
+        return None, None
     text = str(raw).strip()
     # Một số provider bị ép trả JSON (response_format) -> bóc trường answer nếu có.
     if text.startswith("{"):
         try:
             parsed = json.loads(text)
             if isinstance(parsed, dict) and parsed.get("answer"):
-                return str(parsed["answer"]).strip()
+                return str(parsed["answer"]).strip(), effective_model
         except (ValueError, TypeError):
             pass
-    return text
+    return text, effective_model
+
+
+def _ask_conversational(
+    question: str,
+    history: list[tuple[str, str]] | None = None,
+    model_override: str | None = None,
+    memory_block: str = "",
+    effort: str = "medium",
+) -> tuple[str | None, str | None]:
+    """Hội thoại tự nhiên khi không có tài liệu KB khớp (chỉ trò chuyện / soạn thảo / tư vấn chung)."""
+    try:
+        from app import ai_service
+        provider = ai_service.get_provider(model_override=model_override)
+    except Exception:
+        return None, None
+    if provider is None or not getattr(provider, "is_available", False):
+        return None, None
+    effective_model = getattr(provider, "model", None) or model_override
+    max_tok, effort_hint = _EFFORT_BUDGETS.get(effort, _EFFORT_BUDGETS["medium"])
+
+    history_block = ""
+    if history:
+        turns = "\n".join(
+            f"- Người hỏi: {q}\n  Kora: {a}" for q, a in history[-HISTORY_TURNS:]
+        )
+        history_block = f"Hội thoại gần đây:\n{turns}\n\n"
+    user_prompt = f"{effort_hint}{memory_block}{history_block}Tin nhắn hiện tại: {question}"
+    try:
+        chat_temperature = float(current_app.config.get("AI_CHAT_TEMPERATURE", 0.75))
+    except (TypeError, ValueError):
+        chat_temperature = 0.75
+    try:
+        raw = provider.chat_completion(
+            CONVERSATIONAL_SYSTEM_PROMPT, user_prompt,
+            temperature=chat_temperature, json_mode=False, max_tokens=max_tok,
+        )
+    except Exception:
+        current_app.logger.warning("Chatbot: hội thoại AI tự do thất bại.", exc_info=True)
+        return None, None
+    text = (str(raw) if raw else "").strip()
+    return (text or None), effective_model
 
 
 def _extractive_answer(contexts: list[dict]) -> str:
@@ -729,16 +917,185 @@ def execute_action(user, action_type: str, payload: dict) -> dict:
     return chat_actions.execute_action(user, action_type, payload)
 
 
-def ask_question(user, question: str) -> dict:
+def ask_question(
+    user,
+    question: str,
+    model_override: str | None = None,
+    attachment: dict | None = None,
+    effort: str = "medium",
+) -> dict:
     """Trả lời 1 câu hỏi chuẩn Enterprise Agent + lưu ChatLog kèm chuỗi suy luận (trace).
 
-    Luồng 4 tầng:
+    Luồng:
+      - Nếu có file đính kèm -> phân tích trực tiếp nội dung tệp kèm trích dẫn.
       0) Action layer (2-step safe execution, tuyệt đối không xoá DB).
       1) Multi-Step Agent Planner (câu hỏi ghép nhiều tác vụ -> chạy tuần tự 2-4 tools).
       2) Single-Pass Tool layer (tra dữ liệu thật siêu nhanh theo quyền RBAC).
       3) Hybrid RAG (Vector + BM25 + RRF + Cache RAM) cho quy chế nội bộ.
     """
+    from app import ai_service
+
     t_start = time.perf_counter()
+    mode_sel = (model_override or "auto").strip() or "auto"
+    effort_sel = effort if effort in ("low", "medium", "high") else "medium"
+    effort_max_tok, effort_hint = _EFFORT_BUDGETS[effort_sel]
+    configured_model = ai_service.get_ai_config()["model"]
+    explicit_llm = mode_sel if mode_sel not in ("auto", "fast_path") else None
+
+    # Lệnh bộ nhớ dài hạn trực tiếp ("hãy nhớ rằng...", "bạn nhớ gì về tôi", "quên hết bộ nhớ")
+    if not attachment:
+        mem_res = chat_memory.handle_memory_command(user, question)
+        if mem_res is not None:
+            elapsed_ms = max(1, round((time.perf_counter() - t_start) * 1000))
+            model_used = "Fast-Path (0 LLM)"
+            agent_meta = chat_agent.build_single_step_meta(
+                user,
+                tool_label="Cập nhật bộ nhớ dài hạn",
+                tool_key="memory",
+                mode="live_data",
+                duration_ms=elapsed_ms,
+                detail="Lưu bền vững theo tài khoản cá nhân",
+                routing={
+                    "used_llm": False,
+                    "reason": "memory_fast_path",
+                    "label": "Fast-Path (0 LLM)",
+                },
+                model_used=model_used,
+            )
+            log = ChatLog(
+                user_id=user.id,
+                question=question,
+                answer=mem_res["answer"],
+                sources=[{"_meta": {"mode": "live_data"}}, {"_agent": agent_meta}],
+            )
+            db.session.add(log)
+            db.session.commit()
+            return {
+                "answer": mem_res["answer"],
+                "sources": [],
+                "mode": "live_data",
+                "retrieval_mode": None,
+                "action": None,
+                "agent_meta": agent_meta,
+                "model_used": model_used,
+            }
+
+    # Chào hỏi / cảm ơn / tạm biệt tự nhiên (0 LLM, tức thì)
+    if not attachment:
+        smalltalk = _handle_smalltalk(user, question)
+        if smalltalk is not None:
+            elapsed_ms = max(1, round((time.perf_counter() - t_start) * 1000))
+            model_used = "Fast-Path (0 LLM)"
+            agent_meta = chat_agent.build_single_step_meta(
+                user,
+                tool_label="Trò chuyện tự nhiên",
+                tool_key="smalltalk",
+                mode="live_data",
+                duration_ms=elapsed_ms,
+                detail="Phản hồi tức thì",
+                routing={
+                    "used_llm": False,
+                    "reason": "smalltalk_fast_path",
+                    "label": "Fast-Path (0 LLM)",
+                },
+                model_used=model_used,
+            )
+            log = ChatLog(
+                user_id=user.id,
+                question=question,
+                answer=smalltalk,
+                sources=[{"_meta": {"mode": "live_data"}}, {"_agent": agent_meta}],
+            )
+            db.session.add(log)
+            db.session.commit()
+            return {
+                "answer": smalltalk,
+                "sources": [],
+                "mode": "live_data",
+                "retrieval_mode": None,
+                "action": None,
+                "agent_meta": agent_meta,
+                "model_used": model_used,
+            }
+
+    # Trích xuất tự động 0-LLM sở thích/xưng hô rõ ràng (lỗi không làm gián đoạn chat)
+    try:
+        chat_memory.extract_auto_memories(user.id, question)
+        memory_block = chat_memory.format_memory_prompt(user.id)
+    except Exception:
+        current_app.logger.warning("Agent memory hook skipped on error.", exc_info=True)
+        memory_block = ""
+
+    # Nhánh hỏi đáp trực tiếp trên tệp đính kèm trong khung chat
+    if attachment and attachment.get("text"):
+        fname = attachment["filename"]
+        contexts = [{
+            "document_id": None,
+            "document_title": fname,
+            "page_no": 1,
+            "chunk_id": None,
+            "score": 1.0,
+            "text": attachment["text"],
+        }]
+        if mode_sel == "fast_path":
+            answer = _extractive_answer(contexts)
+            model_used = "Fast-Path (0 LLM)"
+            routing = {
+                "used_llm": False,
+                "reason": "attachment_fast_path",
+                "label": "Fast-Path (0 LLM)",
+            }
+        else:
+            ai_text, eff_model = _ask_ai(
+                question, contexts, history=_recent_history(user.id),
+                model_override=explicit_llm, memory_block=memory_block, effort=effort_sel,
+            )
+            if ai_text:
+                answer = ai_text
+                model_used = eff_model or explicit_llm or configured_model
+                routing = {
+                    "used_llm": True,
+                    "reason": "attachment_llm",
+                    "label": f"Tài liệu + {model_used}",
+                }
+            else:
+                answer = _extractive_answer(contexts)
+                model_used = "Extractive (0 LLM)"
+                routing = {
+                    "used_llm": False,
+                    "reason": "attachment_extractive_fallback",
+                    "label": "Trích xuất (0 LLM)",
+                }
+        sources = _sources_of(contexts)
+        elapsed_ms = max(1, round((time.perf_counter() - t_start) * 1000))
+        agent_meta = chat_agent.build_single_step_meta(
+            user,
+            tool_label=f"Phân tích tệp: {fname}",
+            tool_key="attachment",
+            mode="rag",
+            duration_ms=elapsed_ms,
+            detail=f"{len(attachment['text'])} ký tự · {model_used}",
+            routing=routing,
+            model_used=model_used,
+        )
+        stored_q = f"[Đính kèm: {fname}] {question}"
+        log = ChatLog(
+            user_id=user.id,
+            question=stored_q,
+            answer=answer,
+            sources=list(sources) + [{"_agent": agent_meta}],
+        )
+        db.session.add(log)
+        db.session.commit()
+        return {
+            "answer": answer,
+            "sources": sources,
+            "mode": "rag",
+            "retrieval_mode": "attachment",
+            "action": None,
+            "agent_meta": agent_meta,
+            "model_used": model_used,
+        }
 
     action_result = chat_actions.detect_action(user, question)
     if action_result is not None:
@@ -746,6 +1103,7 @@ def ask_question(user, question: str) -> dict:
         mode = "action" if action else "live_data"
         elapsed_ms = max(1, round((time.perf_counter() - t_start) * 1000))
         action_type = (action or {}).get("type", "action_plan")
+        model_used = "Fast-Path (0 LLM)"
         routing = chat_agent.decide_model_routing(question, has_action=True)
         agent_meta = chat_agent.build_single_step_meta(
             user,
@@ -755,6 +1113,7 @@ def ask_question(user, question: str) -> dict:
             duration_ms=elapsed_ms,
             detail="Chờ người dùng xác nhận (không tự ý ghi DB)" if action else "Hoàn tất kiểm tra",
             routing=routing,
+            model_used=model_used,
         )
         markers = [{"_meta": {"mode": mode}}, {"_agent": agent_meta}]
         if action:
@@ -765,14 +1124,15 @@ def ask_question(user, question: str) -> dict:
         db.session.commit()
         return {"answer": action_result["answer"], "sources": [],
                 "mode": mode, "retrieval_mode": None, "action": action,
-                "agent_meta": agent_meta}
+                "agent_meta": agent_meta, "model_used": model_used}
 
     # 1) Multi-step planner cho câu hỏi ghép nhiều nghiệp vụ (vd: thống kê + rủi ro + xuất file)
-    multi_res = chat_agent.try_run_multi_step(user, question)
+    multi_res = chat_agent.try_run_multi_step(user, question, model_override=mode_sel)
     if multi_res is not None:
         live_answer = multi_res["answer"]
         widget = multi_res.get("widget")
         agent_meta = multi_res.get("agent_meta")
+        model_used = multi_res.get("model_used") or (agent_meta or {}).get("modelUsed") or "Fast-Path (0 LLM)"
         markers = [{"_meta": {"mode": "live_data"}}]
         if widget:
             markers.append({"_widget": widget})
@@ -786,7 +1146,8 @@ def ask_question(user, question: str) -> dict:
         db.session.commit()
         return {"answer": live_answer, "sources": [],
                 "mode": "live_data", "retrieval_mode": None,
-                "action": None, "widget": widget, "agent_meta": agent_meta}
+                "action": None, "widget": widget, "agent_meta": agent_meta,
+                "model_used": model_used}
 
     # 2) Single-pass Tool layer (giữ tối ưu số câu SQL cho PostgreSQL)
     detected = chat_tools.detect_intent(question)
@@ -794,22 +1155,37 @@ def ask_question(user, question: str) -> dict:
     if live_res is not None:
         live_answer = live_res["answer"]
         widget = live_res.get("widget")
+        model_used = "Fast-Path (0 LLM)"
         routing = chat_agent.decide_model_routing(question, has_deterministic_tool=True)
-        if routing["reason"] == "llm_reasoning_synthesis":
+        if mode_sel == "fast_path":
+            routing = {
+                "used_llm": False,
+                "reason": "deterministic_fast_path",
+                "label": "Fast-Path (0 LLM)",
+            }
+        elif (
+            explicit_llm is not None
+            or effort_sel == "high"
+            or (effort_sel != "low" and routing["reason"] == "llm_reasoning_synthesis")
+        ):
             try:
-                from app import ai_service
-
-                provider = ai_service.get_provider()
+                provider = ai_service.get_provider(model_override=explicit_llm)
                 if provider is not None and getattr(provider, "is_available", False):
                     synth = provider.chat_completion(
-                        "Bạn là trợ lý phân tích nhân sự Kora AI. CHỈ dựa vào số liệu dưới đây, "
-                        "KHÔNG bịa thêm con số nào. Hãy viết 2 câu nhận định ngắn gọn, sắc bén "
-                        "bằng tiếng Việt trả lời đúng câu hỏi người dùng.",
-                        f"Câu hỏi: {question}\n\nSố liệu thật từ DB:\n{live_answer}",
-                        max_tokens=220,
+                        "Bạn là Kora — đồng nghiệp nhân sự thân thiện, nói chuyện tự nhiên như người thật. "
+                        "CHỈ dựa vào số liệu dưới đây, KHÔNG bịa thêm con số nào. "
+                        "Viết 1-2 câu nhận định ngắn gọn, đời thường, sắc bén bằng tiếng Việt đúng ý người hỏi.",
+                        f"{effort_hint}{memory_block}Câu hỏi: {question}\n\nSố liệu thật từ DB:\n{live_answer}",
+                        max_tokens=effort_max_tok,
                     )
                     if synth and synth.strip():
                         live_answer = f"{live_answer}\n\n**Nhận định AI:** {synth.strip()}"
+                        model_used = getattr(provider, "model", None) or explicit_llm or configured_model
+                        routing = {
+                            "used_llm": True,
+                            "reason": "llm_reasoning_synthesis",
+                            "label": f"DB + {model_used}",
+                        }
                     else:
                         routing = {
                             "used_llm": False,
@@ -839,6 +1215,7 @@ def ask_question(user, question: str) -> dict:
             duration_ms=elapsed_ms,
             detail="DB + tổng hợp AI" if routing.get("used_llm") else "Truy vấn DB trực tiếp (0 LLM)",
             routing=routing,
+            model_used=model_used,
         )
         markers = [{"_meta": {"mode": "live_data"}}, {"_agent": agent_meta}]
         if widget:
@@ -851,7 +1228,8 @@ def ask_question(user, question: str) -> dict:
         db.session.commit()
         return {"answer": live_answer, "sources": [],
                 "mode": "live_data", "retrieval_mode": None,
-                "action": None, "widget": widget, "agent_meta": agent_meta}
+                "action": None, "widget": widget, "agent_meta": agent_meta,
+                "model_used": model_used}
 
     # 3) Hybrid RAG trên kho tri thức nội bộ
     history = _recent_history(user.id)
@@ -859,22 +1237,64 @@ def ask_question(user, question: str) -> dict:
     contexts, retrieval_mode = retrieve_contexts(retrieval_query)
     if not contexts and retrieval_query != question:
         contexts, retrieval_mode = retrieve_contexts(question)
+    model_used = "Fast-Path (0 LLM)"
     if contexts:
-        answer = _ask_ai(question, contexts, history=history) or _extractive_answer(contexts)
+        if mode_sel == "fast_path":
+            answer = _extractive_answer(contexts)
+            routing = {
+                "used_llm": False,
+                "reason": "rag_fast_path",
+                "label": "Fast-Path (0 LLM)",
+            }
+        else:
+            ai_text, eff_model = _ask_ai(
+                question, contexts, history=history,
+                model_override=explicit_llm, memory_block=memory_block, effort=effort_sel,
+            )
+            if ai_text:
+                answer = ai_text
+                model_used = eff_model or explicit_llm or configured_model
+                routing = chat_agent.decide_model_routing(question, has_deterministic_tool=False)
+            else:
+                answer = _extractive_answer(contexts)
+                model_used = "Extractive (0 LLM)"
+                routing = {
+                    "used_llm": False,
+                    "reason": "rag_extractive_fallback",
+                    "label": "Trích xuất (0 LLM)",
+                }
         sources = [] if _answer_declines_info(answer) else _sources_of(contexts)
     else:
         sources = []
-        answer = NO_INFO_ANSWER
+        if mode_sel != "fast_path":
+            conv_text, eff_model = _ask_conversational(
+                question, history=history,
+                model_override=explicit_llm, memory_block=memory_block, effort=effort_sel,
+            )
+            if conv_text:
+                answer = conv_text
+                model_used = eff_model or explicit_llm or configured_model
+                routing = {
+                    "used_llm": True,
+                    "reason": "conversational_llm",
+                    "label": f"Hội thoại · {model_used}",
+                }
+            else:
+                answer = NO_INFO_ANSWER
+                routing = {
+                    "used_llm": False,
+                    "reason": "no_context_skip_llm",
+                    "label": "Bỏ qua LLM (không có ngữ cảnh)",
+                }
+        else:
+            answer = NO_INFO_ANSWER
+            routing = {
+                "used_llm": False,
+                "reason": "no_context_skip_llm",
+                "label": "Bỏ qua LLM (không có ngữ cảnh)",
+            }
 
     elapsed_ms = max(1, round((time.perf_counter() - t_start) * 1000))
-    if contexts:
-        routing = chat_agent.decide_model_routing(question, has_deterministic_tool=False)
-    else:
-        routing = {
-            "used_llm": False,
-            "reason": "no_context_skip_llm",
-            "label": "Bỏ qua LLM (không có ngữ cảnh)",
-        }
     agent_meta = chat_agent.build_single_step_meta(
         user,
         tool_label="Tra cứu Kho tri thức RAG",
@@ -883,6 +1303,7 @@ def ask_question(user, question: str) -> dict:
         duration_ms=elapsed_ms,
         detail=f"{len(sources)} nguồn trích dẫn · {retrieval_mode}",
         routing=routing,
+        model_used=model_used,
     )
     stored_sources = list(sources) + [{"_agent": agent_meta}]
     log = ChatLog(user_id=user.id, question=question,
@@ -891,7 +1312,7 @@ def ask_question(user, question: str) -> dict:
     db.session.commit()
     return {"answer": answer, "sources": sources,
             "mode": "rag", "retrieval_mode": retrieval_mode, "action": None,
-            "agent_meta": agent_meta}
+            "agent_meta": agent_meta, "model_used": model_used}
 
 
 def get_history(user_id: int, page: int = 1, limit: int = 20) -> dict:

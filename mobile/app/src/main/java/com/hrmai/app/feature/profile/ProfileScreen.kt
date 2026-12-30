@@ -43,6 +43,7 @@ import com.hrmai.app.core.ui.InitialAvatar
 import com.hrmai.app.core.ui.SectionHeader
 import com.hrmai.app.core.ui.SkeletonBlock
 import com.hrmai.app.core.ui.StatusChip
+import com.hrmai.app.core.ui.theme.BorderGray
 import com.hrmai.app.core.ui.theme.BrandBlue
 import com.hrmai.app.core.ui.theme.BrandBlueSoft
 import com.hrmai.app.core.ui.theme.CanvasGray
@@ -51,8 +52,13 @@ import com.hrmai.app.core.ui.theme.CharcoalPrimary
 import com.hrmai.app.core.ui.theme.DangerRed
 import com.hrmai.app.core.ui.theme.DangerSoft
 import com.hrmai.app.core.ui.theme.InkMuted
+import com.hrmai.app.core.ui.theme.OnDarkMuted
 import com.hrmai.app.core.ui.theme.SuccessGreen
+import com.hrmai.app.core.ui.theme.SuccessSoft
+import com.hrmai.app.core.ui.theme.SurfaceSubtle
 import com.hrmai.app.core.ui.theme.TealGlow
+import com.hrmai.app.core.ui.theme.WarningAmber
+import com.hrmai.app.core.ui.theme.WarningSoft
 import com.hrmai.app.core.util.Format
 
 @Composable
@@ -189,15 +195,15 @@ private fun ProfileHeaderCard(state: ProfileUiState) {
                 Text(
                     text = sub,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = OnDarkMuted,
                 )
             }
             val code = employee?.code
             if (!code.isNullOrBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "MÃ NV · $code",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "Mã nhân viên: $code",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.SemiBold,
                     color = TealGlow,
                 )
@@ -257,7 +263,7 @@ private fun InfoRow(label: String, value: String?, last: Boolean = false) {
         )
     }
     if (!last) {
-        androidx.compose.material3.HorizontalDivider()
+        androidx.compose.material3.HorizontalDivider(color = BorderGray)
     }
 }
 
@@ -305,11 +311,11 @@ private fun SkillRow(skill: EmployeeSkillDto) {
 }
 
 private fun statusPresentation(status: String): Triple<String, Color, Color> = when (status) {
-    "working" -> Triple("Đang làm việc", BrandBlueSoft, SuccessGreen)
+    "working" -> Triple("Đang làm việc", SuccessSoft, SuccessGreen)
     "on_leave" -> Triple("Đang nghỉ phép", BrandBlueSoft, BrandBlue)
-    "probation" -> Triple("Thử việc", BrandBlueSoft, BrandBlue)
-    "resigned", "terminated" -> Triple("Đã nghỉ việc", BrandBlueSoft, DangerRed)
-    else -> Triple(status, BrandBlueSoft, InkMuted)
+    "probation" -> Triple("Thử việc", WarningSoft, WarningAmber)
+    "resigned", "terminated" -> Triple("Đã nghỉ việc", DangerSoft, DangerRed)
+    else -> Triple(status, SurfaceSubtle, InkMuted)
 }
 
 private fun genderLabel(gender: String?): String? = when (gender?.lowercase()) {

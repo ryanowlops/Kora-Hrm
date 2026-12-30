@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../app/AuthContext.jsx';
-import { askChatbot, executeChatAction, friendlyError, getChatHistory } from './services';
+import { askChatbot, executeChatAction, friendlyError, getChatHistory, getChatModels } from './services';
 
 export const ROLE_QUICK_CHIPS = {
   employee: [
@@ -122,9 +122,27 @@ function flattenHistory(items) {
   return flat;
 }
 
-// Trạng thái đang gửi dùng chung theo userId để popup & trang /chatbot đồng bộ tức thì.
+// Trạng thái đang gửi & model đang chọn dùng chung để popup & trang /chatbot đồng bộ tức thì.
+const MODEL_STORAGE_KEY = 'kora_chat_model';
+const EFFORT_STORAGE_KEY = 'kora_chat_effort';
 const sendingUsers = new Set();
 const listeners = new Set();
+const modelListeners = new Set();
+const effortListeners = new Set();
+let sharedModel = (() => {
+  try {
+    return localStorage.getItem(MODEL_STORAGE_KEY) || 'auto';
+  } catch {
+    return 'auto';
+  }
+})();
+let sharedEffort = (() => {
+  try {
+    return localStorage.getItem(EFFORT_STORAGE_KEY) || 'medium';
+  } catch {
+    return 'medium';
+  }
+})();
 
 function notifySending() {
   listeners.forEach((fn) => fn());
@@ -136,6 +154,28 @@ function setUserSending(key, active) {
   notifySending();
 }
 
+function setSharedModel(nextModel) {
+  const val = String(nextModel || 'auto').trim() || 'auto';
+  sharedModel = val;
+  try {
+    localStorage.setItem(MODEL_STORAGE_KEY, val);
+  } catch {
+    // ignore storage errors
+  }
+  modelListeners.forEach((fn) => fn(val));
+}
+
+function setSharedEffort(nextEffort) {
+  const val = ['low', 'medium', 'high'].includes(nextEffort) ? nextEffort : 'medium';
+  sharedEffort = val;
+  try {
+    localStorage.setItem(EFFORT_STORAGE_KEY, val);
+  } catch {
+    // ignore storage errors
+  }
+  effortListeners.forEach((fn) => fn(val));
+}
+
 export function useKoraChat({ enabled = true } = {}) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -143,6 +183,8 @@ export function useKoraChat({ enabled = true } = {}) {
   const queryKey = ['kora-chat', 'history', userKey];
 
   const [sending, setSending] = useState(() => sendingUsers.has(userKey));
+  const [selectedModel, setSelectedModelState] = useState(() => sharedModel);
+  const [selectedEffort, setSelectedEffortState] = useState(() => sharedEffort);
 
   useEffect(() => {
     const sync = () => setSending(sendingUsers.has(userKey));
@@ -150,6 +192,52 @@ export function useKoraChat({ enabled = true } = {}) {
     listeners.add(sync);
     return () => listeners.delete(sync);
   }, [userKey]);
+
+  useEffect(() => {
+    const syncModel = (val) => setSelectedModelState(val);
+    setSelectedModelState(sharedModel);
+    modelListeners.add(syncModel);
+    return () => modelListeners.delete(syncModel);
+  }, []);
+
+  useEffect(() => {
+    const syncEffort = (val) => setSelectedEffortState(val);
+    setSelectedEffortState(sharedEffort);
+    effortListeners.add(syncEffort);
+    return () => effortListeners.delete(syncEffort);
+  }, []);
+
+  const setSelectedModel = useCallback((nextModel) => {
+    setSharedModel(nextModel);
+  }, []);
+
+  const setSelectedEffort = useCallback((nextEffort) => {
+    setSharedEffort(nextEffort);
+  }, []);
+
+  const { data: modelsInfo } = useQuery({
+    queryKey: ['kora-chat', 'models'],
+    enabled: Boolean(enabled && user),
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      try {
+        return await getChatModels();
+      } catch {
+        return { defaultModel: 'auto', configuredModel: '', provider: '', aiAvailable: false, defaultEffort: 'medium', efforts: [], models: [] };
+      }
+    },
+  });
+
+  const models = Array.isArray(modelsInfo?.models) ? modelsInfo.models : [];
+  const efforts = Array.isArray(modelsInfo?.efforts) && modelsInfo.efforts.length > 0
+    ? modelsInfo.efforts
+    : [
+        { id: 'low', label: 'Thấp' },
+        { id: 'medium', label: 'Vừa' },
+        { id: 'high', label: 'Cao' },
+      ];
+  const configuredModel = modelsInfo?.configuredModel || '';
 
   const {
     data: messages = [],
@@ -182,12 +270,14 @@ export function useKoraChat({ enabled = true } = {}) {
   );
 
   const sendQuestion = useCallback(
-    async (questionRaw) => {
-      const question = String(questionRaw || '').trim();
+    async (questionRaw, { file } = {}) => {
+      const rawText = String(questionRaw || '').trim();
+      const question = rawText || (file ? 'Tóm tắt và phân tích nội dung chính của tài liệu đính kèm.' : '');
       if (!question || sendingUsers.has(userKey)) return false;
 
       const stamp = new Date().toISOString();
-      const userMsg = { id: `u-${Date.now()}`, role: 'user', text: question, createdAt: stamp };
+      const displayQuestion = file ? `[Đính kèm: ${file.name}]\n${question}` : question;
+      const userMsg = { id: `u-${Date.now()}`, role: 'user', text: displayQuestion, createdAt: stamp };
       const typingId = `t-${Date.now()}`;
 
       updateMessages((prev) => [
@@ -199,7 +289,8 @@ export function useKoraChat({ enabled = true } = {}) {
       const startedAt = performance.now();
 
       try {
-        const { answer, sources, mode, retrievalMode, action, widget, agentMeta } = await askChatbot(question);
+        const { answer, sources, mode, retrievalMode, action, widget, agentMeta, modelUsed } =
+          await askChatbot(question, { model: sharedModel, effort: sharedEffort, file });
         const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
         updateMessages((prev) =>
           prev.map((m) =>
@@ -214,6 +305,7 @@ export function useKoraChat({ enabled = true } = {}) {
                   action: action || null,
                   widget: widget || null,
                   agentMeta: agentMeta || null,
+                  modelUsed: modelUsed || agentMeta?.modelUsed || null,
                   actionState: action ? 'pending' : undefined,
                   actionError: '',
                   elapsedSec,
@@ -299,6 +391,13 @@ export function useKoraChat({ enabled = true } = {}) {
     messages,
     historyLoading,
     sending,
+    models,
+    efforts,
+    configuredModel,
+    selectedModel,
+    setSelectedModel,
+    selectedEffort,
+    setSelectedEffort,
     sendQuestion,
     confirmAction,
     cancelAction,

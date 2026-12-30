@@ -8,6 +8,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -52,11 +53,32 @@ import com.hrmai.app.core.ui.theme.SurfaceSubtle
 import kotlinx.coroutines.delay
 
 /**
+ * Bộ token chuyển động chuẩn Material 3 Expressive (physics-based spring):
+ * - expressiveSpring: có lực nảy nhẹ cho khoảnh khắc chính (chuyển tab, chấm công, nút CTA).
+ * - standardSpring: gọn, dứt khoát, không rung thừa cho thao tác thường ngày.
+ * - gentleSpring: xuất hiện êm cho thẻ/danh sách.
+ */
+object KoraMotion {
+    fun <T> expressiveSpring(): SpringSpec<T> = spring(
+        dampingRatio = 0.68f,
+        stiffness = Spring.StiffnessMediumLow,
+    )
+
+    fun <T> standardSpring(): SpringSpec<T> = spring(
+        dampingRatio = 0.86f,
+        stiffness = Spring.StiffnessMedium,
+    )
+
+    fun <T> gentleSpring(): SpringSpec<T> = spring(
+        dampingRatio = 0.78f,
+        stiffness = Spring.StiffnessLow,
+    )
+}
+
+/**
  * Spring entrance GPU-accelerated cho item trong LazyColumn:
- * trượt nhẹ + scale 0.97->1 + fade in, chạy bằng graphicsLayer (không relayout).
- *
- * NOTE: viết dạng @Composable trực tiếp, KHÔNG dùng Modifier.composed —
- * API đó đã bị xóa khỏi Compose 1.7 (BOM 2024.09.00 của app).
+ * trượt nhẹ + scale 0.97->1 + fade in, đọc progress.value BÊN TRONG graphicsLayer
+ * (phase deferral chuẩn jetpack-compose-performance, 0 recomposition theo từng frame).
  */
 @Composable
 fun Modifier.listItemEnter(index: Int): Modifier {
@@ -66,16 +88,13 @@ fun Modifier.listItemEnter(index: Int): Modifier {
         if (staggerMs > 0L) delay(staggerMs)
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = spring(
-                dampingRatio = 0.78f,
-                stiffness = Spring.StiffnessMediumLow,
-            ),
+            animationSpec = KoraMotion.gentleSpring(),
         )
     }
-    val p = progress.value
     return this.graphicsLayer {
+        val p = progress.value
         alpha = p.coerceIn(0f, 1f)
-        translationY = (1f - p) * 28f
+        translationY = (1f - p) * 26f
         val s = 0.97f + 0.03f * p
         scaleX = s
         scaleY = s
@@ -111,11 +130,8 @@ fun Modifier.pressable(onClick: () -> Unit): Modifier {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.965f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium,
-        ),
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = KoraMotion.expressiveSpring(),
         label = "pressScale",
     )
     val haptic = LocalHapticFeedback.current

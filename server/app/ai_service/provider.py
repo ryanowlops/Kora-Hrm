@@ -49,6 +49,7 @@ __all__ = [
     "FallbackProvider",
     "get_provider",
     "get_ai_config",
+    "get_available_chat_models",
 ]
 
 
@@ -346,22 +347,97 @@ def _get_fallback_provider(timeout: int) -> AIProvider | None:
         timeout=timeout, provider_name=str(name).lower())
 
 
-def get_provider() -> AIProvider:
+def get_available_chat_models() -> dict:
+    """Trả về danh sách mô hình/chế độ chat khả dụng cho Kora AI (đọc từ env thật)."""
+    cfg = get_ai_config()
+    provider = cfg["provider"]
+    configured = cfg["model"]
+    ai_available = bool(cfg["has_api_key"] or cfg["has_fallback"])
+    provider_label = {
+        "gemini": "Gemini",
+        "openai": "OpenAI",
+        "deepseek": "DeepSeek",
+        "anthropic": "Anthropic",
+    }.get(provider, provider.capitalize())
+
+    models: list[dict] = [
+        {
+            "id": "auto",
+            "label": configured,
+            "subtitle": "Tự động",
+            "tier": "auto",
+            "provider": provider,
+        },
+    ]
+    seen = {"auto", "fast_path", configured}
+
+    def _add(model_id: str, label: str, subtitle: str, tier: str, prov: str):
+        mid = (model_id or "").strip()
+        if not mid or mid in seen:
+            return
+        seen.add(mid)
+        models.append({
+            "id": mid,
+            "label": label,
+            "subtitle": subtitle,
+            "tier": tier,
+            "provider": prov,
+        })
+
+    raw_extra = os.environ.get("AI_AVAILABLE_MODELS") or _config_value("AI_AVAILABLE_MODELS") or ""
+    extra_ids = [m.strip() for m in str(raw_extra).split(",") if m.strip()]
+    for mid in extra_ids:
+        _add(mid, mid, provider_label, "standard", provider)
+
+    fallback_model = (os.environ.get("AI_FALLBACK_MODEL")
+                      or _config_value("AI_FALLBACK_MODEL") or "").strip()
+    if fallback_model:
+        fb_prov = str(os.environ.get("AI_FALLBACK_PROVIDER")
+                      or _config_value("AI_FALLBACK_PROVIDER") or "fallback").lower()
+        _add(fallback_model, fallback_model, f"Dự phòng", "fallback", fb_prov)
+
+    models.append({
+        "id": "fast_path",
+        "label": "Fast-Path",
+        "subtitle": "0 LLM · Tra DB tức thì",
+        "tier": "fast",
+        "provider": "kora",
+    })
+
+    return {
+        "defaultModel": "auto",
+        "configuredModel": configured,
+        "provider": provider,
+        "aiAvailable": ai_available,
+        "defaultEffort": "medium",
+        "efforts": [
+            {"id": "low", "label": "Thấp"},
+            {"id": "medium", "label": "Vừa"},
+            {"id": "high", "label": "Cao"},
+        ],
+        "models": models,
+    }
+
+
+def get_provider(model_override: str | None = None) -> AIProvider:
     """Factory: tạo provider theo cấu hình hiện tại.
 
     Chưa có AI_API_KEY -> UnavailableProvider (raise lỗi rõ ràng khi dùng),
     KHÔNG trả kết quả giả trong bất kỳ trường hợp nào. Nếu có cấu hình
     AI_FALLBACK_* thì bọc thêm FallbackProvider cho chat.
+    `model_override`: ghi đè tên model chat nếu được chọn từ UI (bỏ qua "auto"/"fast_path").
     """
     cfg = get_ai_config()
+    override = (model_override or "").strip()
+    effective_model = override if override and override not in ("auto", "fast_path") else cfg["model"]
     api_key = os.environ.get("AI_API_KEY") or _config_value("AI_API_KEY")
     if not api_key:
         primary: AIProvider = UnavailableProvider(
-            model=cfg["model"], embedding_model=cfg["embedding_model"])
+            model=effective_model, embedding_model=cfg["embedding_model"])
     else:
         primary = OpenAICompatibleProvider(
             api_key=api_key,
-            model=cfg["model"],
+            model=effective_model,
             base_url=cfg["base_url"],
             timeout=cfg["timeout"],
             provider_name=cfg["provider"],

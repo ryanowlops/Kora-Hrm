@@ -1,5 +1,56 @@
-/* Modern Editorial / Swiss SaaS Design Tokens (Linear × Mercury × Attio) */
+/* ============================================================================
+   Kora Enterprise Design Tokens — Single Source of Truth (Linear × Stripe)
+   Light (:root) & Dark (.dark) — 1 primary accent (Deep Forest Teal),
+   warm neutral surfaces, hairline borders, subtle shadows, 150–200ms motion.
+   ============================================================================ */
 :root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg-canvas: #f7f7f5;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1f1ee;
+  --bg-hover: #f5f5f2;
+  --bg-header: #faf9f6;
+
+  /* Borders */
+  --border-subtle: #e5e5e0;
+  --border-strong: #d4d4ce;
+  --border-row: #efefeb;
+
+  /* Typography */
+  --text-primary: #141413;
+  --text-secondary: #52524c;
+  --text-muted: #71716a;
+  --text-placeholder: #a1a19a;
+
+  /* Primary Brand Accent — Deep Forest Teal */
+  --accent: #0f766e;
+  --accent-hover: #115e59;
+  --accent-soft: #f0fdfa;
+  --accent-border: #99f6e4;
+  --accent-text: #0f766e;
+
+  /* Primary Action Button (Ink) */
+  --action-bg: #18181b;
+  --action-hover: #27272a;
+  --action-text: #ffffff;
+
+  /* Semantic Status */
+  --status-success: #059669;
+  --status-success-bg: #ecfdf5;
+  --status-success-border: #a7f3d0;
+  --status-warning: #b45309;
+  --status-warning-bg: #fffbeb;
+  --status-warning-border: #fde68a;
+  --status-danger: #dc2626;
+  --status-danger-bg: #fef2f2;
+  --status-danger-border: #fecaca;
+  --status-info: #2563eb;
+  --status-info-bg: #eff6ff;
+  --status-info-border: #bfdbfe;
+
+  /* Legacy aliases (kept for compatibility with existing classes) */
   --gray-25: #fcfcfb;
   --gray-50: #f7f7f5;
   --gray-100: #f1f1ee;
@@ -12,13 +63,10 @@
   --gray-800: #272724;
   --gray-900: #141413;
   --gray-950: #0a0a09;
-
-  /* Restrained Corporate Accent — Deep Slate / Forest Teal */
   --brand-50: #f0fdfa;
   --brand-500: #0d9488;
   --brand-600: #0f766e;
   --brand-700: #115e59;
-
   --accent-500: #0f766e;
   --signal-500: #b45309;
   --ink: #141413;
@@ -27,24 +75,88 @@
   --canvas: #f7f7f5;
   --card-border: #e5e5e0;
 
+  /* Typography, Elevation, Radii, Motion */
   --font-sans: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-display: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --shadow-card: 0 1px 2px rgba(20, 20, 19, 0.04);
   --shadow-lift: 0 6px 18px -6px rgba(20, 20, 19, 0.08), 0 2px 6px -2px rgba(20, 20, 19, 0.04);
-  --shadow-pop: 0 16px 32px -12px rgba(20, 20, 19, 0.14);
-
-  --radius-lg: 8px;
-  --radius-xl: 12px;
-  --motion-fast: 140ms;
-  --motion-base: 220ms;
-  --motion-slow: 360ms;
+  --shadow-pop: 0 12px 28px -8px rgba(20, 20, 19, 0.14);
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
+  --motion-fast: 150ms;
+  --motion-base: 200ms;
+  --motion-slow: 240ms;
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* Modern Editorial Chart Palette */
+  /* Charts */
   --chart-1: #18181b;
   --chart-2: #0f766e;
   --chart-3: #64748b;
   --chart-4: #d97706;
   --chart-5: #71717a;
   --chart-grid: #ecece8;
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-canvas: #0c0d0c;
+  --bg-surface: #141615;
+  --bg-subtle: #1c1f1d;
+  --bg-hover: #212523;
+  --bg-header: #181b19;
+
+  /* Borders */
+  --border-subtle: #272b29;
+  --border-strong: #353b38;
+  --border-row: #202422;
+
+  /* Typography */
+  --text-primary: #f4f4f1;
+  --text-secondary: #a3a8a4;
+  --text-muted: #787e7a;
+  --text-placeholder: #5c625e;
+
+  /* Primary Brand Accent — Luminous Teal on dark */
+  --accent: #14b8a6;
+  --accent-hover: #2dd4bf;
+  --accent-soft: rgba(20, 184, 166, 0.14);
+  --accent-border: rgba(45, 212, 191, 0.28);
+  --accent-text: #2dd4bf;
+
+  /* Primary Action Button */
+  --action-bg: #f4f4f1;
+  --action-hover: #e5e5e0;
+  --action-text: #0c0d0c;
+
+  /* Semantic Status */
+  --status-success: #34d399;
+  --status-success-bg: rgba(16, 185, 129, 0.14);
+  --status-success-border: rgba(52, 211, 153, 0.28);
+  --status-warning: #fbbf24;
+  --status-warning-bg: rgba(245, 158, 11, 0.14);
+  --status-warning-border: rgba(251, 191, 36, 0.28);
+  --status-danger: #f87171;
+  --status-danger-bg: rgba(239, 68, 68, 0.14);
+  --status-danger-border: rgba(248, 113, 113, 0.28);
+  --status-info: #60a5fa;
+  --status-info-bg: rgba(59, 130, 246, 0.14);
+  --status-info-border: rgba(96, 165, 250, 0.28);
+
+  --canvas: #0c0d0c;
+  --card-border: #272b29;
+  --ink: #f4f4f1;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-lift: 0 8px 24px -8px rgba(0, 0, 0, 0.55);
+  --shadow-pop: 0 16px 36px -10px rgba(0, 0, 0, 0.65);
+
+  --chart-1: #f4f4f1;
+  --chart-2: #2dd4bf;
+  --chart-3: #94a3b8;
+  --chart-4: #fbbf24;
+  --chart-5: #a1a1aa;
+  --chart-grid: #232725;
 }

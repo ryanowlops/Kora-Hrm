@@ -96,6 +96,45 @@ enum class ActionStatus {
     HISTORY,
 }
 
+/** 1 lựa chọn mô hình AI trong khung chat Kora AI (từ GET chat/models). */
+data class ChatModelOption(
+    val id: String,
+    val label: String,
+    val subtitle: String = "",
+    val tier: String = "default",
+    val provider: String = "",
+)
+
+/** Tệp đính kèm tạm thời để gửi kèm câu hỏi cho Kora AI hoặc nạp KB. */
+data class AttachedFile(
+    val name: String,
+    val mimeType: String,
+    val bytes: ByteArray,
+    val sizeLabel: String,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is AttachedFile) return false
+        return name == other.name && mimeType == other.mimeType && sizeLabel == other.sizeLabel && bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = name.hashCode()
+        result = 31 * result + mimeType.hashCode()
+        result = 31 * result + sizeLabel.hashCode()
+        result = 31 * result + bytes.contentHashCode()
+        return result
+    }
+}
+
+/** 1 mục bộ nhớ dài hạn cá nhân của Kora AI (từ GET chat/memories). */
+data class AgentMemoryItem(
+    val id: Int,
+    val category: String = "preference",
+    val content: String,
+    val source: String = "auto",
+)
+
 /** 1 tin nhắn trong luồng hội thoại Kora AI. */
 data class ChatMessage(
     val id: String,
@@ -104,6 +143,7 @@ data class ChatMessage(
     val sources: List<ChatSource> = emptyList(),
     val mode: String? = null,
     val retrievalMode: String? = null,
+    val modelUsed: String? = null,
     val widget: ChatWidget? = null,
     val action: ChatAction? = null,
     val actionStatus: ActionStatus? = null,
@@ -121,4 +161,12 @@ data class ChatUiState(
     val historyError: String? = null,
     val sending: Boolean = false,
     val lastFailedQuestion: String? = null,
+    val models: List<ChatModelOption> = emptyList(),
+    val selectedModelId: String = "auto",
+    val selectedEffort: String = "medium",
+    val configuredModel: String = "",
+    val attachedFile: AttachedFile? = null,
+    val kbUploading: Boolean = false,
+    val noticeMessage: String? = null,
+    val memories: List<AgentMemoryItem> = emptyList(),
 )

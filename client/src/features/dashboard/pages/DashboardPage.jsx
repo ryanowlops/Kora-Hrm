@@ -87,9 +87,9 @@ const ANNOUNCEMENT_CATEGORY_LABELS = {
 };
 
 const BTN_PRIMARY =
-  'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-semibold text-white shadow-card transition-colors hover:bg-zinc-800';
+  'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-[var(--action-bg)] px-3 text-xs font-semibold text-[color:var(--action-text)] shadow-card transition-colors duration-150 hover:bg-[var(--action-hover)]';
 const BTN_SECONDARY =
-  'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-zinc-200/90 bg-white px-3 text-xs font-medium text-zinc-700 shadow-card transition-colors hover:border-zinc-300 hover:bg-zinc-50';
+  'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-[color:var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[color:var(--text-primary)] shadow-card transition-colors duration-150 hover:border-[color:var(--border-strong)] hover:bg-[var(--bg-hover)]';
 
 function formatDate(value) {
   if (!value) return '';
@@ -309,14 +309,14 @@ function OperationsHubCard({ user, attendanceChart, showChartTab = true }) {
             onClick={() => refetch()}
             disabled={isFetching}
             title="Làm mới số liệu"
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-500 transition-colors hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-50"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-[color:var(--border-subtle)] bg-[var(--bg-surface)] text-[color:var(--text-muted)] transition-colors duration-150 hover:bg-[var(--bg-hover)] hover:text-[color:var(--text-primary)] disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
 
-      <div className="flex-1 p-3.5">
+      <div className="flex-1 p-4">
         {mainTab === 'chart' && showChartTab ? (
           attendanceChart?.some((item) => item.value > 0) ? (
             <div className="h-[244px] w-full">
@@ -328,7 +328,7 @@ function OperationsHubCard({ user, attendanceChart, showChartTab = true }) {
             </div>
           ) : (
             <EmptyState
-              icon={<Clock className="h-6 w-6 text-zinc-400" />}
+              icon={<Clock className="h-6 w-6 text-[color:var(--text-muted)]" />}
               title="Hôm nay chưa có dữ liệu chấm công"
               description="Biểu đồ sẽ hiển thị khi nhân viên bắt đầu check-in."
             />
@@ -347,22 +347,22 @@ function OperationsHubCard({ user, attendanceChart, showChartTab = true }) {
         ) : (
           <div className="space-y-3.5">
             {/* Thanh 4 chỉ số thu gọn 1 dòng */}
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               {[
-                { label: 'Đúng giờ', val: counts.present ?? 0, dot: 'bg-teal-600' },
-                { label: 'Đi muộn', val: counts.late ?? 0, dot: 'bg-amber-500' },
+                { label: 'Đúng giờ', val: counts.present ?? 0, dot: 'bg-teal-600 dark:bg-teal-400' },
+                { label: 'Đi muộn', val: counts.late ?? 0, dot: 'bg-amber-500 dark:bg-amber-400' },
                 { label: 'Chưa check-in', val: counts.notCheckedIn ?? 0, dot: 'bg-zinc-400' },
-                { label: 'Nghỉ phép', val: counts.onLeave ?? 0, dot: 'bg-zinc-900' },
+                { label: 'Nghỉ phép', val: counts.onLeave ?? 0, dot: 'bg-blue-600 dark:bg-blue-400' },
               ].map((m) => (
                 <div
                   key={m.label}
-                  className="rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-3 py-2"
+                  className="rounded-lg border border-[color:var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-3 py-2"
                 >
-                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-[color:var(--text-muted)]">
                     <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
                     <span className="truncate">{m.label}</span>
                   </div>
-                  <div className="mt-1 text-lg font-semibold leading-none tabular-nums text-zinc-950">
+                  <div className="mt-1 text-lg font-semibold leading-none tabular-nums text-[color:var(--text-primary)]">
                     {m.val}
                   </div>
                 </div>
@@ -371,7 +371,7 @@ function OperationsHubCard({ user, attendanceChart, showChartTab = true }) {
 
             {/* Trạng thái cá nhân + bộ lọc danh sách */}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1 rounded-lg bg-zinc-100/90 p-0.5 text-xs">
+              <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--bg-subtle)] p-0.5 text-xs">
                 {[
                   { id: 'notCheckedIn', label: 'Chưa check-in', count: notCheckedInList.length },
                   { id: 'late', label: 'Đi muộn', count: lateList.length },
@@ -381,14 +381,14 @@ function OperationsHubCard({ user, attendanceChart, showChartTab = true }) {
                     key={t.id}
                     type="button"
                     onClick={() => setPersonTab(t.id)}
-                    className={`rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                    className={`rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors duration-150 ${
                       personTab === t.id
-                        ? 'bg-white text-zinc-950 shadow-card'
-                        : 'text-zinc-500 hover:text-zinc-900'
+                        ? 'bg-[var(--bg-surface)] text-[color:var(--text-primary)] shadow-card'
+                        : 'text-[color:var(--text-muted)] hover:text-[color:var(--text-primary)]'
                     }`}
                   >
                     {t.label}{' '}
-                    <span className="ml-0.5 tabular-nums text-zinc-400">({t.count})</span>
+                    <span className="ml-0.5 tabular-nums opacity-70">({t.count})</span>
                   </button>
                 ))}
               </div>
@@ -404,7 +404,7 @@ function OperationsHubCard({ user, attendanceChart, showChartTab = true }) {
 
             {/* Danh sách nhân sự gọn cuộn được */}
             {activeList.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-zinc-200 bg-zinc-50/50 py-6 text-center text-xs text-zinc-500">
+              <div className="rounded-lg border border-dashed border-[color:var(--border-subtle)] bg-[var(--bg-subtle)]/40 py-6 text-center text-xs text-[color:var(--text-muted)]">
                 {personTab === 'late'
                   ? 'Không có ai đi muộn hôm nay.'
                   : personTab === 'onLeave'
@@ -416,23 +416,23 @@ function OperationsHubCard({ user, attendanceChart, showChartTab = true }) {
                 {activeList.map((person, i) => (
                   <li
                     key={person.employeeId ?? person.employeeCode ?? i}
-                    className="flex items-center gap-2 rounded-lg border border-zinc-100 bg-zinc-50/50 px-2.5 py-1.5"
+                    className="flex items-center gap-2 rounded-lg border border-[color:var(--border-row)] bg-[var(--bg-subtle)]/45 px-2.5 py-1.5"
                   >
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-[10.5px] font-semibold text-white">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--action-bg)] text-[10.5px] font-semibold text-[color:var(--action-text)]">
                       {initialsOf(person.name)}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-semibold text-zinc-900">
+                      <div className="truncate text-xs font-semibold text-[color:var(--text-primary)]">
                         {person.name}
                       </div>
                       {person.department && (
-                        <div className="truncate text-[10.5px] text-zinc-500">
+                        <div className="truncate text-[10.5px] text-[color:var(--text-muted)]">
                           {person.department}
                         </div>
                       )}
                     </div>
                     {personTab === 'late' && (
-                      <span className="shrink-0 text-[11px] font-medium tabular-nums text-amber-700">
+                      <span className="shrink-0 text-[11px] font-medium tabular-nums text-amber-600 dark:text-amber-400">
                         +{person.minutesLate ?? 0}p
                       </span>
                     )}
@@ -930,18 +930,18 @@ export default function DashboardPage() {
   return (
     <div className="page-shell">
       {/* Command Header */}
-      <header className="mb-4 flex flex-wrap items-end justify-between gap-2.5 border-b border-zinc-200/80 pb-3">
+      <header className="mb-5 flex flex-wrap items-end justify-between gap-3 border-b border-[color:var(--border-subtle)] pb-3.5">
         <div className="min-w-0">
-          <div className="mb-0.5 inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-teal-700">
-            <span className="h-1.5 w-1.5 rounded-full bg-teal-600" />
+          <div className="mb-1 inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[color:var(--accent-text)]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
             {roleLabel}
             {scopeText ? ` · ${scopeText}` : ''}
           </div>
-          <h1 className="text-lg font-semibold tracking-[-0.02em] text-zinc-950 sm:text-xl">
+          <h1 className="text-lg font-semibold tracking-[-0.02em] text-[color:var(--text-primary)] sm:text-xl">
             {greetingByHour()}
             {user?.fullName ? `, ${user.fullName}` : ''}
           </h1>
-          <p className="mt-0.5 text-xs text-zinc-500">{formatToday()}</p>
+          <p className="mt-0.5 text-xs text-[color:var(--text-muted)]">{formatToday()}</p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           {headerActions[role] || (
@@ -982,11 +982,12 @@ export default function DashboardPage() {
       ) : (
         <>
           {/* Hàng 1: 4 thẻ KPI bấm được trực tiếp */}
-          <StaggerList className="mb-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <StaggerList className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StaggerItem index={0}>
               <Link to="/employees" className="block">
                 <StatCard
                   icon={<Users className="h-4 w-4" />}
+                  tone="teal"
                   label="Tổng nhân sự"
                   value={data.totalEmployees}
                   sub={`${data.totalDepartments} phòng ban đang hoạt động`}
@@ -997,6 +998,7 @@ export default function DashboardPage() {
               <Link to="/attendance" className="block">
                 <StatCard
                   icon={<Clock className="h-4 w-4" />}
+                  tone="green"
                   label="Đã chấm công hôm nay"
                   value={data.attendanceToday.present + data.attendanceToday.late}
                   sub={`Đúng giờ ${data.attendanceToday.present} · Muộn ${data.attendanceToday.late} · Phép ${data.attendanceToday.onLeave}`}
@@ -1007,6 +1009,7 @@ export default function DashboardPage() {
               <Link to="/leave" className="block">
                 <StatCard
                   icon={<ClipboardCheck className="h-4 w-4" />}
+                  tone={data.pendingLeaveCount > 0 ? 'amber' : 'slate'}
                   label="Đơn phép chờ duyệt"
                   value={data.pendingLeaveCount}
                   sub={
@@ -1021,6 +1024,7 @@ export default function DashboardPage() {
               <Link to="/documents" className="block">
                 <StatCard
                   icon={<FileText className="h-4 w-4" />}
+                  tone={data.expiringContracts.length > 0 ? 'red' : 'slate'}
                   label="Hợp đồng sắp hết hạn"
                   value={data.expiringContracts.length}
                   sub="Còn dưới 30 ngày hiệu lực"
@@ -1029,8 +1033,54 @@ export default function DashboardPage() {
             </StaggerItem>
           </StaggerList>
 
+          {/* Dải việc cần xử lý ngay (nằm ngay dưới KPI, trước biểu đồ) */}
+          {(data.pendingLeaveCount > 0 || data.expiringContracts.length > 0 || (data.openJobs ?? 0) > 0) && (
+            <section
+              aria-label="Việc cần xử lý ưu tiên"
+              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[color:var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 shadow-[var(--shadow-card)]"
+            >
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold text-[color:var(--text-primary)]">Cần xử lý ngay:</span>
+                {data.pendingLeaveCount > 0 && (
+                  <Link
+                    to="/leave"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-200/80 bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800 transition-colors duration-150 hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                    {data.pendingLeaveCount} đơn nghỉ phép chờ duyệt
+                  </Link>
+                )}
+                {data.expiringContracts.length > 0 && (
+                  <Link
+                    to="/documents"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-rose-200/80 bg-rose-50 px-2.5 py-0.5 font-medium text-rose-700 transition-colors duration-150 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                    {data.expiringContracts.length} hợp đồng sắp hết hạn
+                  </Link>
+                )}
+                {(data.openJobs ?? 0) > 0 && (
+                  <Link
+                    to="/recruitment"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-teal-200/80 bg-teal-50 px-2.5 py-0.5 font-medium text-teal-800 transition-colors duration-150 hover:bg-teal-100 dark:border-teal-500/30 dark:bg-teal-500/15 dark:text-teal-300"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-teal-600 dark:bg-teal-400" />
+                    {data.openJobs} vị trí đang tuyển ({data.totalCandidates ?? 0} hồ sơ)
+                  </Link>
+                )}
+              </div>
+              <Link
+                to="/leave"
+                className="inline-flex items-center gap-1 text-xs font-medium text-[color:var(--accent-text)] hover:underline"
+              >
+                Mở hàng chờ
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+            </section>
+          )}
+
           {/* Hàng 2: Vận hành hôm nay (Realtime + Biểu đồ, 8 cột) + Cần xử lý & Lối tắt (4 cột) */}
-          <section className="mb-3.5 grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+          <section className="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
             <div className="lg:col-span-8">
               <OperationsHubCard
                 user={user}
@@ -1044,21 +1094,21 @@ export default function DashboardPage() {
                 title="Cần xử lý"
                 subtitle={role === 'manager' ? 'Việc trong phòng ban của bạn' : 'Hàng chờ ưu tiên'}
               />
-              <div className="divide-y divide-zinc-100 px-4">
+              <div className="divide-y divide-[color:var(--border-row)] px-4">
                 <Link
                   to="/leave"
-                  className="flex items-center justify-between gap-3 py-3 transition-colors hover:text-zinc-950"
+                  className="flex items-center justify-between gap-3 py-3 transition-colors duration-150 hover:text-[color:var(--text-primary)]"
                 >
-                  <span className="text-[13px] font-medium text-zinc-700">Đơn phép chờ duyệt</span>
+                  <span className="text-[13px] font-medium text-[color:var(--text-secondary)]">Đơn phép chờ duyệt</span>
                   <Badge tone={data.pendingLeaveCount > 0 ? 'amber' : 'slate'} dot>
                     {data.pendingLeaveCount}
                   </Badge>
                 </Link>
                 <Link
                   to="/documents"
-                  className="flex items-center justify-between gap-3 py-3 transition-colors hover:text-zinc-950"
+                  className="flex items-center justify-between gap-3 py-3 transition-colors duration-150 hover:text-[color:var(--text-primary)]"
                 >
-                  <span className="text-[13px] font-medium text-zinc-700">Hợp đồng sắp hết hạn</span>
+                  <span className="text-[13px] font-medium text-[color:var(--text-secondary)]">Hợp đồng sắp hết hạn</span>
                   <Badge tone={data.expiringContracts.length > 0 ? 'amber' : 'slate'} dot>
                     {data.expiringContracts.length}
                   </Badge>
@@ -1066,9 +1116,9 @@ export default function DashboardPage() {
                 {data.openJobs != null && (
                   <Link
                     to="/recruitment"
-                    className="flex items-center justify-between gap-3 py-3 transition-colors hover:text-zinc-950"
+                    className="flex items-center justify-between gap-3 py-3 transition-colors duration-150 hover:text-[color:var(--text-primary)]"
                   >
-                    <span className="text-[13px] font-medium text-zinc-700">Vị trí đang tuyển</span>
+                    <span className="text-[13px] font-medium text-[color:var(--text-secondary)]">Vị trí đang tuyển</span>
                     <Badge tone="teal" dot>
                       {data.openJobs}
                     </Badge>
@@ -1077,9 +1127,9 @@ export default function DashboardPage() {
                 {data.totalCandidates != null && (
                   <Link
                     to="/recruitment"
-                    className="flex items-center justify-between gap-3 py-3 transition-colors hover:text-zinc-950"
+                    className="flex items-center justify-between gap-3 py-3 transition-colors duration-150 hover:text-[color:var(--text-primary)]"
                   >
-                    <span className="text-[13px] font-medium text-zinc-700">Hồ sơ ứng viên</span>
+                    <span className="text-[13px] font-medium text-[color:var(--text-secondary)]">Hồ sơ ứng viên</span>
                     <Badge tone="slate">{data.totalCandidates}</Badge>
                   </Link>
                 )}
@@ -1087,8 +1137,8 @@ export default function DashboardPage() {
 
               {/* Lối tắt 2×2 gọn gàng theo vai trò */}
               {shortcuts.length > 0 && (
-                <div className="mt-auto border-t border-zinc-100 bg-zinc-50/60 p-3">
-                  <div className="mb-2 px-1 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
+                <div className="mt-auto border-t border-[color:var(--border-subtle)] bg-[var(--bg-header)] p-3">
+                  <div className="mb-2 px-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[color:var(--text-muted)]">
                     Lối tắt {roleLabel}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -1098,9 +1148,9 @@ export default function DashboardPage() {
                         <Link
                           key={item.to}
                           to={item.to}
-                          className="group flex items-center gap-2 rounded-lg border border-zinc-200/80 bg-white px-2.5 py-2 text-xs font-medium text-zinc-700 transition-all hover:border-zinc-900 hover:bg-zinc-900 hover:text-white"
+                          className="group flex items-center gap-2 rounded-lg border border-[color:var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs font-medium text-[color:var(--text-secondary)] transition-colors duration-150 hover:border-[color:var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[color:var(--text-primary)]"
                         >
-                          <IconComp className="h-3.5 w-3.5 shrink-0 text-zinc-400 group-hover:text-teal-300" />
+                          <IconComp className="h-3.5 w-3.5 shrink-0 text-[color:var(--text-muted)] group-hover:text-[color:var(--accent-text)]" />
                           <span className="truncate">{item.title}</span>
                         </Link>
                       );
@@ -1112,13 +1162,13 @@ export default function DashboardPage() {
           </section>
 
           {/* Hàng 3: Cơ cấu phòng ban (4 cột) + Bảng đơn phép gần đây (8 cột) */}
-          <section className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+          <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <Card className="lg:col-span-4">
               <CardHeader
                 title="Cơ cấu phòng ban"
                 subtitle={`${data.totalDepartments} phòng ban`}
                 actions={
-                  <Link to="/org-chart" className="text-xs font-medium text-teal-700 hover:text-teal-800">
+                  <Link to="/org-chart" className="text-xs font-medium text-[color:var(--accent-text)] hover:underline">
                     Sơ đồ →
                   </Link>
                 }
@@ -1134,7 +1184,7 @@ export default function DashboardPage() {
                   </div>
                 ) : (
                   <EmptyState
-                    icon={<Building2 className="h-6 w-6 text-zinc-400" />}
+                    icon={<Building2 className="h-6 w-6 text-[color:var(--text-muted)]" />}
                     title="Chưa có phòng ban"
                     description="Thêm phòng ban để xem cơ cấu."
                   />
@@ -1153,14 +1203,14 @@ export default function DashboardPage() {
                 }
               />
               {data.pendingLeaves.length > 0 ? (
-                <div className="overflow-x-auto">
+                <div className="ui-table-wrap">
                   <table className="ui-table">
                     <thead>
                       <tr>
                         <th className="ui-th">Nhân viên</th>
                         <th className="ui-th">Loại phép</th>
                         <th className="ui-th">Thời gian</th>
-                        <th className="ui-th">Số ngày</th>
+                        <th className="ui-th text-right">Số ngày</th>
                         <th className="ui-th">Trạng thái</th>
                       </tr>
                     </thead>
@@ -1169,18 +1219,18 @@ export default function DashboardPage() {
                         <tr key={item.id ?? index} className="ui-tr">
                           <td className="ui-td">
                             <span className="flex items-center gap-2.5">
-                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-semibold text-zinc-700">
+                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-xs font-semibold text-[color:var(--text-secondary)]">
                                 {initialsOf(item.employeeName)}
                               </span>
-                              <span className="font-medium text-zinc-900">{item.employeeName}</span>
+                              <span className="font-medium text-[color:var(--text-primary)]">{item.employeeName}</span>
                             </span>
                           </td>
-                          <td className="ui-td">{item.leaveType}</td>
-                          <td className="ui-td tabular-nums text-xs">
+                          <td className="ui-td text-[color:var(--text-secondary)]">{item.leaveType}</td>
+                          <td className="ui-td tabular-nums text-xs text-[color:var(--text-secondary)]">
                             {item.fromDate ? formatDate(item.fromDate) : ''}
                             {item.toDate ? ` → ${formatDate(item.toDate)}` : ''}
                           </td>
-                          <td className="ui-td tabular-nums">
+                          <td className="ui-td ui-num font-medium">
                             {item.daysCount ? `${item.daysCount} ngày` : '—'}
                           </td>
                           <td className="ui-td">
@@ -1196,7 +1246,7 @@ export default function DashboardPage() {
               ) : (
                 <CardBody className="py-10">
                   <EmptyState
-                    icon={<ClipboardCheck className="h-6 w-6 text-zinc-400" />}
+                    icon={<ClipboardCheck className="h-6 w-6 text-[color:var(--text-muted)]" />}
                     title="Không có đơn nghỉ nào đang chờ"
                     description="Mọi đơn nghỉ phép đã được xử lý xong."
                   />

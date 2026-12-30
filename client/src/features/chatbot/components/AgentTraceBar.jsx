@@ -40,6 +40,11 @@ export default function AgentTraceBar({
             <span className="font-semibold text-zinc-800">
               {isMulti ? `Multi-Step Agent · ${steps.length} bước` : `Agent Trace · ${steps.length} bước`}
             </span>
+            {meta.modelUsed && (
+              <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-800 ring-1 ring-inset ring-teal-200/70">
+                {meta.modelUsed}
+              </span>
+            )}
             {meta.totalMs != null && (
               <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
                 · {meta.totalMs}ms

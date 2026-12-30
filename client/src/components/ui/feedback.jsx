@@ -14,7 +14,7 @@ export function Spinner({ className = 'h-5 w-5 text-brand-600' }) {
 }
 
 export function Skeleton({ className = 'h-4 w-full' }) {
-  return <div className={`animate-pulse rounded bg-gray-100 ${className}`} aria-hidden="true" />;
+  return <div className={`animate-pulse rounded-md bg-[var(--bg-subtle)] ${className}`} aria-hidden="true" />;
 }
 
 // Độ rộng thanh dữ liệu luân phiên theo vị trí để skeleton trông như
@@ -25,7 +25,7 @@ export function TableSkeleton({ rows = 5, cols = 4 }) {
   return (
     <div aria-hidden="true">
       {/* Hàng tiêu đề giả — cùng cấu trúc thead của bảng thật */}
-      <div className="flex items-center gap-4 border-b border-gray-200 bg-gray-50 px-4 py-3">
+      <div className="flex items-center gap-4 border-b border-[color:var(--border-subtle)] bg-[var(--bg-header)] px-4 py-3">
         {Array.from({ length: cols }).map((_, c) => (
           <div key={c} className="flex flex-1 items-center gap-3">
             {c === 0 && <Skeleton className="h-8 w-8 shrink-0 rounded-full" />}
@@ -34,7 +34,7 @@ export function TableSkeleton({ rows = 5, cols = 4 }) {
         ))}
       </div>
       {Array.from({ length: rows }).map((_, r) => (
-        <div key={r} className="flex items-center gap-4 border-b border-gray-100 px-4 py-3 last:border-b-0">
+        <div key={r} className="flex items-center gap-4 border-b border-[color:var(--border-row)] px-4 py-3 last:border-b-0">
           {Array.from({ length: cols }).map((_, c) =>
             c === 0 ? (
               // Ô đầu: avatar tròn + 2 dòng (tên / thông tin phụ) như ô tên thật
@@ -61,23 +61,22 @@ export function EmptyState({ icon, title, description, action }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
       {icon && (
-        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-gray-200 bg-gray-50 text-gray-400">
+        <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl border border-[color:var(--border-subtle)] bg-[var(--bg-subtle)] text-[color:var(--text-muted)]">
           {icon}
         </div>
       )}
-      <h4 className="text-[15px] font-semibold text-gray-900">{title}</h4>
-      {description && <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-gray-500">{description}</p>}
+      <h4 className="text-[14.5px] font-semibold text-[color:var(--text-primary)]">{title}</h4>
+      {description && <p className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-[color:var(--text-muted)]">{description}</p>}
       {action && <div className="mt-5">{action}</div>}
     </div>
   );
 }
 
-// Màu ngữ nghĩa theo hợp đồng v4 (mục 2): nền nhạt + chữ đậm + border cùng tông.
 const ALERT_TONES = {
-  success: 'border-[#A6F4C5] bg-[#ECFDF3] text-[#067647]',
-  warning: 'border-[#FEDF89] bg-[#FFFAEB] text-[#B54708]',
-  error: 'border-[#FECDCA] bg-[#FEF3F2] text-[#B42318]',
-  info: 'border-brand-200 bg-brand-50 text-brand-700',
+  success: 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/12 dark:text-emerald-300',
+  warning: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/12 dark:text-amber-300',
+  error: 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/12 dark:text-rose-300',
+  info: 'border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-500/30 dark:bg-teal-500/12 dark:text-teal-300',
 };
 
 const ALERT_ICONS = {

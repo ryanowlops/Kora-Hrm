@@ -1,17 +1,15 @@
 package com.hrmai.app.feature.attendance
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,12 +21,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.Icons
@@ -64,6 +61,7 @@ import com.hrmai.app.core.di.AppContainer
 import com.hrmai.app.core.ui.EmptyState
 import com.hrmai.app.core.ui.ErrorState
 import com.hrmai.app.core.ui.HrmCard
+import com.hrmai.app.core.ui.KoraMotion
 import com.hrmai.app.core.ui.SectionHeader
 import com.hrmai.app.core.ui.SkeletonBlock
 import com.hrmai.app.core.ui.StatusChip
@@ -74,10 +72,15 @@ import com.hrmai.app.core.ui.theme.CanvasGray
 import com.hrmai.app.core.ui.theme.CharcoalElevated
 import com.hrmai.app.core.ui.theme.CharcoalPrimary
 import com.hrmai.app.core.ui.theme.DangerRed
+import com.hrmai.app.core.ui.theme.DangerSoft
 import com.hrmai.app.core.ui.theme.InkMuted
+import com.hrmai.app.core.ui.theme.OnDarkMuted
 import com.hrmai.app.core.ui.theme.SuccessGreen
+import com.hrmai.app.core.ui.theme.SuccessSoft
+import com.hrmai.app.core.ui.theme.SurfaceSubtle
 import com.hrmai.app.core.ui.theme.TealGlow
 import com.hrmai.app.core.ui.theme.WarningAmber
+import com.hrmai.app.core.ui.theme.WarningSoft
 import com.hrmai.app.core.util.Format
 import kotlinx.coroutines.delay
 import java.time.DayOfWeek
@@ -177,7 +180,11 @@ private fun TodaySection(state: AttendanceUiState, vm: AttendanceViewModel) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Brush.linearGradient(listOf(CharcoalPrimary, CharcoalElevated)))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF0B3B36), Color(0xFF0F5E55), Color(0xFF0E7490)),
+                        ),
+                    )
                     .padding(18.dp),
             ) {
                 Column {
@@ -248,16 +255,16 @@ private fun TodaySection(state: AttendanceUiState, vm: AttendanceViewModel) {
 private fun TimeCell(label: String, value: String, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(Color.White.copy(alpha = 0.08f))
-            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 9.dp),
     ) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.62f))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = OnDarkMuted)
         Spacer(Modifier.height(2.dp))
         Text(
             value,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.Bold,
             color = Color.White,
         )
@@ -279,53 +286,94 @@ private fun MainActionSection(state: AttendanceUiState, vm: AttendanceViewModel)
     }
     val ringColors = when {
         hasOut || onLeave -> listOf(Color(0xFF94A3B8), Color(0xFF64748B))
-        hasIn -> listOf(CharcoalPrimary, BrandBlueDark)
-        else -> listOf(BrandBlue, Color(0xFF0D9488))
+        hasIn -> listOf(Color(0xFF4F46E5), Color(0xFF0D9488))
+        else -> listOf(Color(0xFF059669), Color(0xFF0D9488), Color(0xFF0284C7))
     }
-    val pulseTransition = rememberInfiniteTransition(label = "checkinPulse")
-    val pulseScale by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (enabled) 1.16f else 1f,
-        animationSpec = infiniteRepeatable(
-            tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-            RepeatMode.Reverse,
-        ),
-        label = "pulseScale",
+    // Nút bấm M3 Expressive: biến hình tròn -> squircle khi nhấn + updateTransition đồng bộ khi xong
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale = animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.92f else 1f,
+        animationSpec = KoraMotion.expressiveSpring(),
+        label = "checkInPressScale",
     )
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = if (enabled) 0.26f else 0f,
-        targetValue = if (enabled) 0.04f else 0f,
-        animationSpec = infiniteRepeatable(
-            tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-            RepeatMode.Reverse,
-        ),
-        label = "pulseAlpha",
+    val cornerPercent by animateIntAsState(
+        targetValue = if (pressed && enabled) 32 else 50,
+        animationSpec = KoraMotion.expressiveSpring(),
+        label = "checkInMorph",
     )
+    val buttonShape = RoundedCornerShape(percent = cornerPercent)
+
+    val successTransition = updateTransition(targetState = state.showSuccess, label = "checkInSuccess")
+    val successScale = successTransition.animateFloat(
+        transitionSpec = { KoraMotion.expressiveSpring() },
+        label = "successScale",
+    ) { shown -> if (shown) 1f else 0.35f }
+    val successAlpha = successTransition.animateFloat(
+        transitionSpec = { tween(200) },
+        label = "successAlpha",
+    ) { shown -> if (shown) 1f else 0f }
+    val ringScale = successTransition.animateFloat(
+        transitionSpec = { tween(520) },
+        label = "successRingScale",
+    ) { shown -> if (shown) 1.32f else 0.96f }
+    val ringAlpha = successTransition.animateFloat(
+        transitionSpec = { tween(520) },
+        label = "successRingAlpha",
+    ) { shown -> if (shown) 0f else 0.42f }
+
     Column(
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(196.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(188.dp)) {
             if (enabled) {
                 Box(
                     modifier = Modifier
-                        .size(168.dp)
+                        .size(176.dp)
                         .graphicsLayer {
-                            scaleX = pulseScale
-                            scaleY = pulseScale
-                            alpha = pulseAlpha
+                            val s = 0.96f + 0.04f * pressScale.value
+                            scaleX = s
+                            scaleY = s
                         }
-                        .clip(CircleShape)
-                        .background(BrandBlue),
+                        .clip(buttonShape)
+                        .background(Color(0xFF10B981).copy(alpha = 0.14f))
+                        .border(1.5.dp, Color(0xFF0D9488).copy(alpha = 0.30f), buttonShape),
+                )
+            }
+            if (state.showSuccess) {
+                Box(
+                    modifier = Modifier
+                        .size(164.dp)
+                        .graphicsLayer {
+                            val s = ringScale.value
+                            scaleX = s
+                            scaleY = s
+                            alpha = ringAlpha.value
+                        }
+                        .border(2.5.dp, SuccessGreen, CircleShape),
                 )
             }
             Box(
                 modifier = Modifier
-                    .size(164.dp)
-                    .clip(CircleShape)
+                    .size(160.dp)
+                    .graphicsLayer {
+                        val s = pressScale.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .clip(buttonShape)
                     .background(Brush.linearGradient(ringColors))
-                    .border(4.dp, Color.White, CircleShape)
-                    .clickable(enabled = enabled) { vm.onMainAction() },
+                    .border(3.dp, Color.White, buttonShape)
+                    .clickable(
+                        enabled = enabled,
+                        interactionSource = interaction,
+                        indication = null,
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        vm.onMainAction()
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 if (state.acting) {
@@ -349,28 +397,16 @@ private fun MainActionSection(state: AttendanceUiState, vm: AttendanceViewModel)
                     }
                 }
             }
-            // Vòng tròn thành công nảy kiểu spring khi chấm công xong.
-            // Dùng animateFloatAsState thay AnimatedVisibility để tránh
-            // xung đột overload ColumnScope trong Box lồng nhau.
-            val successScale by animateFloatAsState(
-                targetValue = if (state.showSuccess) 1f else 0.3f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessLow,
-                ),
-                label = "successScale",
-            )
-            val successAlpha by animateFloatAsState(
-                targetValue = if (state.showSuccess) 1f else 0f,
-                animationSpec = tween(200),
-                label = "successAlpha",
-            )
-            if (state.showSuccess || successAlpha > 0.01f) {
+            if (state.showSuccess || successAlpha.value > 0.01f) {
                 Box(
                     modifier = Modifier
                         .size(96.dp)
-                        .scale(successScale)
-                        .alpha(successAlpha)
+                        .graphicsLayer {
+                            val s = successScale.value
+                            scaleX = s
+                            scaleY = s
+                            alpha = successAlpha.value
+                        }
                         .clip(CircleShape)
                         .background(SuccessGreen),
                     contentAlignment = Alignment.Center,
@@ -448,15 +484,30 @@ private fun MonthHeader(state: AttendanceUiState, vm: AttendanceViewModel) {
 
 @Composable
 private fun AttendanceRecordRow(record: AttendanceRecordDto) {
+    val barColor = when (record.status) {
+        "present" -> SuccessGreen
+        "late" -> WarningAmber
+        "absent" -> DangerRed
+        "on_leave" -> BrandBlue
+        else -> InkMuted.copy(alpha = 0.4f)
+    }
     HrmCard(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(start = 10.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .width(3.5.dp)
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(barColor),
+            )
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1.1f)) {
                 Text(
                     Format.date(record.workDate),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
@@ -465,10 +516,10 @@ private fun AttendanceRecordRow(record: AttendanceRecordDto) {
                     color = InkMuted,
                 )
             }
-            Column(modifier = Modifier.weight(1.6f)) {
+            Column(modifier = Modifier.weight(1.55f)) {
                 Text(
-                    "Vào ${Format.time(record.checkInAt)} · Ra ${Format.time(record.checkOutAt)}",
-                    style = MaterialTheme.typography.bodyMedium,
+                    "Vào ${Format.time(record.checkInAt)}  ·  Ra ${Format.time(record.checkOutAt)}",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 )
                 if (!record.note.isNullOrBlank()) {
                     Text(
@@ -486,12 +537,12 @@ private fun AttendanceRecordRow(record: AttendanceRecordDto) {
 @Composable
 fun AttendanceStatusChip(status: String?) {
     val (label, bg, fg) = when (status) {
-        "present" -> Triple("Đúng giờ", Color(0xFFECFDF3), SuccessGreen)
-        "late" -> Triple("Đi muộn", Color(0xFFFFFAEB), WarningAmber)
-        "absent" -> Triple("Vắng mặt", Color(0xFFFEF3F2), DangerRed)
+        "present" -> Triple("Đúng giờ", SuccessSoft, SuccessGreen)
+        "late" -> Triple("Đi muộn", WarningSoft, WarningAmber)
+        "absent" -> Triple("Vắng mặt", DangerSoft, DangerRed)
         "on_leave" -> Triple("Nghỉ phép", BrandBlueSoft, BrandBlueDark)
-        null -> Triple("Chưa chấm", Color(0xFFF2F4F7), InkMuted)
-        else -> Triple(status, Color(0xFFF2F4F7), InkMuted)
+        null -> Triple("Chưa chấm", SurfaceSubtle, InkMuted)
+        else -> Triple(status, SurfaceSubtle, InkMuted)
     }
     StatusChip(label, bg, fg)
 }

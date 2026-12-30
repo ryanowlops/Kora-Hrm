@@ -10,7 +10,7 @@ from app.models.attendance import Attendance
 from app.models.leave import LeaveBalance, LeaveCarryover, LeaveRequest, LeaveType
 from app.models.payroll import PayrollItem, PayrollPeriod
 from app.models.recruitment import AiJob, Candidate, CvAnalysis, JobPosting
-from app.models.kb import ChatLog, KbChunk, KbDocument
+from app.models.kb import AgentMemory, ChatLog, KbChunk, KbDocument
 from app.models.misc import AuditLog, Notification, Setting
 from app.models.performance import (
     GoalCheckin,
@@ -81,6 +81,7 @@ __all__ = [
     "KbDocument",
     "KbChunk",
     "ChatLog",
+    "AgentMemory",
     # performance (KPI/OKR)
     "PerformanceCycle",
     "Objective",

@@ -77,3 +77,27 @@ class ChatLog(TimestampMixin, db.Model):
 
     def __repr__(self):
         return f"<ChatLog id={self.id} user_id={self.user_id}>"
+
+
+class AgentMemory(TimestampMixin, db.Model):
+    """Bộ nhớ dài hạn cá nhân hoá theo từng người dùng cho Kora AI."""
+
+    __tablename__ = "agent_memories"
+    __table_args__ = (
+        db.Index("ix_agent_memories_user_recent", "user_id", "importance", "updated_at"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    category = db.Column(db.String(32), nullable=False, default="preference")
+    content = db.Column(db.Text, nullable=False)
+    source = db.Column(db.String(20), nullable=False, default="auto")
+    importance = db.Column(db.Integer, nullable=False, default=5)
+    last_used_at = db.Column(db.DateTime, nullable=True)
+
+    user = db.relationship("User", foreign_keys=[user_id])
+
+    def __repr__(self):
+        return f"<AgentMemory id={self.id} user_id={self.user_id} category={self.category!r}>"

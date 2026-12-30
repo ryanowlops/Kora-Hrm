@@ -5,6 +5,7 @@ import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client
 import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister';
 import { RouterProvider } from 'react-router-dom';
 import { AuthProvider } from './app/AuthContext.jsx';
+import { ThemeProvider, useTheme } from './app/ThemeContext.jsx';
 import router from './app/router.jsx';
 import UpdateNotice from './components/UpdateNotice.jsx';
 import { ToastProvider } from './components/ui';
@@ -62,6 +63,18 @@ const queryPersister = createAsyncStoragePersister({
   key: RQ_CACHE_KEY,
 });
 
+function AppRoot() {
+  const { theme } = useTheme();
+  return (
+    <Theme theme={neutralTheme} mode={theme}>
+      <LinkProvider component={RouterLink}>
+        <RouterProvider router={router} />
+        <UpdateNotice />
+      </LinkProvider>
+    </Theme>
+  );
+}
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <PersistQueryClientProvider
@@ -75,16 +88,13 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         },
       }}
     >
-      <AuthProvider>
-        <ToastProvider>
-          <Theme theme={neutralTheme} mode="light">
-            <LinkProvider component={RouterLink}>
-              <RouterProvider router={router} />
-              <UpdateNotice />
-            </LinkProvider>
-          </Theme>
-        </ToastProvider>
-      </AuthProvider>
+      <ThemeProvider>
+        <AuthProvider>
+          <ToastProvider>
+            <AppRoot />
+          </ToastProvider>
+        </AuthProvider>
+      </ThemeProvider>
     </PersistQueryClientProvider>
   </React.StrictMode>,
 );

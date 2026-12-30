@@ -7,8 +7,12 @@ import {
   BarChart3,
   BookOpen,
   Check,
+  ChevronDown,
+  FileText,
   Loader2,
   Maximize2,
+  Plus,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { Alert, Badge, Button, Skeleton } from '../../../components/ui';
@@ -133,10 +137,24 @@ export default function KoraChatPopup({ open, onClose }) {
     messages,
     historyLoading,
     sending,
+    models,
+    efforts,
+    configuredModel,
+    selectedModel,
+    setSelectedModel,
+    selectedEffort,
+    setSelectedEffort,
     sendQuestion,
     confirmAction,
     cancelAction,
   } = useKoraChat({ enabled: open });
+
+  const [popupFile, setPopupFile] = useState(null);
+  const [popupModelOpen, setPopupModelOpen] = useState(false);
+  const popupFileRef = useRef(null);
+  const activeModelObj = models.find((m) => m.id === selectedModel);
+  const effortSuffix = selectedEffort === 'high' ? ' · Cao' : selectedEffort === 'low' ? ' · Thấp' : '';
+  const activeModelLabel = `${activeModelObj ? activeModelObj.label : (configuredModel || 'Auto')}${effortSuffix}`;
 
   const [input, setInput] = useState('');
   const scrollRef = useRef(null);
@@ -164,15 +182,28 @@ export default function KoraChatPopup({ open, onClose }) {
 
   useEffect(() => {
     if (!open) return;
-    const el = scrollRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    const raf = requestAnimationFrame(() => {
+      const el = scrollRef.current;
+      if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    });
+    const t = setTimeout(() => {
+      const el = scrollRef.current;
+      if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }, 120);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+    };
   }, [open, messages, sending]);
 
   const handleSubmit = async (raw) => {
+    const fileToSend = raw == null ? popupFile : null;
     const q = (raw ?? input).trim();
-    if (!q || sending) return;
+    if ((!q && !fileToSend) || sending) return;
     setInput('');
-    await sendQuestion(q);
+    if (fileToSend) setPopupFile(null);
+    setPopupModelOpen(false);
+    await sendQuestion(q, fileToSend ? { file: fileToSend } : undefined);
   };
 
   const handleExpand = () => {
@@ -441,8 +472,88 @@ export default function KoraChatPopup({ open, onClose }) {
                 e.preventDefault();
                 handleSubmit();
               }}
-              className="flex items-end gap-1.5 rounded-xl border border-zinc-200/90 bg-[#FAF9F6] p-1.5 transition-all focus-within:border-zinc-900 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/10"
+              className="relative rounded-xl border border-zinc-200/90 bg-[#FAF9F6] p-1.5 transition-all focus-within:border-zinc-900 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/10"
             >
+              <input
+                ref={popupFileRef}
+                type="file"
+                accept=".pdf,.docx,.xlsx,.doc,.xls,.csv,.txt"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) setPopupFile(f);
+                }}
+                className="hidden"
+              />
+
+              <AnimatePresence>
+                {popupModelOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 6 }}
+                    transition={{ duration: 0.14 }}
+                    className="absolute bottom-[calc(100%+6px)] right-0 z-30 w-56 overflow-hidden rounded-xl border border-zinc-200 bg-white p-1.5 shadow-lift"
+                  >
+                    {(models.length > 0
+                      ? models
+                      : [
+                          { id: 'auto', label: configuredModel || 'Auto' },
+                          { id: 'fast_path', label: 'Fast-Path' },
+                        ]
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setSelectedModel(m.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] ${
+                          selectedModel === m.id
+                            ? 'bg-teal-50 font-semibold text-teal-900'
+                            : 'text-zinc-700 hover:bg-zinc-50'
+                        }`}
+                      >
+                        <span className="truncate">{m.label}</span>
+                        {selectedModel === m.id && <Check className="h-3.5 w-3.5 shrink-0 text-teal-700" />}
+                      </button>
+                    ))}
+                    <div className="my-1.5 border-t border-zinc-100" />
+                    <div className="grid grid-cols-3 gap-0.5 rounded-lg bg-zinc-100 p-0.5">
+                      {efforts.map((ef) => (
+                        <button
+                          key={ef.id}
+                          type="button"
+                          onClick={() => setSelectedEffort(ef.id)}
+                          className={`rounded-md py-1 text-[10.5px] font-semibold ${
+                            selectedEffort === ef.id
+                              ? 'bg-zinc-900 text-white'
+                              : 'text-zinc-600'
+                          }`}
+                        >
+                          {ef.label}
+                        </button>
+                      ))}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {popupFile && (
+                <div className="mb-1 flex items-center gap-1.5 px-1">
+                  <span className="inline-flex max-w-full items-center gap-1 rounded-lg bg-teal-50 px-2 py-0.5 text-[10.5px] font-medium text-teal-900 ring-1 ring-inset ring-teal-200">
+                    <FileText className="h-3 w-3 shrink-0 text-teal-700" />
+                    <span className="truncate">{popupFile.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPopupFile(null)}
+                      aria-label="Gỡ tệp"
+                      className="text-teal-700 hover:text-teal-950"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                </div>
+              )}
+
               <textarea
                 ref={inputRef}
                 rows={1}
@@ -455,22 +566,46 @@ export default function KoraChatPopup({ open, onClose }) {
                   }
                 }}
                 disabled={sending}
-                placeholder="Nhắn nhanh cho Kora AI..."
-                className="max-h-20 min-h-[34px] flex-1 resize-none bg-transparent px-2 py-1.5 text-[13px] text-zinc-950 placeholder:text-zinc-400 focus:outline-none disabled:opacity-60"
+                placeholder={popupFile ? 'Hỏi về tệp đính kèm...' : 'Nhắn nhanh cho Kora AI...'}
+                className="max-h-20 min-h-[32px] w-full resize-none bg-transparent px-2 py-1 text-[13px] text-zinc-950 placeholder:text-zinc-400 focus:outline-none disabled:opacity-60"
               />
-              <motion.button
-                type="submit"
-                whileTap={{ scale: 0.92 }}
-                disabled={sending || !input.trim()}
-                aria-label="Gửi tin nhắn"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white transition-colors hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400"
-              >
-                {sending ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <ArrowUp className="h-3.5 w-3.5" />
-                )}
-              </motion.button>
+
+              <div className="mt-0.5 flex items-center justify-between gap-1.5 px-0.5">
+                <button
+                  type="button"
+                  onClick={() => popupFileRef.current?.click()}
+                  title="Đính kèm tệp hỏi ngay"
+                  aria-label="Đính kèm tệp"
+                  className="flex h-7 w-7 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setPopupModelOpen((v) => !v)}
+                    className="inline-flex h-7 max-w-[160px] items-center gap-1 rounded-full border border-zinc-200 bg-white px-2 text-[10.5px] font-semibold text-zinc-700 hover:bg-zinc-50"
+                    title="Đổi mô hình AI"
+                  >
+                    <Sparkles className="h-3 w-3 shrink-0 text-teal-700" />
+                    <span className="truncate">{activeModelLabel}</span>
+                    <ChevronDown className="h-3 w-3 shrink-0 text-zinc-400" />
+                  </button>
+                  <motion.button
+                    type="submit"
+                    whileTap={{ scale: 0.92 }}
+                    disabled={sending || (!input.trim() && !popupFile)}
+                    aria-label="Gửi tin nhắn"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-white transition-colors hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400"
+                  >
+                    {sending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    )}
+                  </motion.button>
+                </div>
+              </div>
             </form>
           </div>
         </motion.section>

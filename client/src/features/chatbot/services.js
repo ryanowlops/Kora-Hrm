@@ -41,8 +41,55 @@ function toList(res) {
  */
 const RETRIEVAL_MODES = ['hybrid_rerank', 'hybrid', 'embedding', 'keyword', 'none'];
 
-export async function askChatbot(question) {
-  const body = bodyOf(await api.post('/chat/ask', { question }));
+export async function getChatModels() {
+  const body = bodyOf(await api.get('/chat/models'));
+  const data = body?.data ?? body ?? {};
+  return {
+    defaultModel: data.defaultModel || 'auto',
+    configuredModel: data.configuredModel || '',
+    provider: data.provider || '',
+    aiAvailable: Boolean(data.aiAvailable),
+    defaultEffort: data.defaultEffort || 'medium',
+    efforts: Array.isArray(data.efforts) ? data.efforts : [],
+    models: Array.isArray(data.models) ? data.models : [],
+  };
+}
+
+export async function listChatMemories() {
+  const body = bodyOf(await api.get('/chat/memories'));
+  const data = body?.data ?? body ?? [];
+  return Array.isArray(data) ? data : (Array.isArray(body?.data?.data) ? body.data.data : []);
+}
+
+export async function addChatMemory({ content, category = 'preference' }) {
+  return bodyOf(await api.post('/chat/memories', { content, category }));
+}
+
+export async function deleteChatMemory(memoryId) {
+  return bodyOf(await api.delete(`/chat/memories/${memoryId}`));
+}
+
+export async function clearChatMemories() {
+  return bodyOf(await api.delete('/chat/memories'));
+}
+
+export async function askChatbot(question, { model, effort, file } = {}) {
+  let rawRes;
+  if (file) {
+    const formData = new FormData();
+    formData.append('question', question || '');
+    if (model) formData.append('model', model);
+    if (effort) formData.append('effort', effort);
+    formData.append('file', file);
+    rawRes = await api.post('/chat/ask', formData);
+  } else {
+    rawRes = await api.post('/chat/ask', {
+      question,
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+    });
+  }
+  const body = bodyOf(rawRes);
   const payload = body?.data ?? body ?? {};
   let mode = payload.mode || 'rag';
   let retrievalMode = payload.retrieval_mode || null;
@@ -62,6 +109,7 @@ export async function askChatbot(question) {
     action: payload.action || null,
     widget: payload.widget || null,
     agentMeta: payload.agent_meta || null,
+    modelUsed: payload.model_used || payload.agent_meta?.modelUsed || null,
   };
 }
 
