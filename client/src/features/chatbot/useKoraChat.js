@@ -342,7 +342,7 @@ export function useKoraChat({ enabled = true } = {}) {
       const startedAt = performance.now();
       try {
         const { answer, sources, mode, retrievalMode, action, widget, agentMeta, modelUsed, provenance } =
-          await askChatbot(question, { model: sharedModel, effort: sharedEffort, file });
+          await askChatbot(question, { model: sharedModel, effort: sharedEffort, file, clientMessageId: typingId });
         const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
         const prov = getMessageProvenance({ provenance, agentMeta });
         updateMessages((prev) =>

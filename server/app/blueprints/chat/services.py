@@ -863,12 +863,23 @@ def _ask_ai(question: str, contexts: list[dict],
         "Tài liệu tham khảo:\n" + "\n\n---\n\n".join(references)
     )
     chat_temperature = _EFFORT_TEMPERATURES.get(effort, 0.65)
-    try:
-        raw = provider.chat_completion(
-            SYSTEM_PROMPT, user_prompt,
-            temperature=chat_temperature, json_mode=False, max_tokens=max_tok)
-    except Exception:  # AIError và mọi lỗi mạng/provider khác
-        current_app.logger.warning("Chatbot: gọi AI thất bại, dùng trích đoạn thay thế.")
+    raw = None
+    for attempt in range(2):
+        try:
+            raw = provider.chat_completion(
+                SYSTEM_PROMPT, user_prompt,
+                temperature=chat_temperature, json_mode=False, max_tokens=max_tok)
+        except Exception:  # AIError/mạng/provider (FallbackProvider tự xoay key)
+            raw = None
+        if raw and str(raw).strip():
+            break
+        if attempt == 0:
+            # Lỗi AI tạm thời (cold start/timeout/quota chớp nhoáng): thử lại
+            # 1 lần trước khi hạ xuống extractive nguyên văn.
+            current_app.logger.warning("Chatbot: gọi AI lỗi/rỗng, thử lại 1 lần.")
+            time.sleep(1.5)
+    if not raw or not str(raw).strip():
+        current_app.logger.warning("Chatbot: gọi AI thất bại sau retry, dùng trích đoạn.")
         return None, None
     effective_model = getattr(provider, "last_used_model", None) or effective_model
     if not raw or not str(raw).strip():
@@ -939,22 +950,32 @@ def _clean_excerpt(text: str) -> str:
     return cleaned
 
 
-def _extractive_answer(contexts: list[dict]) -> str:
-    """Câu trả lời dự phòng cuối khi LLM không khả dụng: trích đoạn sạch
-    kèm nguồn rõ ràng — không diễn giải nên không bịa chính sách."""
+def _extractive_answer(contexts: list[dict], question: str = "") -> str:
+    """Dự phòng cuối khi LLM không khả dụng: chỉ câu/dòng liên quan nhất
+    tới câu hỏi (khớp từ khoá bỏ dấu), ngắn gọn, kèm nguồn — không đổ cả chương."""
+    keywords = [w for w in re.findall(r"[a-z0-9]+", _fold_accents(question))
+                if len(w) >= 3]
     lines = [
-        "Mình chưa diễn giải được bằng AI lúc này, dưới đây là trích đoạn "
-        "liên quan nhất từ tài liệu nội bộ:",
+        "Mình chưa diễn giải được bằng AI lúc này, dưới đây là phần liên quan "
+        "nhất trong tài liệu nội bộ:",
     ]
-    for ctx in contexts[:2]:
+    for ctx in contexts[:1]:
+        text = _clean_excerpt(ctx["text"])
+        sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+|\n+", text) if x.strip()]
+        scored = sorted(
+            sentences,
+            key=lambda x: -sum(1 for k in keywords if k in _fold_accents(x)))
+        picked = [x for x in scored[:3]
+                  if not keywords or any(k in _fold_accents(x) for k in keywords)]
+        excerpt = " ".join(picked) if picked else text[:400]
+        if len(excerpt) > 600:
+            excerpt = excerpt[:600].rstrip() + "…"
         page = f", trang {ctx['page_no']}" if ctx.get("page_no") else ""
         lines.append(
-            f"\n**Trích từ tài liệu {ctx['document_title']}**{page}:\n\n"
-            + "\n".join(f"> {line}" if line.strip() else ">"
-                          for line in _clean_excerpt(ctx["text"]).split("\n")))
+            f"\n**Trích từ tài liệu {ctx['document_title']}**{page}:\n\n> {excerpt}")
     lines.append(
-        "\n(Trích nguyên văn từ tài liệu trên — cần diễn giải rõ thêm "
-        "vui lòng hỏi lại sau hoặc liên hệ HR.)")
+        "\n(Trích nguyên văn phần liên quan nhất — hỏi lại sau ít phút để "
+        "Kora diễn giải đầy đủ, hoặc liên hệ HR.)")
     return "\n".join(lines)
 
 
@@ -1345,7 +1366,7 @@ def _ask_question_impl(
             "text": attachment["text"],
         }]
         if mode_sel == "fast_path":
-            answer = _extractive_answer(contexts)
+            answer = _extractive_answer(contexts, question)
             model_used = "Fast-Path (0 LLM)"
             routing = {
                 "used_llm": False,
@@ -1367,7 +1388,7 @@ def _ask_question_impl(
                     "label": f"Tài liệu + {model_used}",
                 }
             else:
-                answer = _extractive_answer(contexts)
+                answer = _extractive_answer(contexts, question)
                 model_used = "Extractive (0 LLM)"
                 routing = {
                     "used_llm": False,
@@ -1690,7 +1711,7 @@ def _ask_question_impl(
     model_used = "Fast-Path (0 LLM)"
     if contexts:
         if mode_sel == "fast_path":
-            answer = _extractive_answer(contexts)
+            answer = _extractive_answer(contexts, question)
             routing = {
                 "used_llm": False,
                 "reason": "rag_fast_path",
@@ -1707,7 +1728,7 @@ def _ask_question_impl(
                 model_used = eff_model or explicit_llm or configured_model
                 routing = chat_agent.decide_model_routing(question, has_deterministic_tool=False)
             else:
-                answer = _extractive_answer(contexts)
+                answer = _extractive_answer(contexts, question)
                 model_used = "Extractive (0 LLM)"
                 routing = {
                     "used_llm": False,
@@ -1767,9 +1788,59 @@ def _ask_question_impl(
             "agent_meta": agent_meta, "model_used": model_used}
 
 
+# Chống trùng khi client retry sau timeout/cold start: cùng
+# (user_id, client_message_id) chỉ xử lý 1 lần; lượt retry chờ kết quả
+# lượt đầu (nếu đang chạy) hoặc nhận lại kết quả đã xong trong 10 phút,
+# nên ChatLog không nhân đôi.
+_ASK_DEDUPE_LOCK = threading.Lock()
+_ASK_INFLIGHT: dict = {}
+_ASK_DONE: dict = {}
+_ASK_DONE_TTL_SEC = 600
+
+
 def ask_question(user, question: str, model_override: str | None = None,
-                 attachment: dict | None = None, effort: str = "medium") -> dict:
+                 attachment: dict | None = None, effort: str = "medium",
+                 client_message_id: str | None = None) -> dict:
     """Trả lời + tự học bộ nhớ dài hạn ở nền (không chặn câu trả lời)."""
+    dedupe_key = (user.id, client_message_id) if client_message_id else None
+    event = None
+    if dedupe_key:
+        with _ASK_DEDUPE_LOCK:
+            done = _ASK_DONE.get(dedupe_key)
+            if done and time.time() - done[0] < _ASK_DONE_TTL_SEC:
+                return dict(done[1])
+            event = _ASK_INFLIGHT.get(dedupe_key)
+            if event is None:
+                event = threading.Event()
+                _ASK_INFLIGHT[dedupe_key] = event
+                owner = True
+            else:
+                owner = False
+        if not owner:
+            event.wait(timeout=180)
+            with _ASK_DEDUPE_LOCK:
+                done = _ASK_DONE.get(dedupe_key)
+            if done:
+                return dict(done[1])
+    try:
+        result = _ask_question_once(user, question, model_override, attachment, effort)
+    finally:
+        if dedupe_key:
+            with _ASK_DEDUPE_LOCK:
+                _ASK_INFLIGHT.pop(dedupe_key, None)
+            event.set()
+    if dedupe_key:
+        with _ASK_DEDUPE_LOCK:
+            _ASK_DONE[dedupe_key] = (time.time(), dict(result))
+            # Dọn cache quá hạn để không phình bộ nhớ.
+            stale = [k for k, v in _ASK_DONE.items()
+                     if time.time() - v[0] >= _ASK_DONE_TTL_SEC]
+            for k in stale:
+                _ASK_DONE.pop(k, None)
+    return result
+
+
+def _ask_question_once(user, question, model_override, attachment, effort) -> dict:
     result = _ask_question_impl(
         user, chat_trust.normalize_question(question),
         model_override=model_override, attachment=attachment, effort=effort)

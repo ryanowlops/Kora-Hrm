@@ -50,6 +50,7 @@ def ask():
         question = (request.form.get("question") or "").strip()
         model = (request.form.get("model") or "").strip() or None
         effort = (request.form.get("effort") or "medium").strip().lower() or "medium"
+        client_message_id = (request.form.get("client_message_id") or "").strip()[:80] or None
         file_obj = request.files.get("file")
         if file_obj and (file_obj.filename or "").strip():
             ext = os.path.splitext(file_obj.filename)[1].lower()
@@ -83,6 +84,7 @@ def ask():
         question = (payload.get("question") or "").strip()
         model = (payload.get("model") or "").strip() or None
         effort = (payload.get("effort") or "medium").strip().lower() or "medium"
+        client_message_id = str(payload.get("client_message_id") or "").strip()[:80] or None
 
     if not question:
         raise ApiError(400, "VALIDATION_ERROR", "Vui lòng nhập câu hỏi.",
@@ -93,6 +95,7 @@ def ask():
                        [{"field": "question", "message": "Câu hỏi vượt quá độ dài cho phép."}])
     return jsonify(services.ask_question(
         user=user, question=question, model_override=model, effort=effort, attachment=attachment,
+        client_message_id=client_message_id,
     ))
 
 

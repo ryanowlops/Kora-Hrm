@@ -217,7 +217,8 @@ export function AgentMascot({ size = 'md', mood = 'idle' }) {
 const WAIT_PHASES = [
   { untilSec: 2.5, label: 'Đang hiểu câu hỏi', step: 'Hiểu câu hỏi & phạm vi phân quyền của bạn' },
   { untilSec: 9, label: 'Đang tra cứu dữ liệu', step: 'Tra cứu cơ sở dữ liệu / kho tri thức' },
-  { untilSec: Infinity, label: 'Đang tổng hợp câu trả lời', step: 'Tổng hợp & đối chiếu nguồn trích dẫn' },
+  { untilSec: 20, label: 'Đang tổng hợp câu trả lời', step: 'Tổng hợp & đối chiếu nguồn trích dẫn' },
+  { untilSec: Infinity, label: 'Máy chủ đang thức dậy, chờ chút', step: 'Máy chủ đang thức dậy sau thời gian nghỉ — vẫn đang xử lý, đừng gửi lại' },
 ];
 
 export function waitPhaseFor(elapsedSec) {
@@ -266,7 +267,7 @@ export function AgentThinkingSteps({ startedAt, compact = false }) {
         <motion.div
           className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-zinc-900 via-teal-700 to-teal-500"
           initial={{ width: '14%' }}
-          animate={{ width: step === 0 ? '30%' : step === 1 ? '68%' : '92%' }}
+          animate={{ width: step === 0 ? '30%' : step === 1 ? '60%' : step === 2 ? '85%' : '95%' }}
           transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
         >
           {!reduce && (

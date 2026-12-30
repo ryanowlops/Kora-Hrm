@@ -48,6 +48,8 @@ from app.models import (
     FeedPost,
     GoalCheckin,
     Holiday,
+    KbChunk,
+    KbDocument,
     JobPosting,
     KeyResult,
     Kudo,
@@ -1361,6 +1363,61 @@ def seed_demo_freshness(today: date | None = None) -> dict:
     if history_added:
         db.session.commit()
     counts["attendance_history"] = history_added
+
+
+    # --- Quy chế nhân sự KB có dấu đầy đủ ----------------------------------
+    # Bản cũ trên production không dấu -> trích đoạn hiển thị xấu. Nhận diện
+    # theo tiêu đề bỏ dấu, thay chunk tại chỗ (không nhân bản tài liệu);
+    # chưa có thì tạo mới. Idempotent: đã có dấu thì không động vào.
+    try:
+        import unicodedata as _ud
+
+        def _fold(t):
+            return "".join(c for c in _ud.normalize("NFD", t or "")
+                           if _ud.category(c) != "Mn").lower().replace("đ", "d")
+
+        policy_text = (
+            "QUY CHẾ NHÂN SỰ 2026\n\n"
+            "Chương 1. Giờ làm việc. Giờ làm việc chính thức từ 08:00 đến 17:00, "
+            "từ thứ Hai đến thứ Sáu. Nhân viên check-in sau 08:15 được tính là đi muộn. "
+            "Mỗi tháng đi muộn từ 3 lần trở lên sẽ bị trừ 5% lương tháng đó.\n\n"
+            "Chương 2. Nghỉ phép. Mỗi nhân viên có 12 ngày phép năm có lương mỗi năm. "
+            "Nghỉ phép phải gửi đơn trước ít nhất 3 ngày làm việc và được quản lý trực tiếp "
+            "duyệt, sau đó phòng Nhân sự duyệt mới có hiệu lực. Nghỉ ốm tối đa 5 ngày mỗi năm, "
+            "cần có giấy xác nhận của cơ sở y tế khi nghỉ từ 2 ngày liên tiếp trở lên.\n\n"
+            "Chương 3. Lương và phụ cấp. Lương được trả vào ngày 05 hằng tháng qua chuyển khoản. "
+            "Phiếu lương chi tiết được gửi qua hệ thống HRM sau khi kỳ lương được chốt."
+        )
+        doc = next((d for d in KbDocument.query.all()
+                    if "quy che nhan su" in _fold(d.title)), None)
+        if doc is None:
+            doc = KbDocument(title="Quy chế nhân sự 2026", status=KbDocument.STATUS_READY)
+            db.session.add(doc)
+            db.session.flush()
+            for i, chunk in enumerate(policy_text.split("\n\n")):
+                db.session.add(KbChunk(document_id=doc.id, chunk_text=chunk,
+                                       chunk_index=i, page_no=1))
+            db.session.commit()
+            counts["kb_policy"] = 1
+        else:
+            existing = " ".join(c.chunk_text or "" for c in doc.chunks)
+            has_diacritics = any(ord(c) > 127 for c in existing)
+            if not has_diacritics:
+                for c in list(doc.chunks):
+                    db.session.delete(c)
+                db.session.flush()
+                doc.title = "Quy chế nhân sự 2026"
+                doc.status = KbDocument.STATUS_READY
+                for i, chunk in enumerate(policy_text.split("\n\n")):
+                    db.session.add(KbChunk(document_id=doc.id, chunk_text=chunk,
+                                           chunk_index=i, page_no=1))
+                db.session.commit()
+                counts["kb_policy"] = 1
+            else:
+                counts["kb_policy"] = 0
+    except Exception:
+        db.session.rollback()
+        counts["kb_policy"] = 0
 
     print(f"Seed demo freshness ({today.isoformat()}): {counts}")
     return counts

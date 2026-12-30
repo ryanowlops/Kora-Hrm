@@ -73,21 +73,43 @@ export async function clearChatMemories() {
   return bodyOf(await api.delete('/chat/memories'));
 }
 
-export async function askChatbot(question, { model, effort, file } = {}) {
-  let rawRes;
-  if (file) {
-    const formData = new FormData();
-    formData.append('question', question || '');
-    if (model) formData.append('model', model);
-    if (effort) formData.append('effort', effort);
-    formData.append('file', file);
-    rawRes = await api.post('/chat/ask', formData);
-  } else {
-    rawRes = await api.post('/chat/ask', {
+// Cold start Render free có thể ~60s + LLM/tool-loop: timeout riêng cho ask
+// 150s (không nới timeout mặc định 30s của mọi request khác).
+export const CHAT_ASK_TIMEOUT_MS = 150_000;
+
+export function isRetryableAskError(error) {
+  // Chỉ retry khi chưa nhận phản hồi (timeout/mất kết nối): server có thể
+  // đang thức dậy. Có response (4xx/5xx) thì không tự gửi lại.
+  return !error?.response;
+}
+
+export async function askChatbot(question, { model, effort, file, clientMessageId } = {}) {
+  const send = () => {
+    if (file) {
+      const formData = new FormData();
+      formData.append('question', question || '');
+      if (model) formData.append('model', model);
+      if (effort) formData.append('effort', effort);
+      if (clientMessageId) formData.append('client_message_id', clientMessageId);
+      formData.append('file', file);
+      return api.post('/chat/ask', formData, { timeout: CHAT_ASK_TIMEOUT_MS });
+    }
+    return api.post('/chat/ask', {
       question,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
-    });
+      ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
+    }, { timeout: CHAT_ASK_TIMEOUT_MS });
+  };
+  let rawRes;
+  try {
+    rawRes = await send();
+  } catch (error) {
+    if (!isRetryableAskError(error)) throw error;
+    // Retry an toàn 1 lần với CÙNG client_message_id: server chống trùng
+    // theo id này nên lịch sử không nhân đôi dù lượt đầu đã tới server.
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    rawRes = await send();
   }
   const body = bodyOf(rawRes);
   const payload = body?.data ?? body ?? {};
@@ -248,6 +270,12 @@ export function friendlyError(error, fallback = 'Đã có lỗi xảy ra, vui l�
   if (status === 429) return 'Bạn đang thao tác quá nhanh, vui lòng thử lại sau ít phút.';
   if (status === 503)
     return 'Tính năng AI đang tạm gián đoạn hoặc chưa được cấu hình khóa AI trên máy chủ. Vui lòng thử lại sau hoặc liên hệ HR/quản trị viên.';
-  if (!error?.response) return 'Không kết nối được tới máy chủ, vui lòng kiểm tra mạng rồi thử lại.';
+  if (error?.code === 'ECONNABORTED' || /timeout/i.test(String(error?.message || '')))
+    return 'Máy chủ phản hồi quá lâu (có thể đang thức dậy sau thời gian nghỉ). Vui lòng bấm Thử lại — câu hỏi của bạn được giữ nguyên.';
+  if (typeof navigator !== 'undefined' && navigator.onLine === false)
+    return 'Thiết bị đang mất mạng. Kiểm tra kết nối rồi bấm Thử lại.';
+  if (!error?.response)
+    return 'Chưa kết nối được tới máy chủ (máy chủ có thể đang thức dậy). Vui lòng bấm Thử lại sau ít giây.';
+  if (status >= 500) return 'Máy chủ đang gặp sự cố tạm thời. Vui lòng bấm Thử lại sau ít phút.';
   return fallback;
 }

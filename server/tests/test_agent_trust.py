@@ -76,3 +76,55 @@ def test_ask_data_answer_has_provenance(app, session):
     res = services.ask_question(admin, "công ty có bao nhiêu nhân viên?")
     assert res["provenance"]["asOf"]
     assert "Nguồn:" in res["answer"]
+
+
+def test_ask_retry_same_client_message_id_not_duplicated(app, session):
+    """Retry sau timeout cold start: cùng client_message_id không nhân đôi ChatLog."""
+    from app.models import ChatLog
+
+    user = make_user(session, "retry@x.local", "Retry@123", "admin")
+    session.commit()
+    q = "công ty có bao nhiêu nhân viên?"
+    r1 = services.ask_question(user, q, client_message_id="t-123")
+    r2 = services.ask_question(user, q, client_message_id="t-123")
+    assert r1["answer"] == r2["answer"]
+    assert ChatLog.query.filter_by(user_id=user.id, question=q).count() == 1
+    # Id khác vẫn là lượt hỏi mới.
+    services.ask_question(user, q, client_message_id="t-124")
+    assert ChatLog.query.filter_by(user_id=user.id, question=q).count() == 2
+
+
+def test_extractive_only_relevant_sentences():
+    ctx = [{"document_title": "Quy chế nhân sự 2026", "page_no": 1,
+            "text": ("Chương 1. Giờ làm việc từ 08:00 đến 17:00. "
+                     "Đi muộn từ 3 lần trở lên trong tháng bị trừ 5% lương. "
+                     "Chương 9. Đồng phục màu xanh, đeo thẻ khi ra vào cổng chính. "
+                     "Bãi xe ở tầng hầm B1, gửi xe miễn phí cho nhân viên.")}]
+    out = services._extractive_answer(ctx, "đi muộn mấy lần thì bị trừ lương")
+    assert "trừ 5% lương" in out
+    assert "Bãi xe" not in out and "Đồng phục" not in out
+
+
+def test_ask_ai_retries_once_on_transient_error(app, monkeypatch):
+    from app import ai_service
+
+    calls = {"n": 0}
+
+    class Flaky:
+        is_available = True
+        model = "fake"
+
+        def chat_completion(self, *a, **k):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise TimeoutError("cold start")
+            return "Đi muộn từ 3 lần bị trừ 5% lương [Quy chế nhân sự 2026]."
+
+    monkeypatch.setattr(ai_service, "get_provider", lambda model_override=None: Flaky())
+    monkeypatch.setattr(services.time, "sleep", lambda *_: None)
+    with app.app_context():
+        text, _ = services._ask_ai(
+            "đi muộn mấy lần thì bị trừ lương",
+            [{"document_title": "Quy chế nhân sự 2026", "page_no": 1,
+              "text": "Đi muộn từ 3 lần trở lên bị trừ 5% lương."}])
+    assert calls["n"] == 2 and "trừ 5%" in text
