@@ -417,7 +417,7 @@ def try_tool_loop(user, question: str, *, history=None, memory_block: str = "",
     answer = final_text or "\n\n---\n\n".join(tool_texts)
     if final_text and tool_texts:
         answer = chat_trust.strip_unsupported_number_sentences(
-            final_text, "\n".join(tool_texts))
+            final_text, "\n".join(tool_texts), question)
     model_used = (getattr(provider, "last_used_model", None)
                   or getattr(provider, "model", None) or "LLM")
     total_ms = max(1, round((time.perf_counter() - t0) * 1000))

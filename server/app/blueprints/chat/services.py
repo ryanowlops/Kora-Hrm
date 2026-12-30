@@ -889,7 +889,7 @@ def _ask_ai(question: str, contexts: list[dict],
         return None, None
     text = str(raw).strip()
     _evidence = "\n".join(r["text"] for r in contexts) + "\n" + (tool_data or "")
-    text = chat_trust.strip_unsupported_number_sentences(text, _evidence)
+    text = chat_trust.strip_unsupported_number_sentences(text, _evidence, question)
     # Một số provider bị ép trả JSON (response_format) -> bóc trường answer nếu có.
     if text.startswith("{"):
         try:
@@ -1695,7 +1695,7 @@ def _ask_question_impl(
                     )
                     if synth and synth.strip():
                         synth = chat_trust.strip_unsupported_number_sentences(
-                            synth.strip(), live_answer)
+                            synth.strip(), live_answer, question)
                         live_answer = f"{synth}\n\n---\n\n**Số liệu chi tiết:**\n\n{live_answer}"
                         model_used = getattr(provider, "last_used_model", None) or getattr(provider, "model", None) or explicit_llm or configured_model
                         routing = {

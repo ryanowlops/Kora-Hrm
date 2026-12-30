@@ -669,7 +669,7 @@ def try_run_multi_step(user, question: str, model_override: str | None = None,
                 if synth and synth.strip():
                     from app.blueprints.chat import trust as _trust
                     synth = _trust.strip_unsupported_number_sentences(
-                        synth.strip(), answer)
+                        synth.strip(), answer, question)
                     answer = synth + "\n\n---\n\n**Số liệu chi tiết:**\n\n" + answer
                     model_used = (getattr(provider, "last_used_model", None)
                                   or getattr(provider, "model", None) or model_used)

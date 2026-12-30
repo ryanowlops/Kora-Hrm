@@ -128,3 +128,51 @@ def test_ask_ai_retries_once_on_transient_error(app, monkeypatch):
             [{"document_title": "Quy chế nhân sự 2026", "page_no": 1,
               "text": "Đi muộn từ 3 lần trở lên bị trừ 5% lương."}])
     assert calls["n"] == 2 and "trừ 5%" in text
+
+
+def test_verifier_keeps_main_answer_about_month_13_salary():
+    """Bug live: 'lương tháng 13' — số 13 từ câu hỏi, tài liệu không có,
+    verifier cũ loại mọi câu chính chỉ còn câu gợi ý cuối."""
+    answer = (
+        "Tài liệu nội bộ chưa có quy định về lương tháng 13. "
+        "Kiến thức chung (không phải quy định công ty): lương tháng 13 "
+        "thường là khoản thưởng cuối năm tùy chính sách từng doanh nghiệp. "
+        "Vì bạn quan tâm đến việc giữ chân nhân sự giỏi phòng Kỹ thuật, "
+        "nếu cần, bạn có thể trao đổi thêm với bộ phận Nhân sự.")
+    evidence = "Lương được trả vào ngày 05 hằng tháng. Thưởng theo kết quả kinh doanh."
+    out = trust.strip_unsupported_number_sentences(
+        answer, evidence, "lương tháng 13 quy định thế nào")
+    assert "chưa có quy định về lương tháng 13" in out
+    assert "Kiến thức chung" in out
+
+
+def test_verifier_still_drops_invented_numbers():
+    answer = ("Công ty có 999 nhân viên. Phòng Kỹ thuật có 16 người. "
+              "Quỹ thưởng là 777 triệu đồng.")
+    out = trust.strip_unsupported_number_sentences(
+        answer, "Phòng Kỹ thuật có 16 người.", "phòng kỹ thuật bao nhiêu người")
+    assert "999" not in out and "777" not in out and "16 người" in out
+
+
+def test_ask_ai_month_13_not_swallowed(app, monkeypatch):
+    from app import ai_service
+
+    class Fake:
+        is_available = True
+        model = "fake"
+
+        def chat_completion(self, *a, **k):
+            return ("Tài liệu nội bộ chưa có quy định về lương tháng 13. "
+                    "Kiến thức chung: đây thường là thưởng cuối năm tùy "
+                    "chính sách doanh nghiệp, không phải nghĩa vụ mặc định. "
+                    "Bạn có thể trao đổi thêm với bộ phận Nhân sự.")
+
+    monkeypatch.setattr(ai_service, "get_provider",
+                        lambda model_override=None: Fake())
+    with app.app_context():
+        text, _ = services._ask_ai(
+            "lương tháng 13 quy định thế nào",
+            [{"document_title": "Quy chế nhân sự 2026", "page_no": 1,
+              "text": "Lương trả ngày 05 hằng tháng, thưởng theo kết quả."}])
+    assert "chưa có quy định về lương tháng 13" in text
+    assert "Kiến thức chung" in text

@@ -204,22 +204,31 @@ def _numbers(text: str) -> set[str]:
     return out
 
 
-def strip_unsupported_number_sentences(answer: str, evidence: str) -> str:
+def strip_unsupported_number_sentences(answer: str, evidence: str,
+                                       question: str = "") -> str:
     """Verifier bằng code: câu chứa con số không xuất hiện trong bằng
     chứng (tool/RAG) bị loại — chống LLM bịa số khi tổng hợp. Số nhỏ
-    (≤3, thứ tự/liệt kê) và năm được bỏ qua."""
+    (≤3, thứ tự/liệt kê), năm, và số nằm ngay trong câu hỏi được bỏ qua
+    (vd "lương tháng 13": 13 là chủ đề người hỏi nêu, không phải số
+    liệu bịa — loại nó sẽ nuốt toàn bộ phần trả lời chính)."""
     if not answer or not evidence:
         return answer
-    allowed = _numbers(evidence)
+    allowed = _numbers(evidence) | _numbers(question)
     kept = []
     for sent in re.split(r"(?<=[.!?])\s+|\n", answer):
         nums = [n for n in _numbers(sent)
                 if not (n.isdigit() and (int(n) <= 3 or 2020 <= int(n) <= 2030))]
-        if nums and not any(n in allowed for n in nums) \
-                and all(n not in allowed for n in nums):
+        if any(n not in allowed for n in nums):
             continue
         kept.append(sent)
     cleaned = "\n".join(s for s in kept if s.strip()).strip()
+    # Không để verifier nuốt phần chính chỉ còn câu gợi ý/đóng: nếu phần
+    # còn lại quá ngắn so với gốc thì giữ các câu không chứa số bịa ở
+    # dạng đã lọc nhưng bổ sung thông báo thiếu bằng chứng ở đầu.
+    if cleaned and len(cleaned) < 0.35 * len(answer.strip()) \
+            and len(answer.strip()) > 200:
+        cleaned = ("Phần số liệu chưa có bằng chứng trong tài liệu/dữ liệu "
+                   "hệ thống nên mình không khẳng định được.\n" + cleaned)
     return cleaned or answer
 
 
