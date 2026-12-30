@@ -40,6 +40,16 @@ PLANNER_WHITELIST = {
     "who_on_leave",
     "probation_overview",
     "employee_lookup",
+    "disciplinary_records",
+    "document_search",
+    "onboarding_progress",
+    "offboarding_progress",
+    "interview_sessions",
+    "shift_overview",
+    "employee_skills",
+    "my_notifications",
+    "offer_letters",
+    "recognition_feed",
 }
 
 _LLM_PLANNER_SYSTEM_PROMPT = (
@@ -69,6 +79,16 @@ _LLM_PLANNER_SYSTEM_PROMPT = (
     "- who_on_leave: ai đang nghỉ phép hôm nay/ngày cụ thể\n"
     "- probation_overview: nhân viên đang thử việc, sắp hết hạn thử việc\n"
     "- employee_lookup: tra cứu hồ sơ 1 nhân viên theo tên/mã\n"
+    "- disciplinary_records: biên bản kỷ luật\n"
+    "- document_search: tài liệu hồ sơ nhân viên, sắp hết hạn\n"
+    "- onboarding_progress: tiến độ onboarding nhân viên mới\n"
+    "- offboarding_progress: tiến độ bàn giao nghỉ việc\n"
+    "- interview_sessions: phiên phỏng vấn AI, điểm phỏng vấn\n"
+    "- shift_overview: phân ca sắp tới, đổi ca chờ duyệt\n"
+    "- employee_skills: kỹ năng nhân viên theo phòng\n"
+    "- my_notifications: thông báo chưa đọc của người hỏi\n"
+    "- offer_letters: thư mời nhận việc/offer (HR/Admin)\n"
+    "- recognition_feed: kudos, khen thưởng gần đây\n"
     "- export_file: xuất file báo cáo (kèm dataset: employees|attendance|payroll|leave|contracts|recruitment|attrition|assets|training và fmt: excel|csv|word|pdf|json)\n"
     "Quy tắc:\n"
     "1. Nếu câu hỏi chỉ hỏi quy chế/chính sách thuần (không cần tra DB) hoặc chỉ cần 1 công cụ đơn giản, trả {\"plan\": []}.\n"
@@ -110,6 +130,22 @@ TOOL_LABELS = {
     "top_performers": "Xếp hạng nhân viên hiệu suất tốt",
     "who_on_leave": "Ai đang nghỉ phép",
     "probation_overview": "Tổng quan thử việc",
+    "disciplinary_records": "Biên bản kỷ luật",
+    "document_search": "Tra cứu tài liệu hồ sơ",
+    "onboarding_progress": "Tiến độ onboarding",
+    "offboarding_progress": "Tiến độ offboarding",
+    "interview_sessions": "Phiên phỏng vấn AI",
+    "shift_overview": "Ca làm & đổi ca",
+    "employee_skills": "Kỹ năng nhân viên",
+    "my_notifications": "Thông báo của bạn",
+    "offer_letters": "Thư mời nhận việc",
+    "recognition_feed": "Kudos & khen thưởng",
+    "holidays": "Ngày lễ",
+    "announcements": "Thông báo công ty",
+    "overtime_summary": "Tổng hợp tăng ca",
+    "pending_approvals": "Đơn chờ duyệt",
+    "attendance": "Chấm công cá nhân",
+    "who_on_leave": "Ai đang nghỉ phép",
 }
 
 
@@ -368,6 +404,9 @@ def _run_single_tool(user, name: str, kwargs: dict, question: str) -> tuple[str 
         return DEEP_ANALYTICS_TOOLS[name](user, question=question, **kwargs)
     if name in tools_extra.EXTRA_RICH_TOOLS:
         return tools_extra.EXTRA_RICH_TOOLS[name](user, question=question, **kwargs)
+    from app.blueprints.chat.tools_modules import MODULE_TOOLS
+    if name in MODULE_TOOLS:
+        return MODULE_TOOLS[name](user, question=question, **kwargs)
     if name == "executive_report":
         return chat_tools._executive_report_rich(user)
     if name == "recruitment_stats":
@@ -450,7 +489,8 @@ def _departments_in_text(text: str) -> list[str]:
 
 def try_run_multi_step(user, question: str, model_override: str | None = None,
                        effort: str = "medium", memory_block: str = "",
-                       history: list | None = None) -> dict | None:
+                       history: list | None = None,
+                       allow_llm_planner: bool = True) -> dict | None:
     """Thực thi kế hoạch đa bước (ưu tiên deterministic siêu nhanh, fallback sang LLM Planner cho câu tự do)."""
     from app.blueprints.auth.permissions import has_permission
     if not has_permission(user, "ai.multi_step"):
@@ -459,7 +499,7 @@ def try_run_multi_step(user, question: str, model_override: str | None = None,
     planner_ms = 1
     planner_model: str | None = None
     plan = _detect_multi_intents(question)
-    if not plan and (model_override or "").strip() != "fast_path":
+    if not plan and allow_llm_planner and (model_override or "").strip() != "fast_path":
         plan, planner_ms, planner_model = _plan_with_llm(user, question, model_override=model_override)
         used_llm_planner = bool(plan)
     if not plan:

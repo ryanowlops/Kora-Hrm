@@ -132,6 +132,19 @@ class AIProvider(ABC):
         """
         raise NotImplementedError
 
+    def chat_with_tools(self, messages: list, tools: list, *,
+                        temperature: float | None = None,
+                        max_tokens: int | None = None) -> dict:
+        """Một vòng function/tool calling chuẩn OpenAI.
+
+        Trả {"content": str, "tool_calls": [{"id", "name", "arguments",
+        "raw"}]} — arguments là chuỗi JSON như provider gửi, raw là dict
+        tool_call nguyên bản để echo lại ở vòng sau (một số provider,
+        vd Gemini, gắn thêm trường riêng cần giữ nguyên). Provider không
+        hỗ trợ thì raise AIResponseError để tầng trên fallback planner.
+        """
+        raise AIResponseError("Provider hiện tại không hỗ trợ tool calling.")
+
     @abstractmethod
     def create_embeddings(self, inputs) -> list[list[float]]:
         """Tạo vector embedding cho 1 chuỗi hoặc 1 danh sách chuỗi (batch).
@@ -256,6 +269,52 @@ class OpenAICompatibleProvider(AIProvider):
             raise AIResponseError("AI provider trả về nội dung rỗng.")
         return content
 
+    def chat_with_tools(self, messages: list, tools: list, *,
+                        temperature: float | None = None,
+                        max_tokens: int | None = None) -> dict:
+        """POST /chat/completions kèm tools (function calling chuẩn OpenAI).
+
+        Gemini qua endpoint OpenAI-compatible, OpenAI, DeepSeek... đều hỗ
+        trợ định dạng này. Model tự quyết gọi tool nào; tầng gọi thực thi
+        tool (đã ép RBAC) rồi gửi kết quả role="tool" ở vòng tiếp theo.
+        """
+        self.ensure_available()
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "tools": tools,
+            "tool_choice": "auto",
+            "temperature": 0.2 if temperature is None else temperature,
+        }
+        if max_tokens is not None and max_tokens > 0:
+            payload["max_tokens"] = int(max_tokens)
+        body = self._post_json("/chat/completions", payload)
+        try:
+            message = body["choices"][0]["message"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise AIResponseError("AI provider trả về định dạng phản hồi không hợp lệ.") from exc
+        if not isinstance(message, dict):
+            raise AIResponseError("AI provider trả về định dạng phản hồi không hợp lệ.")
+        tool_calls = []
+        for raw in message.get("tool_calls") or []:
+            if not isinstance(raw, dict):
+                continue
+            fn = raw.get("function") or {}
+            name = fn.get("name")
+            if not name:
+                continue
+            tool_calls.append({
+                "id": raw.get("id") or f"call_{len(tool_calls)}",
+                "name": str(name),
+                "arguments": fn.get("arguments") or "{}",
+                "raw": raw,
+            })
+        content = message.get("content")
+        return {
+            "content": content if isinstance(content, str) else "",
+            "tool_calls": tool_calls,
+        }
+
     def create_embeddings(self, inputs) -> list[list[float]]:
         """Tạo embedding qua POST {base}/embeddings (chuẩn OpenAI).
 
@@ -330,6 +389,27 @@ class FallbackProvider(AIProvider):
             result = self.fallback.chat_completion(
                 system_prompt, user_prompt,
                 temperature=temperature, json_mode=json_mode,
+                max_tokens=max_tokens)
+            self.last_used_model = self.fallback.model
+            return result
+
+    def chat_with_tools(self, messages: list, tools: list, *,
+                        temperature: float | None = None,
+                        max_tokens: int | None = None) -> dict:
+        try:
+            result = self.primary.chat_with_tools(
+                messages, tools, temperature=temperature,
+                max_tokens=max_tokens)
+            self.last_used_model = self.primary.model
+            return result
+        except AIError as exc:
+            if not self.fallback.is_available:
+                raise
+            logger.warning(
+                "AI provider chính (%s) lỗi tool calling: %s — chuyển sang dự phòng (%s/%s).",
+                self.primary.name, exc, self.fallback.name, self.fallback.model)
+            result = self.fallback.chat_with_tools(
+                messages, tools, temperature=temperature,
                 max_tokens=max_tokens)
             self.last_used_model = self.fallback.model
             return result

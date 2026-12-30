@@ -51,6 +51,7 @@ from sqlalchemy.orm import joinedload
 from app.blueprints.chat import actions as chat_actions
 from app.blueprints.chat import agent as chat_agent
 from app.blueprints.chat import memory as chat_memory
+from app.blueprints.chat import tool_loop as chat_tool_loop
 from app.blueprints.chat import tools as chat_tools
 from app.blueprints.kb import services as kb_services
 from app.extensions import db
@@ -70,8 +71,9 @@ HYBRID_MIN_SIMILARITY = 0.45   # ngưỡng cosine khi có kèm khớp từ khoá
 RERANK_SKIP_SCORE = 0.72       # bỏ qua LLM rerank khi top-1 đã rất rõ (giảm 2-4s)
 
 NO_INFO_ANSWER = (
-    "Chỗ này mình chưa thấy có trong tài liệu nội bộ của công ty. "
-    "Bạn nhắn hỏi phòng HR trực tiếp để có câu trả lời chính xác nhất nhé."
+    "Phần này tài liệu nội bộ hiện chưa đề cập nên mình không khẳng định "
+    "thay công ty được. Bạn nhắn phòng HR xác nhận giúp, hoặc hỏi mình "
+    "theo hướng khác (vd quy chế liên quan, số liệu hiện tại) để mình tra tiếp nhé."
 )
 
 SYSTEM_PROMPT = (
@@ -81,10 +83,13 @@ SYSTEM_PROMPT = (
     "Nguyên tắc nguồn: tài liệu nội bộ dưới đây là nguồn ƯU TIÊN và duy nhất cho chính sách, "
     "quy chế, số liệu riêng của công ty — ý lấy từ tài liệu gắn nguồn [Tên tài liệu, trang X]. "
     "Khi tài liệu không có hoặc chưa đủ, bạn ĐƯỢC dùng kiến thức HR/quản trị/luật lao động phổ "
-    "thông để tư vấn, nhưng nói rõ phần đó là kiến thức chung (vd mở đầu 'Theo thông lệ chung…'), "
+    "thông để tư vấn, nhưng gắn nhãn rõ phần đó là kiến thức chung (vd mở đầu 'Kiến thức chung: …'), "
     "tuyệt đối không trình bày kiến thức chung như quy định của công ty và không bịa số liệu nội bộ. "
-    "Nếu câu hỏi chỉ hỏi quy định nội bộ mà tài liệu không có, nói rõ chưa thấy trong tài liệu rồi "
-    "mới gợi ý hướng chung + khuyên xác nhận với HR. Diễn đạt lại bằng tiếng Việt có dấu đầy đủ "
+    "Nếu tài liệu chưa đủ để trả lời trọn vẹn, nói rõ tài liệu thiếu phần nào, phần còn lại là "
+    "kiến thức chung gắn nhãn, rồi gợi ý hành động/hỏi tiếp cụ thể (vd nhắn HR, tạo đơn) thay vì "
+    "trả đoạn văn lạc đề. Khi câu hỏi có tình huống cá nhân, áp dụng quy định vào đúng trường hợp "
+    "của người hỏi (vai trò/phòng ban được cho biết) và nói rõ hệ quả với họ. Trích dẫn nguồn gọn "
+    "ở cuối đoạn chứa ý đó, không liệt kê nguồn thành danh sách dài. Diễn đạt lại bằng tiếng Việt có dấu đầy đủ "
     "kể cả khi tài liệu gốc không dấu; tuyệt đối không sao chép nguyên khối văn bản tài liệu. "
     "Văn bản thuần, không JSON."
 )
@@ -518,6 +523,37 @@ def _rerank_with_llm(question: str, contexts: list[dict]) -> list[dict] | None:
     return picked
 
 
+# Viết tắt HR thường gặp trong câu hỏi tự nhiên -> cụm đầy đủ để truy hồi.
+_ABBREVIATIONS = {
+    "bhxh": "bao hiem xa hoi",
+    "bhyt": "bao hiem y te",
+    "bhtn": "bao hiem that nghiep",
+    "hdld": "hop dong lao dong",
+    "hđlđ": "hop dong lao dong",
+    "cccd": "can cuoc cong dan",
+    "nv": "nhan vien",
+    "cty": "cong ty",
+    "ot": "tang ca lam them gio",
+    "wfh": "lam viec tu xa tai nha",
+    "kpi": "chi so hieu suat",
+    "okr": "muc tieu ket qua then chot",
+    "hr": "nhan su",
+    "tncn": "thue thu nhap ca nhan",
+    "phep": "nghi phep nam",
+}
+
+
+def _rewrite_query(question: str) -> str:
+    """Viết lại truy vấn: mở viết tắt + giữ nguyên câu gốc (không dấu vẫn
+    khớp nhờ tokenize bỏ dấu). Dùng cho cả embedding lẫn BM25."""
+    folded = _fold_accents(question or "")
+    extra = [_ABBREVIATIONS[tok] for tok in re.findall(r"[^\W_]+", folded)
+             if tok in _ABBREVIATIONS]
+    if not extra:
+        return question
+    return f"{question} ({' '.join(extra)})"
+
+
 _QUERY_SYNONYMS = {
     "nghi": {"phep", "vang", "om"},
     "phep": {"nghi", "vang"},
@@ -556,12 +592,13 @@ def retrieve_contexts(question: str, top_k: int = TOP_K) -> tuple[list[dict], st
     if index.get("empty"):
         return [], "none"
     meta_by_id = index["meta_by_id"]
-    question_tokens = tokenize(question) | _expand_query_tokens(question)
+    rewritten = _rewrite_query(question)
+    question_tokens = tokenize(rewritten) | _expand_query_tokens(rewritten)
 
     # 1) Phía vector: dot product trên vector L2-normalized (bỏ sqrt/norm lặp lại)
     vector_scores: dict[int, float] = {}
     if index["vectors"]:
-        question_vector = _cached_embed_query(question)
+        question_vector = _cached_embed_query(rewritten)
         if question_vector:
             q_len = len(question_vector)
             for cid, c_vec in index["vectors"]:
@@ -765,11 +802,31 @@ _EFFORT_BUDGETS = {
 _EFFORT_TEMPERATURES = {"low": 0.4, "medium": 0.65, "high": 0.75}
 
 
+def _user_context_block(user) -> str:
+    """Vai trò/phòng ban/chức danh của người hỏi để áp dụng quy định vào
+    đúng trường hợp của họ (không lộ dữ liệu nhạy cảm)."""
+    if user is None:
+        return ""
+    role_vi = {"admin": "Quản trị viên", "hr": "phòng HR",
+               "manager": "Trưởng phòng", "employee": "Nhân viên"}.get(
+                   getattr(user, "role", ""), getattr(user, "role", ""))
+    parts = [f"vai trò {role_vi}"]
+    emp = getattr(user, "employee", None)
+    if emp is not None:
+        if getattr(emp, "department", None) is not None:
+            parts.append(f"phòng {emp.department.name}")
+        if getattr(emp, "position", None) is not None:
+            parts.append(f"chức danh {emp.position.title}")
+    return ("Người hỏi hiện tại: " + ", ".join(parts)
+            + ". Áp dụng quy định vào trường hợp của họ khi phù hợp.\n")
+
+
 def _ask_ai(question: str, contexts: list[dict],
             history: list[tuple[str, str]] | None = None,
             model_override: str | None = None,
             memory_block: str = "",
-            effort: str = "medium") -> tuple[str | None, str | None]:
+            effort: str = "medium",
+            user=None, tool_data: str = "") -> tuple[str | None, str | None]:
     """Gọi AI qua ai_service (provider) với ngữ cảnh; (None, None) nếu không gọi được."""
     try:
         from app import ai_service
@@ -793,11 +850,15 @@ def _ask_ai(question: str, contexts: list[dict],
         )
         history_block = f"Ngữ cảnh hội thoại gần đây (chỉ để hiểu câu hỏi nối tiếp):\n{turns}\n\n"
 
+    tool_block = (f"Dữ liệu thật từ hệ thống (theo quyền người hỏi):\n{tool_data}\n\n"
+                  if tool_data else "")
     user_prompt = (
         f"{effort_hint}"
+        f"{_user_context_block(user)}"
         f"{memory_block}"
         f"{history_block}"
         f"Câu hỏi hiện tại: {question}\n\n"
+        f"{tool_block}"
         "Tài liệu tham khảo:\n" + "\n\n---\n\n".join(references)
     )
     chat_temperature = _EFFORT_TEMPERATURES.get(effort, 0.65)
@@ -830,6 +891,7 @@ def _ask_conversational(
     model_override: str | None = None,
     memory_block: str = "",
     effort: str = "medium",
+    user=None,
 ) -> tuple[str | None, str | None]:
     """Hội thoại tự nhiên khi không có tài liệu KB khớp (chỉ trò chuyện / soạn thảo / tư vấn chung)."""
     try:
@@ -848,7 +910,8 @@ def _ask_conversational(
             f"- Người hỏi: {q}\n  Kora: {a}" for q, a in history[-HISTORY_TURNS:]
         )
         history_block = f"Hội thoại gần đây:\n{turns}\n\n"
-    user_prompt = f"{effort_hint}{memory_block}{history_block}Tin nhắn hiện tại: {question}"
+    user_prompt = (f"{effort_hint}{_user_context_block(user)}{memory_block}"
+                   f"{history_block}Tin nhắn hiện tại: {question}")
     chat_temperature = _EFFORT_TEMPERATURES.get(effort, 0.65)
     try:
         raw = provider.chat_completion(
@@ -965,6 +1028,10 @@ _REFINE_LIMIT_RE = re.compile(
 _REFINE_SHORTEN = ("rut gon", "ngan gon", "tom tat lai", "gon lai",
                    "ngan lai", "tom lai")
 _REFINE_DEPT_RE = re.compile(r"\bchi phong\s+(.+?)\s+thoi\b")
+_REFINE_MORE_RE = re.compile(r"\b(?:lay them|them)\s+(\d{1,2})\b")
+_REFINE_EXPAND = ("them nua", "xem het", "lay het", "xem tat ca",
+                  "lay tat ca", "toan bo danh sach", "mo rong danh sach",
+                  "nhieu hon nua", "xem them")
 
 
 def _parse_refine(question: str) -> dict | None:
@@ -974,7 +1041,9 @@ def _parse_refine(question: str) -> dict | None:
     limit_match = _REFINE_LIMIT_RE.search(folded)
     dept_match = _REFINE_DEPT_RE.search(folded)
     shorten = any(k in folded for k in _REFINE_SHORTEN)
-    if not (limit_match or dept_match or shorten):
+    more_match = _REFINE_MORE_RE.search(folded)
+    expand_all = any(k in folded for k in _REFINE_EXPAND)
+    if not (limit_match or dept_match or shorten or more_match or expand_all):
         return None
     # Câu có ý định riêng rõ ràng (hỏi chính sách/số liệu mới) không phải
     # câu rút gọn, trừ khi chỉ là "chỉ phòng X thôi".
@@ -984,6 +1053,8 @@ def _parse_refine(question: str) -> dict | None:
         "limit": int(limit_match.group(1)) if limit_match else None,
         "department_folded": dept_match.group(1).strip() if dept_match else None,
         "shorten": shorten,
+        "more": int(more_match.group(1)) if more_match else None,
+        "expand_all": expand_all,
     }
 
 
@@ -992,13 +1063,43 @@ def _try_refine_followup(user, question: str) -> dict | None:
     refine = _parse_refine(question)
     if refine is None:
         return None
-    prev = (ChatLog.query.filter_by(user_id=user.id)
-            .order_by(ChatLog.created_at.desc(), ChatLog.id.desc())
-            .first())
+    history_rows = (ChatLog.query.filter_by(user_id=user.id)
+                    .order_by(ChatLog.created_at.desc(), ChatLog.id.desc())
+                    .limit(8).all())
+    prev = history_rows[0] if history_rows else None
     if prev is None or not (prev.answer or "").strip():
         return None
 
+    # Số dòng danh sách lượt trước để biết đang rút gọn hay MỞ RỘNG:
+    # "lấy 4 thôi" sau danh sách 3 người phải chạy lại tool gốc lấy đủ 4,
+    # không cắt danh sách cũ (bug ảnh chụp 30/12 19:48).
+    prev_item_count = len([
+        ln for ln in (prev.answer or "").splitlines()
+        if re.match(r"^\s*(?:\d+[.)]|[-*•])\s+\S", ln)])
+    # Ý định gốc: lượt gần nhất không phải câu refine (chuỗi lấy 3 -> lấy 4
+    # vẫn truy về câu hỏi xếp hạng ban đầu), hoặc tool đã dùng trong meta.
+    origin_question = prev.question or ""
+    origin_tool = None
+    for row in history_rows:
+        detected = chat_tools.detect_intent(row.question or "")
+        if detected:
+            origin_question, origin_tool = row.question, detected[0]
+            break
+        for item in row.sources or []:
+            if isinstance(item, dict) and "_agent" in item:
+                used = (item["_agent"] or {}).get("toolsUsed") or []
+                if used:
+                    origin_question, origin_tool = row.question, used[0]
+                    break
+        if origin_tool:
+            break
+
     limit = refine["limit"] or (5 if refine["shorten"] else None)
+    if refine.get("more"):
+        limit = prev_item_count + refine["more"]
+    if refine.get("expand_all"):
+        limit = 50
+    expanding = bool(limit and prev_item_count and limit > prev_item_count)
     dept_name = None
     if refine["department_folded"]:
         from app.models import Department
@@ -1012,20 +1113,34 @@ def _try_refine_followup(user, question: str) -> dict | None:
 
     # Lượt trước là xếp hạng hiệu suất -> chạy lại tool với limit/phòng mới
     # để số liệu tươi và đúng thứ tự, thay vì cắt text cũ.
-    prev_intent = chat_tools.detect_intent(prev.question or "")
-    if prev_intent and prev_intent[0] == "top_performers":
+    if origin_tool == "top_performers":
         try:
             text, widget = chat_tools.EXTRA_RICH_TOOLS["top_performers"](
-                user, question=prev.question, limit=limit or 10,
+                user, question=origin_question, limit=limit or 10,
                 department=dept_name)
             if text and text.strip():
-                intro = (f"Rút gọn theo yêu cầu của bạn"
+                verb = "Mở rộng danh sách" if expanding else "Rút gọn theo yêu cầu của bạn"
+                intro = (verb
                          + (f" — chỉ phòng {dept_name}" if dept_name else "")
                          + (f", lấy {limit} nhân viên đầu danh sách" if limit else "")
                          + ":\n\n")
                 return {"answer": intro + text.strip(), "widget": widget}
         except Exception:
             current_app.logger.warning("Refine top_performers lỗi.", exc_info=True)
+
+    # Mở rộng danh sách thường: chạy lại tool gốc để lấy thêm dữ liệu thật
+    # thay vì cắt danh sách cũ vốn đã thiếu dòng.
+    if expanding and origin_tool:
+        try:
+            text, widget = chat_agent._run_single_tool(
+                user, origin_tool, {}, origin_question)
+            if text and text.strip():
+                return {"answer": "Mở rộng danh sách theo yêu cầu của bạn:\n\n"
+                                  + text.strip(),
+                        "widget": widget}
+        except Exception:
+            current_app.logger.warning("Refine expand %s lỗi.", origin_tool,
+                                       exc_info=True)
 
     # Chung: cắt danh sách dòng đánh số/gạch đầu dòng của câu trả lời trước.
     prev_lines = [ln.rstrip() for ln in (prev.answer or "").splitlines()]
@@ -1051,6 +1166,63 @@ def _try_refine_followup(user, question: str) -> dict | None:
     return {"answer": f"Tóm tắt ngắn lại ý vừa rồi:\n\n{condensed}",
             "widget": None}
 
+
+
+_POLICY_CUES = ("quy che", "quy dinh", "chinh sach", "che do",
+                "duoc may ngay", "duoc bao nhieu ngay", "duoc nghi bao lau",
+                "theo luat", "quyen loi")
+_DATA_CUES = ("ai dang", "hien tai", "hom nay", "bao nhieu nguoi",
+              "danh sach", "cua toi con", "thuc te", "dang nghi",
+              "con bao nhieu")
+
+
+def _is_policy_plus_data(question: str) -> bool:
+    """Câu vừa hỏi chính sách vừa hỏi số liệu thật (vd 'nghỉ ốm được mấy
+    ngày và ai đang nghỉ ốm') — cần RAG + tool trong cùng câu trả lời."""
+    folded = _fold_accents(question or "")
+    if not any(k in folded for k in (" va ", " con ", " dong thoi ", ", ")):
+        return False
+    return (any(k in folded for k in _POLICY_CUES)
+            and any(k in folded for k in _DATA_CUES))
+
+
+def _try_policy_plus_data(user, question, *, history, memory_block,
+                          effort, model_override):
+    """RAG quy chế + tool dữ liệu thật -> LLM tổng hợp một câu trả lời.
+    None nếu thiếu một trong hai phía (luồng thường xử lý)."""
+    contexts, _mode = retrieve_contexts(_contextualize_query(question, history))
+    if not contexts:
+        contexts, _mode = retrieve_contexts(question)
+    if not contexts:
+        return None
+    tool_text, widget, tool_name = None, None, None
+    detected = chat_tools.detect_intent(question)
+    if detected:
+        try:
+            tool_text, widget = chat_agent._run_single_tool(
+                user, detected[0], detected[1], question)
+            tool_name = detected[0]
+        except Exception:
+            current_app.logger.warning("Policy+data tool lỗi.", exc_info=True)
+    if not tool_text:
+        loop_res = chat_tool_loop.try_tool_loop(
+            user, question, history=history, memory_block=memory_block,
+            effort=effort, model_override=model_override)
+        if loop_res:
+            tool_text = loop_res["answer"]
+            widget = loop_res.get("widget")
+            tool_name = "tool_loop"
+    if not tool_text:
+        return None
+    ai_text, eff_model = _ask_ai(
+        question, contexts, history=history, model_override=model_override,
+        memory_block=memory_block, effort=effort, user=user,
+        tool_data=str(tool_text)[:3500])
+    if not ai_text:
+        return None
+    return {"answer": ai_text, "sources": _sources_of(contexts),
+            "widget": widget, "model_used": eff_model,
+            "tool_name": tool_name}
 
 
 def _ask_question_impl(
@@ -1185,6 +1357,7 @@ def _ask_question_impl(
             ai_text, eff_model = _ask_ai(
                 question, contexts, history=_recent_history(user.id),
                 model_override=explicit_llm, memory_block=memory_block, effort=effort_sel,
+                user=user,
             )
             if ai_text:
                 answer = ai_text
@@ -1294,8 +1467,45 @@ def _ask_question_impl(
                 "mode": mode, "retrieval_mode": None, "action": action,
                 "agent_meta": agent_meta, "model_used": model_used}
 
-    # 1) Multi-step planner cho câu hỏi ghép nhiều nghiệp vụ (vd: thống kê + rủi ro + xuất file)
-    multi_res = chat_agent.try_run_multi_step(user, question, model_override=mode_sel, effort=effort_sel, memory_block=memory_block, history=_recent_history(user.id))
+    # 0b) Câu vừa chính sách vừa số liệu: RAG + tool cùng lúc, một câu
+    #     trả lời tư vấn kèm trích dẫn (không để một phía nuốt phía kia).
+    if mode_sel != "fast_path" and _is_policy_plus_data(question):
+        mixed = _try_policy_plus_data(
+            user, question, history=_recent_history(user.id),
+            memory_block=memory_block, effort=effort_sel,
+            model_override=explicit_llm)
+        if mixed is not None:
+            elapsed_ms = max(1, round((time.perf_counter() - t_start) * 1000))
+            model_used = mixed["model_used"] or configured_model
+            agent_meta = chat_agent.build_single_step_meta(
+                user, tool_label="Quy chế (RAG) + dữ liệu thật",
+                tool_key=mixed["tool_name"] or "rag_plus_tool",
+                mode="hybrid", duration_ms=elapsed_ms,
+                detail=f"{len(mixed['sources'])} nguồn quy chế + tool dữ liệu",
+                routing={"used_llm": True, "reason": "rag_plus_tool",
+                         "label": f"RAG + Tool · {model_used}"},
+                model_used=model_used)
+            markers = [{"_meta": {"mode": "hybrid"}}]
+            if mixed.get("widget"):
+                markers.append({"_widget": mixed["widget"]})
+            markers.append({"_agent": agent_meta})
+            log = ChatLog(user_id=user.id, question=question,
+                          answer=mixed["answer"],
+                          sources=list(mixed["sources"]) + markers)
+            db.session.add(log)
+            db.session.commit()
+            return {"answer": mixed["answer"], "sources": mixed["sources"],
+                    "mode": "hybrid", "retrieval_mode": "rag_plus_tool",
+                    "action": None, "widget": mixed.get("widget"),
+                    "agent_meta": agent_meta, "model_used": model_used}
+
+    # 1) Multi-step deterministic cho câu hỏi ghép rõ mẫu (0 LLM, siêu nhanh).
+    #    LLM planner cũ chỉ còn là fallback khi vòng lặp tool calling không
+    #    chạy được (provider không hỗ trợ/lỗi) — xem bước 1b.
+    multi_res = chat_agent.try_run_multi_step(
+        user, question, model_override=mode_sel, effort=effort_sel,
+        memory_block=memory_block, history=_recent_history(user.id),
+        allow_llm_planner=False)
     if multi_res is not None:
         live_answer = multi_res["answer"]
         widget = multi_res.get("widget")
@@ -1317,8 +1527,48 @@ def _ask_question_impl(
                 "action": None, "widget": widget, "agent_meta": agent_meta,
                 "model_used": model_used}
 
-    # 2) Single-pass Tool layer (giữ tối ưu số câu SQL cho PostgreSQL)
+    # 1b) Câu tự nhiên không khớp mẫu cứng: vòng lặp agent thật — LLM tự
+    #     chọn tool trong whitelist đọc, kết quả quay lại model tối đa 4
+    #     vòng. Model không gọi tool (quy chế/xã giao) hoặc provider lỗi
+    #     -> None, rơi xuống planner/classifier/RAG như cũ. Câu tra cứu
+    #     rõ mẫu vẫn fast-path ở bước 2, không tốn LLM.
     detected = chat_tools.detect_intent(question)
+    _folded_q = _fold_accents(question or "")
+    _policy_only = (any(k in _folded_q for k in _POLICY_CUES)
+                    and not any(k in _folded_q for k in _DATA_CUES))
+    if detected is None and mode_sel != "fast_path" and not _policy_only:
+        loop_res = chat_tool_loop.try_tool_loop(
+            user, question, history=_recent_history(user.id),
+            memory_block=memory_block, effort=effort_sel,
+            model_override=mode_sel)
+        if loop_res is None:
+            # Fallback: LLM planner JSON cũ cho câu ghép khi tool calling
+            # không khả dụng.
+            loop_res = chat_agent.try_run_multi_step(
+                user, question, model_override=mode_sel, effort=effort_sel,
+                memory_block=memory_block, history=_recent_history(user.id),
+                allow_llm_planner=True)
+        if loop_res is not None:
+            live_answer = loop_res["answer"]
+            widget = loop_res.get("widget")
+            agent_meta = loop_res.get("agent_meta")
+            model_used = (loop_res.get("model_used")
+                          or (agent_meta or {}).get("modelUsed") or "LLM")
+            markers = [{"_meta": {"mode": "live_data"}}]
+            if widget:
+                markers.append({"_widget": widget})
+            if agent_meta:
+                markers.append({"_agent": agent_meta})
+            log = ChatLog(user_id=user.id, question=question,
+                          answer=live_answer, sources=markers)
+            db.session.add(log)
+            db.session.commit()
+            return {"answer": live_answer, "sources": [],
+                    "mode": "live_data", "retrieval_mode": None,
+                    "action": None, "widget": widget,
+                    "agent_meta": agent_meta, "model_used": model_used}
+
+    # 2) Single-pass Tool layer (giữ tối ưu số câu SQL cho PostgreSQL)
     live_res = chat_tools.try_answer_rich(user, question)
     if live_res is not None:
         live_answer = live_res["answer"]
@@ -1426,6 +1676,7 @@ def _ask_question_impl(
             ai_text, eff_model = _ask_ai(
                 question, contexts, history=history,
                 model_override=explicit_llm, memory_block=memory_block, effort=effort_sel,
+                user=user,
             )
             if ai_text:
                 answer = ai_text
@@ -1446,6 +1697,7 @@ def _ask_question_impl(
             conv_text, eff_model = _ask_conversational(
                 question, history=history,
                 model_override=explicit_llm, memory_block=memory_block, effort=effort_sel,
+                user=user,
             )
             if conv_text:
                 answer = conv_text

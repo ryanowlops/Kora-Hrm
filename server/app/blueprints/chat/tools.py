@@ -1190,6 +1190,7 @@ from app.blueprints.chat.tools_extra import (
     build_leave_balance_widget,
     build_payslip_widget,
 )
+from app.blueprints.chat.tools_modules import MODULE_TOOLS
 
 TOOLS = {
     "leave_balance": tool_my_leave_balance,
@@ -1208,7 +1209,8 @@ TOOLS = {
     "attendance_report": tool_attendance_report,
 }
 
-ALL_INTENTS = set(TOOLS) | set(EXTRA_RICH_TOOLS) | set(DEEP_ANALYTICS_TOOLS)
+ALL_INTENTS = (set(TOOLS) | set(EXTRA_RICH_TOOLS) | set(DEEP_ANALYTICS_TOOLS)
+               | set(MODULE_TOOLS))
 
 
 # ---------------------------------------------------------------------------
@@ -1277,6 +1279,46 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
             or "tinh nang cua ban" in folded or "kora lam duoc gi" in folded
             or "ban co the lam gi" in folded or "ho tro duoc gi" in folded):
         return "agent_capabilities", {}
+
+    # Module mới (kỷ luật/tài liệu/onboarding/...): câu hỏi quy chế thuần
+    # ("quy định kỷ luật thế nào") vẫn nhường RAG, chỉ bắt câu tra dữ liệu.
+    _policy_only = any(k in folded for k in (
+        "quy dinh", "quy che", "chinh sach", "quy trinh", "thu tuc"))
+    if not _policy_only:
+        if any(k in folded for k in ("ky luat", "bien ban", "khien trach",
+                                     "canh cao cuoi", "dinh chi cong tac")):
+            return "disciplinary_records", {}
+        if any(k in folded for k in ("offer letter", "thu moi nhan viec",
+                                     "offer cua", "cac offer", "trang thai offer")):
+            return "offer_letters", {}
+        if any(k in folded for k in ("onboarding", "hoi nhap nhan vien moi",
+                                     "tien do nhan vien moi", "nhan vien moi dang")):
+            return "onboarding_progress", {}
+        if any(k in folded for k in ("offboarding", "ban giao nghi viec",
+                                     "ban giao khi nghi", "sap nghi viec ban giao")):
+            return "offboarding_progress", {}
+        if "phong van" in folded and any(k in folded for k in (
+                "phien", "diem", "dang dien ra", "ket qua", "ai phong van",
+                "tinh hinh", "bao nhieu")):
+            return "interview_sessions", {}
+        if any(k in folded for k in ("doi ca", "yeu cau doi ca",
+                                     "phan ca tuan", "phan ca sap toi",
+                                     "ai lam ca", "lich phan ca")):
+            return "shift_overview", {}
+        if any(k in folded for k in ("ky nang", "skill", "chuyen mon cua",
+                                     "ai biet dung", "ai co ky nang")):
+            return "employee_skills", {}
+        if any(k in folded for k in ("thong bao chua doc", "thong bao cua toi",
+                                     "thong bao moi cua toi", "chua doc thong bao")):
+            return "my_notifications", {}
+        if any(k in folded for k in ("kudos", "ghi nhan gan day",
+                                     "khen thuong gan day", "ai duoc khen",
+                                     "vinh danh gan day")):
+            return "recognition_feed", {}
+        if any(k in folded for k in ("tai lieu ho so", "ho so giay to",
+                                     "tai lieu sap het han", "bang cap cua",
+                                     "chung chi cua", "cccd cua", "tim tai lieu")):
+            return "document_search", {}
 
     # Xuất file báo cáo bất kỳ (Excel / CSV / Word / PDF / JSON)
     if any(k in folded for k in (
@@ -1417,7 +1459,7 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
         return "leave_balance", {}
 
     if ("ai dang nghi" in folded or "ai vang" in folded
-            or ("ai" in tokens and "nghi" in folded)):
+            or ("ai" in tokens and "nghi" in tokens)):
         return "who_on_leave", {"on_date": _parse_leave_date(folded)}
 
     if "cham cong" in folded and ("cua toi" in folded or month is not None):
@@ -1483,6 +1525,16 @@ _CLASSIFY_SYSTEM_PROMPT = (
     "\"rewards_leaderboard\" (điểm thưởng/bảng xếp hạng/đổi quà), "
     "\"birthdays_milestones\" (sinh nhật/nhân viên mới trong tháng), "
     "\"my_schedule\" (lịch ca làm việc tuần này), "
+    "\"disciplinary_records\" (biên bản kỷ luật), "
+    "\"document_search\" (tài liệu hồ sơ nhân viên), "
+    "\"onboarding_progress\" (tiến độ onboarding nhân viên mới), "
+    "\"offboarding_progress\" (tiến độ bàn giao nghỉ việc), "
+    "\"interview_sessions\" (phiên phỏng vấn AI/điểm phỏng vấn), "
+    "\"shift_overview\" (phân ca sắp tới/đổi ca chờ duyệt), "
+    "\"employee_skills\" (kỹ năng nhân viên), "
+    "\"my_notifications\" (thông báo chưa đọc của mình), "
+    "\"offer_letters\" (thư mời nhận việc/offer), "
+    "\"recognition_feed\" (kudos/ghi nhận/khen thưởng gần đây), "
     "\"agent_capabilities\" (hỏi trợ lý/agent làm được gì), \"none\" "
     "(mọi câu hỏi khác, đặc biệt là hỏi chính sách/quy chế). month/year là "
     "tháng/năm được nhắc tới trong câu hỏi (số nguyên) hoặc null nếu không nhắc."
@@ -1500,7 +1552,9 @@ _LIVE_HINT_TOKENS = (
     "tuyen dung", "ung vien", "chuyen can", "hop dong", "rui ro",
     "nguy co", "tai san", "thiet bi", "khoa hoc", "dao tao", "okr",
     "kpi", "hieu suat", "diem thuong", "xep hang", "sinh nhat",
-    "lich ca", "ho so", "lam duoc gi",
+    "lich ca", "ho so", "lam duoc gi", "ky luat", "tai lieu", "onboarding",
+    "offboarding", "phong van", "doi ca", "ky nang", "offer", "kudos",
+    "khen thuong", "ban giao",
 )
 
 _POLICY_HINT_TOKENS = (
@@ -1974,6 +2028,15 @@ def try_answer_rich(user, question: str) -> dict | None:
         except Exception:
             current_app.logger.warning(
                 "Chatbot: deep analytics tool %s lỗi, chuyển sang luồng RAG.", name, exc_info=True)
+            return None
+        return _finish(text, widget)
+
+    if name in MODULE_TOOLS:
+        try:
+            text, widget = MODULE_TOOLS[name](user, question=question, **kwargs)
+        except Exception:
+            current_app.logger.warning(
+                "Chatbot: module tool %s lỗi, chuyển sang luồng RAG.", name, exc_info=True)
             return None
         return _finish(text, widget)
 

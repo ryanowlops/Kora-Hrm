@@ -1,0 +1,350 @@
+"""Vòng lặp agent thật: LLM tự chọn tool (function calling) thay mẫu cứng.
+
+Luồng: câu hỏi tự nhiên không khớp mẫu deterministic -> gửi model kèm
+schema JSON của toàn bộ tool ĐỌC (whitelist), model gọi tool -> server
+thực thi (tool tự ép RBAC) -> kết quả quay lại model -> model gọi tiếp
+(tối đa 4 vòng) hoặc tổng hợp câu trả lời. Model không gọi tool nào ở
+vòng đầu (vd hỏi quy chế) -> trả None để luồng RAG cũ xử lý kèm trích
+dẫn. Provider lỗi/không hỗ trợ tool calling -> None, tầng trên fallback
+planner deterministic + RAG như cũ.
+
+An toàn: chỉ tool đọc trong TOOL_SPECS; tool ghi/xoá và xuất file không
+nằm trong vòng tự do (hành động ghi vẫn qua xác nhận 2 bước). Tham số
+model đưa vào được sanitize (kiểu/khoảng) trước khi chạy; kết quả tool
+cắt ngắn để không phình token; timeout tổng cho cả vòng lặp.
+"""
+from __future__ import annotations
+
+import json
+import time
+from datetime import date
+
+from flask import current_app
+
+MAX_ROUNDS = 4
+MAX_TOTAL_CALLS = 8
+RESULT_CHAR_LIMIT = 3500
+TOTAL_TIMEOUT_S = 90
+
+_MONTH = {"type": "integer", "description": "Tháng 1-12 nếu câu hỏi nhắc tới"}
+_YEAR = {"type": "integer", "description": "Năm nếu câu hỏi nhắc tới"}
+_QUERY = {"type": "string",
+          "description": "Tên nhân viên/mã NV/từ khoá cần tra (nếu có)"}
+_DEPT = {"type": "string", "description": "Tên phòng ban nếu câu hỏi nhắc tới"}
+
+
+def _spec(name, description, props=None):
+    return {
+        "name": name,
+        "description": description,
+        "parameters": {
+            "type": "object",
+            "properties": props or {},
+            "additionalProperties": False,
+        },
+    }
+
+
+# Toàn bộ tool ĐỌC agent được tự chọn. export_file/agent_capabilities cố
+# ý vắng mặt: xuất file + liệt kê năng lực đi đường deterministic riêng.
+TOOL_SPECS = [
+    _spec("leave_balance", "Số ngày phép còn lại của chính người hỏi"),
+    _spec("payslip", "Phiếu lương/bảng lương (của mình; manager/hr/admin xem theo phạm vi)",
+          {"month": _MONTH, "year": _YEAR}),
+    _spec("attendance", "Tổng hợp chấm công của chính người hỏi theo tháng",
+          {"month": _MONTH, "year": _YEAR}),
+    _spec("who_on_leave", "Ai đang nghỉ phép vào một ngày cụ thể",
+          {"on_date": {"type": "string",
+                       "description": "Ngày dạng YYYY-MM-DD, bỏ trống = hôm nay"}}),
+    _spec("pending_approvals", "Đơn đang chờ duyệt liên quan tới người hỏi"),
+    _spec("team_overview", "Sĩ số/tổng quan nhân sự theo phạm vi quyền"),
+    _spec("department_headcount", "Sĩ số từng phòng ban"),
+    _spec("holidays", "Ngày lễ trong năm", {"year": _YEAR}),
+    _spec("announcements", "Thông báo mới của công ty"),
+    _spec("overtime_summary", "Tổng hợp tăng ca theo tháng",
+          {"month": _MONTH, "year": _YEAR}),
+    _spec("probation_overview", "Nhân viên đang thử việc, sắp hết hạn thử việc"),
+    _spec("executive_report", "Báo cáo tổng hợp nhân sự/chấm công/phép/tuyển dụng"),
+    _spec("recruitment_stats", "Thống kê tuyển dụng, vị trí đang mở, phễu ứng viên"),
+    _spec("attendance_report", "Báo cáo chấm công/chuyên cần theo phạm vi",
+          {"month": _MONTH, "year": _YEAR}),
+    _spec("attrition_risk", "Phân tích rủi ro/nguy cơ nghỉ việc"),
+    _spec("expiring_contracts", "Hợp đồng sắp hết hạn hoặc hợp đồng của mình"),
+    _spec("employee_lookup", "Tra cứu hồ sơ 1 nhân viên theo tên/mã NV/phòng ban",
+          {"query": _QUERY}),
+    _spec("assets_overview", "Tài sản/thiết bị được cấp phát, kho tài sản"),
+    _spec("training_overview", "Khoá học/đào tạo, tiến độ học"),
+    _spec("performance_overview", "OKR/KPI/đánh giá hiệu suất"),
+    _spec("rewards_leaderboard", "Điểm thưởng, bảng xếp hạng vinh danh, đổi quà"),
+    _spec("birthdays_milestones", "Sinh nhật, nhân viên mới trong tháng"),
+    _spec("my_schedule", "Lịch ca làm việc tuần này của chính người hỏi"),
+    _spec("department_compare", "So sánh hai phòng ban: sĩ số, đi muộn, phép, đơn chờ"),
+    _spec("employee_leave_history", "Lịch sử đơn nghỉ của 1 nhân viên theo tên/mã",
+          {"query": _QUERY}),
+    _spec("top_performers", "Xếp hạng nhân viên hiệu suất tốt/xuất sắc",
+          {"limit": {"type": "integer", "description": "Số người lấy, mặc định 10"},
+           "department": _DEPT}),
+    _spec("payroll_deep_analytics",
+          "Phân tích sâu quỹ lương theo phòng ban, trung bình/trung vị, so sánh kỳ",
+          {"month": _MONTH, "year": _YEAR}),
+    _spec("attendance_deep_analytics",
+          "Phân tích sâu chuyên cần: chưa check-in, top đi muộn, top tăng ca",
+          {"month": _MONTH, "year": _YEAR}),
+    _spec("workforce_deep_analytics",
+          "Cơ cấu nhân sự, thâm niên, turnover, lọc theo lương/năm vào làm/thiếu hợp đồng"),
+    # --- Module mới phủ 30/12 ---
+    _spec("disciplinary_records",
+          "Biên bản kỷ luật: hình thức, mức độ, đang hiệu lực/đã giải quyết",
+          {"query": _QUERY}),
+    _spec("document_search",
+          "Tra cứu tài liệu hồ sơ nhân viên theo tên/loại (hợp đồng, CCCD, bằng cấp, chứng chỉ), tài liệu sắp hết hạn",
+          {"query": _QUERY,
+           "doc_type": {"type": "string",
+                        "enum": ["contract", "cccd", "degree", "certificate", "other"],
+                        "description": "Loại tài liệu nếu câu hỏi nhắc rõ"}}),
+    _spec("onboarding_progress",
+          "Tiến độ onboarding/hội nhập của nhân viên mới: việc đã xong, quá hạn",
+          {"query": _QUERY}),
+    _spec("offboarding_progress",
+          "Tiến độ offboarding/bàn giao nghỉ việc, ngày làm việc cuối",
+          {"query": _QUERY}),
+    _spec("interview_sessions",
+          "Phiên phỏng vấn AI: đang diễn ra, đã hoàn thành, điểm đánh giá",
+          {"query": _QUERY}),
+    _spec("shift_overview",
+          "Phân ca sắp tới theo phạm vi + yêu cầu đổi ca đang chờ duyệt",
+          {"days": {"type": "integer",
+                    "description": "Số ngày tới cần xem, mặc định 7"}}),
+    _spec("employee_skills",
+          "Kỹ năng nhân viên: ai có kỹ năng gì, cấp độ, kỹ năng theo phòng ban",
+          {"query": _QUERY, "department": _DEPT}),
+    _spec("my_notifications", "Thông báo của chính người hỏi, số chưa đọc"),
+    _spec("offer_letters",
+          "Thư mời nhận việc (offer): trạng thái đã gửi/chấp nhận/từ chối, lương đề xuất (chỉ HR/Admin)",
+          {"query": _QUERY}),
+    _spec("recognition_feed",
+          "Kudos/ghi nhận/khen thưởng gần đây, điểm thưởng, đổi quà chờ duyệt",
+          {"query": _QUERY}),
+]
+
+TOOL_NAMES = {s["name"] for s in TOOL_SPECS}
+
+
+def openai_tools() -> list[dict]:
+    """Schema function-calling chuẩn OpenAI cho toàn bộ whitelist."""
+    return [{"type": "function", "function": s} for s in TOOL_SPECS]
+
+
+def _sanitize_args(name: str, raw_args) -> dict:
+    """Chỉ giữ tham số khai trong schema, ép kiểu/khoảng an toàn."""
+    spec = next((s for s in TOOL_SPECS if s["name"] == name), None)
+    if spec is None:
+        return {}
+    if isinstance(raw_args, str):
+        try:
+            raw_args = json.loads(raw_args or "{}")
+        except (ValueError, TypeError):
+            raw_args = {}
+    if not isinstance(raw_args, dict):
+        return {}
+    allowed = spec["parameters"]["properties"]
+    out: dict = {}
+    for key, schema in allowed.items():
+        if key not in raw_args or raw_args[key] in (None, ""):
+            continue
+        value = raw_args[key]
+        kind = schema.get("type")
+        if kind == "integer":
+            try:
+                value = int(value)
+            except (TypeError, ValueError):
+                continue
+            if key == "month" and not 1 <= value <= 12:
+                continue
+            if key == "year" and not 2000 <= value <= 2100:
+                continue
+            if key == "limit":
+                value = min(max(value, 1), 50)
+            if key == "days":
+                value = min(max(value, 1), 31)
+        elif kind == "string":
+            value = str(value).strip()[:200]
+            if not value:
+                continue
+            if "enum" in schema and value not in schema["enum"]:
+                continue
+            if key == "on_date":
+                try:
+                    value = date.fromisoformat(value)
+                except ValueError:
+                    continue
+        out[key] = value
+    return out
+
+
+def run_tool(user, name: str, args: dict, question: str):
+    """Thực thi 1 tool whitelist, trả (text, widget). Ngoài whitelist -> lỗi rõ."""
+    if name not in TOOL_NAMES:
+        return f"Công cụ {name} không nằm trong danh sách được phép.", None
+    from app.blueprints.chat import agent as chat_agent
+    text, widget = chat_agent._run_single_tool(user, name, args, question)
+    return (text or "Công cụ không trả dữ liệu."), widget
+
+
+_LOOP_SYSTEM = (
+    "Bạn là Kora — trợ lý HR của công ty, nói tiếng Việt tự nhiên, sắc sảo.\n"
+    "Bạn có các công cụ tra dữ liệu thật của hệ thống (đã ép phân quyền theo "
+    "người hỏi). Quy tắc bắt buộc:\n"
+    "1. Câu hỏi về số liệu/danh sách/tình hình của công ty hoặc cá nhân: "
+    "PHẢI gọi công cụ phù hợp trước khi trả lời, có thể gọi nhiều công cụ "
+    "nối tiếp khi cần đào sâu. Tuyệt đối không bịa số liệu/tên người.\n"
+    "2. Công cụ báo không có quyền/không có dữ liệu: nói đúng như vậy, "
+    "không suy diễn thêm.\n"
+    "3. Câu hỏi thuần quy chế/chính sách nội bộ hoặc xã giao không cần dữ "
+    "liệu hệ thống: KHÔNG gọi công cụ, trả lời ngắn gọn (hệ thống sẽ tra "
+    "tài liệu quy chế ở luồng khác).\n"
+    "4. Khi đã đủ dữ liệu: trả lời thẳng — kết luận trước, bằng chứng số "
+    "liệu từ công cụ, nhận định/đề xuất nếu câu hỏi yêu cầu. Kiến thức "
+    "quản trị chung phải tách rõ khỏi số liệu công ty."
+)
+
+
+def try_tool_loop(user, question: str, *, history=None, memory_block: str = "",
+                  effort: str = "medium", model_override: str | None = None):
+    """Chạy vòng lặp tool calling; None nếu không áp dụng được (fallback cũ)."""
+    from app.blueprints.auth.permissions import has_permission
+    if not has_permission(user, "ai.multi_step"):
+        return None
+    if (model_override or "").strip() == "fast_path":
+        return None
+    try:
+        from app import ai_service
+        override = model_override if model_override not in (None, "", "auto") else None
+        provider = ai_service.get_provider(model_override=override)
+    except Exception:
+        return None
+    if provider is None or not getattr(provider, "is_available", False):
+        return None
+    if not hasattr(provider, "chat_with_tools"):
+        return None
+
+    from app.blueprints.chat import agent as chat_agent
+
+    role = getattr(user, "role", "employee")
+    messages = [{"role": "system",
+                 "content": _LOOP_SYSTEM + f"\nVai trò người hỏi: {role} "
+                            f"({chat_agent._scope_of(user)})."}]
+    if memory_block:
+        messages.append({"role": "system", "content": memory_block})
+    for q, a in (history or [])[-6:]:
+        messages.append({"role": "user", "content": q})
+        messages.append({"role": "assistant", "content": (a or "")[:800]})
+    messages.append({"role": "user", "content": question})
+
+    tools = openai_tools()
+    max_tokens = {"low": 700, "high": 1800}.get(effort, 1200)
+    temperature = {"low": 0.4, "high": 0.75}.get(effort, 0.65)
+    t0 = time.perf_counter()
+    trace: list[dict] = []
+    tools_used: list[str] = []
+    tool_texts: list[str] = []
+    primary_widget = None
+    total_calls = 0
+    final_text = ""
+
+    for round_no in range(1, MAX_ROUNDS + 1):
+        if time.perf_counter() - t0 > TOTAL_TIMEOUT_S:
+            break
+        try:
+            resp = provider.chat_with_tools(
+                messages, tools, temperature=temperature,
+                max_tokens=max_tokens)
+        except Exception:
+            current_app.logger.warning(
+                "Tool loop: provider lỗi/không hỗ trợ tool calling, fallback.",
+                exc_info=True)
+            return None
+        calls = resp.get("tool_calls") or []
+        if not calls:
+            final_text = (resp.get("content") or "").strip()
+            break
+        # Echo nguyên tool_calls của model (giữ trường riêng của provider).
+        messages.append({
+            "role": "assistant",
+            "content": resp.get("content") or None,
+            "tool_calls": [c.get("raw") or {
+                "id": c["id"], "type": "function",
+                "function": {"name": c["name"], "arguments": c["arguments"]},
+            } for c in calls],
+        })
+        for call in calls:
+            total_calls += 1
+            name = call["name"]
+            args = _sanitize_args(name, call.get("arguments"))
+            st = time.perf_counter()
+            if total_calls > MAX_TOTAL_CALLS:
+                text, widget, status = "Đã đạt giới hạn số lần gọi công cụ.", None, "skipped"
+            else:
+                try:
+                    text, widget = run_tool(user, name, args, question)
+                    status = "ok"
+                except Exception:
+                    current_app.logger.warning(
+                        "Tool loop: tool %s lỗi.", name, exc_info=True)
+                    text, widget, status = (
+                        "Công cụ truy vấn gặp lỗi, không có dữ liệu.", None, "error")
+            ms = max(1, round((time.perf_counter() - st) * 1000))
+            if status == "ok":
+                tools_used.append(name)
+                tool_texts.append(text)
+                if primary_widget is None and widget:
+                    primary_widget = widget
+            trace.append({
+                "step": len(trace) + 1,
+                "tool": name,
+                "label": chat_agent.TOOL_LABELS.get(name, name),
+                "status": status,
+                "durationMs": ms,
+                "detail": "Vòng lặp agent tự chọn công cụ",
+            })
+            messages.append({
+                "role": "tool",
+                "tool_call_id": call["id"],
+                "content": str(text)[:RESULT_CHAR_LIMIT],
+            })
+    else:
+        # Hết vòng mà model vẫn muốn gọi tiếp: xin tổng hợp không tool.
+        try:
+            resp = provider.chat_with_tools(
+                messages + [{"role": "user", "content":
+                             "Đã đủ dữ liệu, hãy tổng hợp câu trả lời ngay, "
+                             "không gọi thêm công cụ."}],
+                [], temperature=temperature, max_tokens=max_tokens)
+            final_text = (resp.get("content") or "").strip()
+        except Exception:
+            final_text = ""
+
+    if not tools_used:
+        # Model không gọi tool nào -> câu quy chế/xã giao, nhường RAG cũ.
+        return None
+    answer = final_text or "\n\n---\n\n".join(tool_texts)
+    model_used = (getattr(provider, "last_used_model", None)
+                  or getattr(provider, "model", None) or "LLM")
+    total_ms = max(1, round((time.perf_counter() - t0) * 1000))
+    return {
+        "answer": answer,
+        "widget": primary_widget,
+        "model_used": model_used,
+        "agent_meta": {
+            "mode": "tool_loop",
+            "role": role,
+            "scope": chat_agent._scope_of(user),
+            "totalMs": total_ms,
+            "steps": trace,
+            "followUps": chat_agent.suggest_followups(role, tools_used, mode="live_data"),
+            "modelUsed": model_used,
+            "routing": {"used_llm": True, "reason": "llm_tool_loop",
+                        "label": f"Agent + {model_used}"},
+            "toolsUsed": tools_used,
+        },
+    }

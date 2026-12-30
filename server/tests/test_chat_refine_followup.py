@@ -128,3 +128,32 @@ def test_extractive_fallback_clean_presentation():
     assert "trang 3" in ans
     assert "> CHUONG III" in ans
     assert "\n> Dieu 12" in ans or "\n>\n> Dieu 12" in ans
+
+
+def test_refine_expand_beyond_previous_list(app, session, monkeypatch):
+    """Ảnh chụp 19:48: danh sách trước 3 người, 'lấy 4 thôi' phải ra 4
+    người thật (chạy lại tool gốc), không trả lại 3 người cũ."""
+    user = _seed_ranked(session)
+    provider = _PolicyProvider()
+    monkeypatch.setattr(ai_service, "get_provider",
+                        lambda model_override=None: provider)
+
+    chat_services.ask_question(
+        user, "Báo cáo tổng hợp các nhân viên có hiệu suất tốt")
+    res3 = chat_services.ask_question(user, "lấy 3 nhân viên thôi")
+    assert "Phạm Bốn" not in res3["answer"]
+
+    res4 = chat_services.ask_question(user, "lấy 4 thôi")
+    ans = res4["answer"]
+    for name in ("Nguyễn Một", "Trần Hai", "Lê Ba", "Phạm Bốn"):
+        assert name in ans, ans
+    assert "Hoàng Năm" not in ans
+    assert ans.index("Lê Ba") < ans.index("Phạm Bốn")
+    rows = ((res4.get("widget") or {}).get("table") or {}).get("rows") or []
+    assert len(rows) == 4
+
+    # "lấy thêm 1 người" -> 5, "xem hết" -> đủ danh sách.
+    res5 = chat_services.ask_question(user, "lấy thêm 1 người nữa")
+    assert "Hoàng Năm" in res5["answer"]
+    res_all = chat_services.ask_question(user, "xem hết đi")
+    assert "Hoàng Năm" in res_all["answer"]
