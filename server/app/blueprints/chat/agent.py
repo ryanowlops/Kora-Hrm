@@ -37,6 +37,9 @@ PLANNER_WHITELIST = {
     "employee_leave_history",
     "department_headcount",
     "top_performers",
+    "who_on_leave",
+    "probation_overview",
+    "employee_lookup",
 }
 
 _LLM_PLANNER_SYSTEM_PROMPT = (
@@ -63,6 +66,9 @@ _LLM_PLANNER_SYSTEM_PROMPT = (
     "- employee_leave_history: lịch sử đơn nghỉ của 1 nhân viên theo tên/mã\n"
     "- department_headcount: sĩ số từng phòng ban\n"
     "- top_performers: xếp hạng nhân viên hiệu suất tốt/top/xuất sắc\n"
+    "- who_on_leave: ai đang nghỉ phép hôm nay/ngày cụ thể\n"
+    "- probation_overview: nhân viên đang thử việc, sắp hết hạn thử việc\n"
+    "- employee_lookup: tra cứu hồ sơ 1 nhân viên theo tên/mã\n"
     "- export_file: xuất file báo cáo (kèm dataset: employees|attendance|payroll|leave|contracts|recruitment|attrition|assets|training và fmt: excel|csv|word|pdf|json)\n"
     "Quy tắc:\n"
     "1. Nếu câu hỏi chỉ hỏi quy chế/chính sách thuần (không cần tra DB) hoặc chỉ cần 1 công cụ đơn giản, trả {\"plan\": []}.\n"
@@ -102,6 +108,8 @@ TOOL_LABELS = {
     "department_compare": "So sánh hai phòng ban",
     "employee_leave_history": "Lịch sử nghỉ của nhân viên",
     "top_performers": "Xếp hạng nhân viên hiệu suất tốt",
+    "who_on_leave": "Ai đang nghỉ phép",
+    "probation_overview": "Tổng quan thử việc",
 }
 
 
@@ -179,6 +187,27 @@ def _detect_multi_intents(question: str) -> list[tuple[str, dict]]:
     if "so sanh" in folded and "phong" in folded and any(
             k in folded for k in ("rui ro", "de xuat", "nhan xet")):
         return [("department_compare", {}), ("attrition_risk", {})]
+    # Phòng ban + nghỉ phép + rủi ro (câu hội đồng hay hỏi ghép 3 ý).
+    if "phong" in folded and any(
+            k in folded for k in ("nghi phep", "dang nghi", "lich nghi")) and any(
+            k in folded for k in ("rui ro", "nghi viec", "de xuat")):
+        return [("department_headcount", {}), ("who_on_leave", {}),
+                ("attrition_risk", {})]
+    # Nhân viên cụ thể (mã NV) + lịch sử nghỉ + hiệu suất.
+    if re.search(r"\bnv\d{3,}\b", folded) and any(
+            k in folded for k in ("lich su nghi", "nghi phep", "ngay nghi")) and any(
+            k in folded for k in ("hieu suat", "okr", "kpi", "danh gia")):
+        return [("employee_lookup", {}), ("employee_leave_history", {}),
+                ("performance_overview", {})]
+    # Thử việc + hợp đồng sắp hết hạn + rủi ro nhân sự.
+    if "thu viec" in folded and any(
+            k in folded for k in ("hop dong", "het han", "rui ro", "gia han")):
+        return [("probation_overview", {}), ("expiring_contracts", {}),
+                ("attrition_risk", {})]
+    # Top hiệu suất + rủi ro giữ chân người giỏi.
+    if any(k in folded for k in ("hieu suat tot", "xuat sac", "top nhan vien")) and any(
+            k in folded for k in ("giu chan", "rui ro", "nghi viec", "de xuat")):
+        return [("top_performers", {}), ("attrition_risk", {})]
     # Chỉ kích hoạt multi-step planner khi câu có dấu hiệu ghép ý rõ ràng
     if not any(sep in folded for sep in (" va ", " roi ", " kem ", " dong thoi ", " cung voi ", ",", "+")):
         return []

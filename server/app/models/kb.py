@@ -97,6 +97,9 @@ class AgentMemory(TimestampMixin, db.Model):
     importance = db.Column(db.Integer, nullable=False, default=5)
     # Khóa chủ đề để fact mới thay fact cũ mâu thuẫn (vd "phong-ban-phu-trach").
     topic_key = db.Column(db.String(80), nullable=True, index=True)
+    # Vector embedding của content (JSON list float) cho recall ngữ nghĩa;
+    # None khi provider embedding chưa cấu hình/lỗi -> recall keyword.
+    embedding = db.Column(db.JSON, nullable=True)
     last_used_at = db.Column(db.DateTime, nullable=True)
 
     user = db.relationship("User", foreign_keys=[user_id])

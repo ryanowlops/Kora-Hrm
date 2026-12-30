@@ -168,7 +168,9 @@ def parse_pagination(args):
     except (TypeError, ValueError):
         page = 1
     try:
-        limit = int(args.get("limit", 20))
+        # limit là tên chuẩn; per_page là alias tương thích (client cũ/
+        # hội đồng test API hay dùng) — cap 100 giữ nguyên.
+        limit = int(args.get("limit") or args.get("per_page") or 20)
     except (TypeError, ValueError):
         limit = 20
     return max(page, 1), min(max(limit, 1), 100)

@@ -13,8 +13,10 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import threading
+import time
 import unicodedata
 from datetime import datetime, timezone
 
@@ -63,6 +65,10 @@ def ensure_memory_table() -> None:
                 with db.engine.begin() as conn:
                     conn.execute(text(
                         "ALTER TABLE agent_memories ADD COLUMN topic_key VARCHAR(80)"))
+            if "embedding" not in cols:
+                with db.engine.begin() as conn:
+                    conn.execute(text(
+                        "ALTER TABLE agent_memories ADD COLUMN embedding JSON"))
         except Exception:
             pass
         _ENSURED_URIS.add(key)
@@ -130,6 +136,37 @@ def _similarity(a: str, b: str) -> float:
     return len(ta & tb) / len(ta | tb)
 
 
+# Embedding recall: dùng chung provider embedding của RAG (ai_service).
+# Lỗi/chưa cấu hình -> cooldown 10 phút rồi mới thử lại, recall hạ cấp
+# keyword, không làm chậm/hỏng chat.
+_EMBED_FAIL_UNTIL = 0.0
+_EMBED_LOCK = threading.Lock()
+
+
+def _embed_texts_safe(texts: list[str]) -> list[list[float]] | None:
+    global _EMBED_FAIL_UNTIL
+    if not texts or time.monotonic() < _EMBED_FAIL_UNTIL:
+        return None
+    try:
+        from app import ai_service
+        vectors = ai_service.embed_texts(texts)
+        if len(vectors) != len(texts) or not all(vectors):
+            raise ValueError("embedding không khớp đầu vào")
+        return [[float(x) for x in v] for v in vectors]
+    except Exception:
+        with _EMBED_LOCK:
+            _EMBED_FAIL_UNTIL = time.monotonic() + 600
+        return None
+
+
+def _cosine(a, b) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    return dot / norm if norm else 0.0
+
+
 def add_memory(
     user_id: int,
     content: str,
@@ -164,6 +201,9 @@ def add_memory(
             row.source = source
             if hasattr(row, "topic_key"):
                 row.topic_key = topic_key or row_topic
+            vectors = _embed_texts_safe([clean])
+            if vectors:
+                row.embedding = vectors[0]
             row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
             db.session.commit()
             return serialize_memory(row)
@@ -173,6 +213,7 @@ def add_memory(
         victim = sorted(existing_rows, key=lambda r: (r.importance, r.updated_at or datetime.min, r.id))[0]
         db.session.delete(victim)
 
+    vectors = _embed_texts_safe([clean])
     row = AgentMemory(
         user_id=user_id,
         category=cat,
@@ -180,6 +221,7 @@ def add_memory(
         source=source,
         importance=imp,
         topic_key=topic_key,
+        embedding=vectors[0] if vectors else None,
     )
     db.session.add(row)
     db.session.commit()
@@ -204,9 +246,12 @@ def clear_memories(user_id: int) -> int:
 
 
 def recall_memories(user_id: int, question: str = "", limit: int = 8) -> list:
-    """Chọn memory liên quan nhất tới câu hỏi (keyword bỏ dấu + importance
-    + độ mới). instruction/profile luôn được giữ (xưng hô/cách trả lời);
-    fact không liên quan bị loại để prompt không nhiễu."""
+    """Chọn memory liên quan nhất tới câu hỏi: cosine embedding (nếu
+    provider dùng được, backfill vector còn thiếu trong cùng 1 batch)
+    + keyword bỏ dấu + importance + độ mới; không có embedding thì
+    thuần keyword như trước. instruction/profile luôn được giữ
+    (xưng hô/cách trả lời); fact không liên quan bị loại để prompt
+    không nhiễu."""
     ensure_memory_table()
     rows = AgentMemory.query.filter_by(user_id=user_id).all()
     if not rows:
@@ -214,13 +259,32 @@ def recall_memories(user_id: int, question: str = "", limit: int = 8) -> list:
     q_tokens = _tokens(question)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
+    # Embedding câu hỏi + backfill memory chưa có vector (1 lần gọi batch).
+    q_vector = None
+    semantic: dict[int, float] = {}
+    if question and question.strip():
+        missing = [r for r in rows if not getattr(r, "embedding", None)]
+        vectors = _embed_texts_safe(
+            [question] + [r.content for r in missing])
+        if vectors:
+            q_vector = vectors[0]
+            for row, vec in zip(missing, vectors[1:]):
+                row.embedding = vec
+            if missing:
+                try:
+                    db.session.commit()
+                except Exception:
+                    db.session.rollback()
+            semantic = {r.id: _cosine(q_vector, r.embedding) for r in rows}
+
     def score(row) -> float:
         overlap = len(q_tokens & _tokens(row.content))
         age_days = 0.0
         if row.updated_at:
             age_days = max(0.0, (now - row.updated_at).total_seconds() / 86400)
         recency = 1.0 / (1.0 + age_days / 30.0)
-        return overlap * 3.0 + (row.importance or 5) / 10.0 + recency * 0.5
+        return (semantic.get(row.id, 0.0) * 6.0 + overlap * 3.0
+                + (row.importance or 5) / 10.0 + recency * 0.5)
 
     always = [r for r in rows if r.category in ("instruction", "profile")]
     always.sort(key=score, reverse=True)
@@ -230,8 +294,10 @@ def recall_memories(user_id: int, question: str = "", limit: int = 8) -> list:
     for row in rest:
         if len(picked) >= limit:
             break
-        # Chỉ lấy fact có liên quan thật, hoặc top importance khi chưa có gì.
-        if q_tokens & _tokens(row.content) or not picked:
+        # Chỉ lấy fact có liên quan thật (keyword hoặc cosine >= 0.35),
+        # hoặc top importance khi chưa có gì.
+        if (q_tokens & _tokens(row.content)
+                or semantic.get(row.id, 0.0) >= 0.35 or not picked):
             picked.append(row)
     picked.sort(key=score, reverse=True)
     return picked[:limit]

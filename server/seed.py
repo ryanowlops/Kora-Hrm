@@ -32,6 +32,7 @@ from app.extensions import db
 from app.models import (
     Announcement,
     Asset,
+    Briefing,
     AssetAssignment,
     Attendance,
     Candidate,
@@ -59,7 +60,9 @@ from app.models import (
     OnboardingTask,
     OnboardingTemplate,
     OnboardingTemplateTask,
+    PayrollPeriod,
     PerformanceCycle,
+    PerformanceReview,
     Position,
     Redemption,
     Reward,
@@ -1064,6 +1067,259 @@ def seed_demo_data_round2() -> dict:
     return counts
 
 
+def seed_demo_freshness(today: date | None = None) -> dict:
+    """Lấp dữ liệu demo theo NGÀY HIỆN TẠI để bảo vệ lúc nào cũng có số liệu.
+
+    Round 1/2 seed theo mốc cố định 11/2026 nên càng xa mốc đó càng nhiều
+    màn hình trống (review hiệu suất rỗng, thử việc rỗng, lịch nghỉ sắp tới
+    rỗng, briefing tuần 404, lương chỉ có kỳ draft). Hàm này chạy sau mỗi
+    lần khởi động (AUTO_SEED) và IDEMPOTENT theo khóa tự nhiên:
+    - Review hiệu suất kỳ quý hiện tại cho 15 nhân viên, điểm phân hoá
+      (chỉ tạo khi chưa có review manager của người đó trong kỳ).
+    - 3 nhân viên thử việc NV0051–NV0053 còn hạn (hợp đồng "Thử việc"
+      kết thúc +10/+30/+45 ngày tính từ lần seed đầu; đã có thì giữ nguyên).
+    - Đơn nghỉ đã duyệt sắp tới cho lịch nghỉ (chỉ khi chưa có đơn duyệt
+      nào trong tương lai — có dữ liệu thật thì không chèn thêm).
+    - Briefing tuần hiện tại bản template (chỉ khi tuần này chưa có bản nào;
+      không gọi LLM trong seed để khỏi tốn quota/chậm khởi động).
+    - Kỳ lương ĐÃ CHỐT gần nhất để nhân viên xem phiếu lương: không động
+      vào kỳ draft sẵn có, tạo kỳ tháng trống gần nhất trong 3 tháng qua,
+      bổ sung chấm công còn thiếu của tháng đó, tính + chốt bằng chính
+      payroll service.
+    Tự commit từng phần; lỗi một phần không chặn phần còn lại.
+    """
+    today = today or date.today()
+    counts = {"reviews": 0, "probation": 0, "future_leaves": 0,
+              "briefing": 0, "payroll_locked": 0}
+
+    def _emp(code):
+        return Employee.query.filter_by(code=code).first()
+
+    # --- 1. Review hiệu suất quý hiện tại ---------------------------------
+    quarter = (today.month - 1) // 3 + 1
+    cycle_name = f"Q{quarter}/{today.year}"
+    cycle = PerformanceCycle.query.filter_by(name=cycle_name).first()
+    if cycle is None:
+        cycle_start = date(today.year, 3 * (quarter - 1) + 1, 1)
+        cycle_end = (date(today.year, 12, 31) if quarter == 4
+                     else date(today.year, 3 * quarter + 1, 1) - timedelta(days=1))
+        cycle = PerformanceCycle(name=cycle_name, start_date=cycle_start,
+                                 end_date=cycle_end, status="active")
+        db.session.add(cycle)
+        db.session.flush()
+    review_scores = [
+        ("NV0011", 94), ("NV0003", 91), ("NV0025", 89), ("NV0001", 88),
+        ("NV0017", 86), ("NV0006", 85), ("NV0013", 83), ("NV0028", 81),
+        ("NV0004", 79), ("NV0035", 77), ("NV0040", 74), ("NV0020", 71),
+        ("NV0045", 68), ("NV0030", 64), ("NV0048", 58),
+    ]
+    for code, score in review_scores:
+        emp = _emp(code)
+        if emp is None:
+            continue
+        exists = PerformanceReview.query.filter_by(
+            cycle_id=cycle.id, employee_id=emp.id,
+            review_type=PerformanceReview.TYPE_MANAGER).first()
+        if exists is not None:
+            continue
+        reviewer_id = emp.manager_id or (
+            emp.department.manager_id if emp.department else None)
+        db.session.add(PerformanceReview(
+            cycle_id=cycle.id, employee_id=emp.id, reviewer_id=reviewer_id,
+            review_type=PerformanceReview.TYPE_MANAGER, score=score,
+            comment=f"Đánh giá {cycle_name}: hoàn thành mục tiêu ở mức "
+                    f"{'xuất sắc' if score >= 90 else 'tốt' if score >= 80 else 'đạt' if score >= 65 else 'cần cải thiện'} (dữ liệu demo).",
+            status=PerformanceReview.STATUS_SUBMITTED))
+        counts["reviews"] += 1
+    db.session.commit()
+
+    # --- 2. Nhân viên đang thử việc còn hạn --------------------------------
+    probation_rows = [
+        ("NV0051", "Đặng Minh Khang", "Kỹ thuật", "Kỹ sư phần mềm", 14_000_000, 45),
+        ("NV0052", "Trịnh Thuỳ Linh", "Kinh doanh", "Nhân viên kinh doanh", 11_000_000, 30),
+        ("NV0053", "Hoàng Gia Bảo", "Marketing", "Chuyên viên marketing", 12_000_000, 10),
+    ]
+    annual = LeaveType.query.filter_by(name="Phép năm").first()
+    for code, name, dept_name, title, salary, days_left in probation_rows:
+        if _emp(code) is not None:
+            continue
+        dept = Department.query.filter_by(name=dept_name).first()
+        if dept is None:
+            continue
+        pos = Position.query.filter_by(title=title, department_id=dept.id).first()
+        if pos is None:
+            pos = Position(title=title, department_id=dept.id)
+            db.session.add(pos)
+            db.session.flush()
+        start = today - timedelta(days=60 - days_left)
+        emp = Employee(code=code, full_name=name,
+                       email=f"{code.lower()}@hrm.local",
+                       phone="09000000" + code[-2:], department_id=dept.id,
+                       position_id=pos.id, manager_id=dept.manager_id,
+                       start_date=start, status="working")
+        db.session.add(emp)
+        db.session.flush()
+        db.session.add(Contract(
+            employee_id=emp.id, contract_type="Thử việc", start_date=start,
+            end_date=today + timedelta(days=days_left), base_salary=salary,
+            allowance=500_000, status="active"))
+        if annual is not None:
+            db.session.add(LeaveBalance(
+                employee_id=emp.id, year=today.year, leave_type_id=annual.id,
+                total_days=annual.annual_quota_days, used_days=0))
+        if User.query.filter_by(email=emp.email).first() is None:
+            db.session.add(User(
+                email=emp.email,
+                password_hash=generate_password_hash("Employee@123"),
+                full_name=name, role="employee", is_active=True,
+                employee_id=emp.id))
+        counts["probation"] += 1
+    db.session.commit()
+
+    # --- 3. Đơn nghỉ đã duyệt sắp tới (lịch nghỉ có dữ liệu) ---------------
+    has_future = LeaveRequest.query.filter(
+        LeaveRequest.status == LeaveRequest.STATUS_APPROVED,
+        LeaveRequest.to_date >= today).first()
+    if has_future is None and annual is not None:
+        # Thứ Hai tuần sau làm mốc, rải 4 đơn trong 2 tuần.
+        next_monday = today + timedelta(days=(7 - today.weekday()) % 7 or 7)
+        holiday_dates = {h.date for h in Holiday.query.all()}
+        for code, offset, length, reason in [
+            ("NV0017", 0, 2, "Nghỉ phép năm về quê."),
+            ("NV0025", 2, 1, "Nghỉ phép năm việc gia đình."),
+            ("NV0038", 7, 3, "Nghỉ phép năm du lịch cùng gia đình."),
+            ("NV0004", 9, 1, "Nghỉ phép năm khám sức khỏe định kỳ."),
+        ]:
+            emp = _emp(code)
+            if emp is None:
+                continue
+            d_from = next_monday + timedelta(days=offset)
+            d_to = d_from + timedelta(days=length - 1)
+            workdays = [d_from + timedelta(days=i) for i in range(length)
+                        if (d_from + timedelta(days=i)).weekday() < 5
+                        and (d_from + timedelta(days=i)) not in holiday_dates]
+            if not workdays:
+                continue
+            if LeaveRequest.query.filter_by(
+                    employee_id=emp.id, leave_type_id=annual.id,
+                    from_date=d_from, to_date=d_to).first() is not None:
+                continue
+            days = float(len(workdays))
+            db.session.add(LeaveRequest(
+                employee_id=emp.id, leave_type_id=annual.id, from_date=d_from,
+                to_date=d_to, days_count=days, reason=reason,
+                status=LeaveRequest.STATUS_APPROVED,
+                manager_decision="approved", hr_decision="approved",
+                decided_at=datetime.combine(today, time(10, 0))))
+            balance = LeaveBalance.query.filter_by(
+                employee_id=emp.id, year=d_from.year,
+                leave_type_id=annual.id).first()
+            if balance is None:
+                balance = LeaveBalance(
+                    employee_id=emp.id, year=d_from.year,
+                    leave_type_id=annual.id,
+                    total_days=annual.annual_quota_days, used_days=0.0)
+                db.session.add(balance)
+            balance.used_days = (balance.used_days or 0) + days
+            counts["future_leaves"] += 1
+        db.session.commit()
+
+    # --- 4. Briefing tuần hiện tại (template, không gọi LLM) ---------------
+    week_start = today - timedelta(days=today.weekday())
+    week_end = week_start + timedelta(days=6)
+    has_briefing = Briefing.query.filter(
+        Briefing.period == Briefing.PERIOD_WEEK,
+        Briefing.ref_date >= week_start, Briefing.ref_date <= week_end).first()
+    if has_briefing is None:
+        try:
+            from app.blueprints.briefing import services as briefing_services
+            admin = User.query.filter_by(email="admin@hrm.local").first()
+            numbers = briefing_services.collect_numbers(
+                admin, Briefing.PERIOD_WEEK, today)
+            db.session.add(Briefing(
+                period=Briefing.PERIOD_WEEK, ref_date=today, numbers=numbers,
+                prose=briefing_services.template_prose(numbers),
+                source=Briefing.SOURCE_TEMPLATE,
+                created_by=admin.id if admin else None))
+            db.session.commit()
+            counts["briefing"] = 1
+        except Exception:
+            db.session.rollback()
+
+    # --- 5. Kỳ lương đã chốt gần nhất ---------------------------------------
+    def _shift_month(year, month, delta):
+        total = year * 12 + (month - 1) + delta
+        return total // 12, total % 12 + 1
+
+    locked_recent = False
+    for delta in (-1, -2, -3):
+        y, m = _shift_month(today.year, today.month, delta)
+        period = PayrollPeriod.query.filter_by(month=m, year=y).first()
+        if period is not None and period.status == PayrollPeriod.STATUS_LOCKED:
+            locked_recent = True
+            break
+    if not locked_recent:
+        for delta in (-1, -2, -3):
+            y, m = _shift_month(today.year, today.month, delta)
+            if PayrollPeriod.query.filter_by(month=m, year=y).first() is not None:
+                continue  # kỳ draft sẵn có — không động vào
+            try:
+                from app.blueprints.payroll import services as payroll_services
+                from app.blueprints.payroll.calculator import (
+                    standard_workdays_of_month)
+                # Bổ sung chấm công còn thiếu của tháng đó (chỉ thêm bản ghi
+                # chưa có, không sửa bản ghi thật).
+                first = date(y, m, 1)
+                last = date(*_shift_month(y, m, 1), 1) - timedelta(days=1)
+                holiday_dates = {h.date for h in Holiday.query.filter(
+                    Holiday.date >= first, Holiday.date <= last).all()}
+                existing = {(a.employee_id, a.work_date) for a in
+                            Attendance.query.filter(
+                                Attendance.work_date >= first,
+                                Attendance.work_date <= last).all()}
+                for emp in Employee.query.filter(
+                        Employee.status.in_(("working", "on_leave"))).all():
+                    day = first
+                    while day <= last:
+                        if (day.weekday() < 5 and day not in holiday_dates
+                                and (emp.id, day) not in existing
+                                and (emp.start_date is None
+                                     or emp.start_date <= day)):
+                            rng = random.Random(
+                                f"demo-fresh-att-{emp.id}-{day.isoformat()}")
+                            draw = rng.random()
+                            if draw < 0.05:
+                                status, cin, cout = Attendance.STATUS_ABSENT, None, None
+                            elif draw < 0.13:
+                                status = Attendance.STATUS_LATE
+                                cin = datetime.combine(day, time(8, 50))
+                                cout = datetime.combine(day, time(17, 45))
+                            else:
+                                status = Attendance.STATUS_PRESENT
+                                cin = datetime.combine(day, time(8, 5))
+                                cout = datetime.combine(day, time(17, 40))
+                            db.session.add(Attendance(
+                                employee_id=emp.id, work_date=day, status=status,
+                                check_in_at=cin, check_out_at=cout))
+                        day += timedelta(days=1)
+                period = PayrollPeriod(
+                    month=m, year=y,
+                    standard_workdays=float(standard_workdays_of_month(y, m)),
+                    status=PayrollPeriod.STATUS_DRAFT)
+                db.session.add(period)
+                db.session.commit()
+                admin = User.query.filter_by(email="admin@hrm.local").first()
+                payroll_services.calculate_period(period.id, admin)
+                payroll_services.lock_period(period.id, admin)
+                counts["payroll_locked"] = 1
+            except Exception:
+                db.session.rollback()
+            break
+
+    print(f"Seed demo freshness ({today.isoformat()}): {counts}")
+    return counts
+
+
 def main() -> None:
     with app.app_context():
         db.create_all()
@@ -1867,6 +2123,15 @@ def main() -> None:
         seed_demo_data_round2()
 
         db.session.commit()
+
+        # Dữ liệu demo theo ngày hiện tại (review/thử việc/lịch nghỉ/
+        # briefing/lương đã chốt) — tự commit từng phần, idempotent.
+        try:
+            seed_demo_freshness()
+        except Exception as exc:  # seed phụ lỗi không chặn server lên
+            db.session.rollback()
+            print(f"Seed freshness loi (bo qua): {exc}")
+
         print("Seed xong: 4 tài khoản demo, 2 phòng ban, 4 nhân viên mẫu + dữ liệu mở rộng v2 + v3.")
         print("Đăng nhập mẫu: admin@hrm.local / Admin@123")
 
