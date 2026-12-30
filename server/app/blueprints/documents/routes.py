@@ -97,9 +97,9 @@ def list_expiring():
 def download_document(doc_id):
     try:
         user = services.current_user()
-        doc, abs_path = services.get_document_for_download(doc_id, user)
+        doc, data = services.get_document_for_download(doc_id, user)
         return send_file(
-            abs_path,
+            io.BytesIO(data),
             as_attachment=True,
             download_name=doc.original_filename,
         )
@@ -115,11 +115,11 @@ def preview_document(doc_id):
 
     try:
         user = services.current_user()
-        doc, abs_path = services.get_document_for_download(doc_id, user)
-        html_str = office_preview.render_file_preview_html(abs_path, doc.original_filename)
+        doc, data = services.get_document_for_download(doc_id, user)
+        html_str = office_preview.render_bytes_preview_html(data, doc.original_filename)
         if html_str is None:
             return send_file(
-                abs_path,
+                io.BytesIO(data),
                 as_attachment=False,
                 download_name=doc.original_filename,
             )

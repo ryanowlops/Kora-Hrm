@@ -25,3 +25,16 @@ services:
         generateValue: true
       - key: CORS_ORIGINS
         sync: false
+      # Object storage Backblaze B2 (free, bucket private) — điền ở Render
+      # Dashboard, không commit giá trị thật. Thiếu các biến này file upload
+      # rơi về đĩa tạm và mất khi redeploy.
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_REGION
+        sync: false

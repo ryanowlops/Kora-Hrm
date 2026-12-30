@@ -229,15 +229,13 @@ def render_xlsx_to_html(raw_bytes: bytes, title: str = "Bảng tính Excel") -> 
     return _wrap_html(title, "Excel · XLSX", "\n".join(blocks) or "<p>Bảng tính trống.</p>")
 
 
-def render_file_preview_html(abs_path: str, original_filename: str) -> str | None:
-    """Render file Office / CSV / TXT / HTML sang HTML để xem trực tiếp.
+def render_bytes_preview_html(raw: bytes, original_filename: str) -> str | None:
+    """Render nội dung file Office / CSV / TXT / HTML sang HTML xem trực tiếp.
     Trả None nếu định dạng cần phục vụ binary gốc (PDF, ảnh).
     """
-    ext = os.path.splitext(original_filename or abs_path)[1].lower().lstrip(".")
+    ext = os.path.splitext(original_filename or "")[1].lower().lstrip(".")
     if ext in ("pdf", "png", "jpg", "jpeg", "gif", "webp"):
         return None
-    with open(abs_path, "rb") as f:
-        raw = f.read()
 
     if ext == "docx":
         return render_docx_to_html(raw, title=original_filename)
@@ -269,3 +267,8 @@ def render_file_preview_html(abs_path: str, original_filename: str) -> str | Non
         ext.upper() or "FILE",
         "<p>Định dạng này chưa hỗ trợ xem trực tiếp. Vui lòng bấm Tải xuống.</p>",
     )
+
+
+def render_file_preview_html(abs_path: str, original_filename: str) -> str | None:
+    with open(abs_path, "rb") as f:
+        return render_bytes_preview_html(f.read(), original_filename)

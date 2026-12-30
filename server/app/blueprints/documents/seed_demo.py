@@ -20,6 +20,7 @@ from flask import current_app
 from app.extensions import db
 from app.models import Employee, User
 from app.models.documents import CertificateRequest, EmployeeDocument
+from app import storage
 from app.blueprints.documents.services import build_issued_content
 
 
@@ -32,16 +33,11 @@ def _user_by_email(email):
 
 
 def _write_demo_file(title):
-    """Tạo file .txt giả lập trong uploads/documents, trả stored_path."""
-    upload_root = current_app.config.get("UPLOAD_FOLDER") or os.path.join(
-        current_app.instance_path, "uploads"
-    )
-    docs_dir = os.path.join(upload_root, "documents")
-    os.makedirs(docs_dir, exist_ok=True)
+    """Tạo file .txt giả lập (object storage hoặc đĩa local), trả stored_path."""
     filename = f"{uuid.uuid4().hex}.txt"
-    with open(os.path.join(docs_dir, filename), "w", encoding="utf-8") as fh:
-        fh.write(f"Tài liệu demo — {title}\n")
-    return f"documents/{filename}"
+    return storage.save_bytes(
+        f"documents/{filename}", f"Tài liệu demo — {title}\n".encode("utf-8")
+    )
 
 
 def _ensure_document(employee, doc_type, title, expiry_date, uploader):
@@ -52,6 +48,11 @@ def _ensure_document(employee, doc_type, title, expiry_date, uploader):
         .first()
     )
     if existing is not None:
+        # Tự chữa: bản ghi còn nhưng file đã mất (đĩa Render bị xoá khi
+        # redeploy) thì tạo lại file demo và cập nhật stored_path.
+        if not storage.exists(existing.stored_path):
+            existing.stored_path = _write_demo_file(title)
+            db.session.flush()
         return existing
     doc = EmployeeDocument(
         employee_id=employee.id,

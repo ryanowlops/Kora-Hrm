@@ -13,6 +13,7 @@ Trách nhiệm (đúng phân lớp architecture B3.3):
 
 from __future__ import annotations
 
+import io
 import os
 import threading
 
@@ -20,6 +21,7 @@ from flask import current_app
 
 from app.ai_service import analyze_cv, get_provider
 from app.ai_service.provider import AIError
+from app import storage
 from app.extensions import db
 from app.models import AiJob, Candidate, CvAnalysis, JobPosting
 
@@ -132,13 +134,13 @@ def extract_cv_text(candidate: Candidate) -> str:
             f"Ứng viên #{candidate.id} chưa có nội dung CV để phân tích.",
             status=422, code="CV_TEXT_UNAVAILABLE",
         )
-    path = _resolve_cv_file_path(str(file_ref))
-    if not path or not os.path.isfile(path):
+    data = storage.read_bytes(str(file_ref))
+    if not data:
         raise ServiceError(
             f"Không tìm thấy file CV của ứng viên #{candidate.id}.",
             status=422, code="CV_FILE_NOT_FOUND",
         )
-    text = _extract_pdf_text(path)
+    text = _extract_pdf_text(data)
     if not text.strip():
         raise ServiceError(
             f"Không trích xuất được text từ CV của ứng viên #{candidate.id} "
@@ -151,25 +153,7 @@ def extract_cv_text(candidate: Candidate) -> str:
     return text
 
 
-def _resolve_cv_file_path(file_ref: str) -> str | None:
-    if os.path.isabs(file_ref):
-        return file_ref
-    candidates = [file_ref, os.path.join(os.getcwd(), file_ref)]
-    try:
-        upload_folder = current_app.config.get("UPLOAD_FOLDER")
-        if upload_folder:
-            candidates.append(os.path.join(upload_folder, os.path.basename(file_ref)))
-            candidates.append(os.path.join(upload_folder, file_ref))
-        candidates.append(os.path.join(current_app.instance_path, file_ref))
-    except RuntimeError:
-        pass
-    for path in candidates:
-        if path and os.path.isfile(path):
-            return path
-    return candidates[0] if candidates else None
-
-
-def _extract_pdf_text(path: str) -> str:
+def _extract_pdf_text(data: bytes) -> str:
     """Trích text PDF bằng pypdf (fallback PyPDF2). Lỗi -> ServiceError 422."""
     reader_cls = None
     try:
@@ -187,7 +171,7 @@ def _extract_pdf_text(path: str) -> str:
                 status=422, code="CV_TEXT_UNAVAILABLE",
             ) from exc
     try:
-        reader = reader_cls(path)
+        reader = reader_cls(io.BytesIO(data))
         pages = [(page.extract_text() or "") for page in reader.pages]
     except Exception as exc:  # file hỏng / mã hoá / không phải PDF
         raise ServiceError(

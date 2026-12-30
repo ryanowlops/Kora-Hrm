@@ -26,6 +26,7 @@ from app.blueprints.auth.guards import load_current_user
 from app.extensions import db
 from app.models import Contract, Department, Employee, Notification, User
 from app.models.documents import CertificateRequest, EmployeeDocument
+from app import storage
 from app.models.payroll import PayrollItem
 from app.models.users import utcnow
 
@@ -243,11 +244,7 @@ def save_document_file(file_storage):
         )
     safe_ext = "".join(ch for ch in ext if ch.isalnum())[:10]
     filename = f"{uuid.uuid4().hex}.{safe_ext}" if safe_ext else uuid.uuid4().hex
-    docs_dir = os.path.join(_upload_root(), "documents")
-    os.makedirs(docs_dir, exist_ok=True)
-    with open(os.path.join(docs_dir, filename), "wb") as fh:
-        fh.write(content)
-    return f"documents/{filename}", original
+    return storage.save_bytes(f"documents/{filename}", content), original
 
 
 # ---------------------------------------------------------------------------
@@ -379,16 +376,17 @@ def create_document(user, form, file_storage):
 
 
 def get_document_for_download(doc_id, user):
+    """Trả (doc, nội dung file bytes) — file ở object storage hoặc đĩa local."""
     doc = get_or_404(
         EmployeeDocument, doc_id, "DOCUMENT_NOT_FOUND", "Không tìm thấy tài liệu."
     )
     ensure_can_view_employee(user, doc.employee)
-    abs_path = document_abs_path(doc.stored_path)
-    if not os.path.isfile(abs_path):
+    data = storage.read_bytes(doc.stored_path)
+    if data is None:
         raise ApiError(
             404, "FILE_NOT_FOUND", "File tài liệu không còn tồn tại trên máy chủ."
         )
-    return doc, abs_path
+    return doc, data
 
 
 def delete_document(doc_id, user):
@@ -403,15 +401,11 @@ def delete_document(doc_id, user):
         raise ApiError(
             403, "FORBIDDEN", "Bạn không có quyền xoá tài liệu này."
         )
-    abs_path = document_abs_path(doc.stored_path)
+    stored_path = doc.stored_path
     db.session.delete(doc)
     db.session.commit()
     # Xoá file vật lý (best effort — lỗi file không làm hỏng nghiệp vụ).
-    try:
-        if os.path.isfile(abs_path):
-            os.remove(abs_path)
-    except OSError:
-        current_app.logger.warning("Không xoá được file tài liệu %s", abs_path)
+    storage.delete_file(stored_path)
 
 
 def list_expiring(args, user):

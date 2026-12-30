@@ -12,6 +12,7 @@ Lỗi nghiệp vụ được ném ra dưới dạng ``ApiError`` dùng chung c�
 ``{ "error": { "code", "message", "details" } }``. Nếu module dùng chung
 chưa sẵn sàng, lớp ``ApiError`` nội bộ bên dưới có cùng giao diện.
 """
+import io
 import math
 import os
 import uuid
@@ -19,6 +20,7 @@ from datetime import date, datetime
 
 from flask import current_app
 
+from app import storage
 from app.extensions import db
 
 try:  # Model dùng chung ở app/models (kiến trúc B3.3)
@@ -257,15 +259,8 @@ def _save_cv_file(content):
 
     Trả về đường dẫn tương đối lưu vào DB, dạng ``cv/<uuid>.pdf``.
     """
-    upload_root = current_app.config.get("UPLOAD_FOLDER") or os.path.join(
-        current_app.instance_path, "uploads"
-    )
-    cv_dir = os.path.join(upload_root, "cv")
-    os.makedirs(cv_dir, exist_ok=True)
     filename = f"{uuid.uuid4().hex}.pdf"
-    with open(os.path.join(cv_dir, filename), "wb") as fh:
-        fh.write(content)
-    return f"cv/{filename}"
+    return storage.save_bytes(f"cv/{filename}", content)
 
 
 def _extract_pdf_text(relative_path):
@@ -274,16 +269,15 @@ def _extract_pdf_text(relative_path):
     Mọi lỗi (thiếu thư viện, PDF quét dạng ảnh, file hỏng...) đều trả về
     chuỗi rỗng và ghi log — nộp CV vẫn thành công, HR/AI xử lý sau.
     """
-    upload_root = current_app.config.get("UPLOAD_FOLDER") or os.path.join(
-        current_app.instance_path, "uploads"
-    )
-    abs_path = os.path.join(upload_root, relative_path)
+    data = storage.read_bytes(relative_path)
+    if not data:
+        return ""
     try:
         try:
             from pypdf import PdfReader
         except ImportError:
             from PyPDF2 import PdfReader
-        reader = PdfReader(abs_path)
+        reader = PdfReader(io.BytesIO(data))
         # Chặn PDF "nghìn trang" đốt CPU: CV thật không quá 30 trang; endpoint
         # này công khai nên giới hạn cứng ở đây (kiểm toán bảo mật 23/10).
         parts = [(page.extract_text() or "") for page in reader.pages[:30]]
@@ -332,24 +326,11 @@ def apply_to_job(job_id, form_data, file_storage):
 
 
 def _remove_cv_file(relative_path):
-    if not relative_path:
-        return
-    try:
-        upload_root = current_app.config.get("UPLOAD_FOLDER") or os.path.join(
-            current_app.instance_path, "uploads"
-        )
-        abs_path = (
-            relative_path
-            if os.path.isabs(relative_path)
-            else os.path.join(upload_root, relative_path)
-        )
-        if os.path.isfile(abs_path):
-            os.remove(abs_path)
-    except OSError as exc:
-        current_app.logger.warning("Không xóa được file CV %s: %s", relative_path, exc)
+    if relative_path:
+        storage.delete_file(relative_path)
 
 
-# --------------------------------------------------------------------------- #
+# -+ #
 # Quản lý ứng viên (HR)
 # --------------------------------------------------------------------------- #
 def _latest_analysis_subquery():

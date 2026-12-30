@@ -34,6 +34,7 @@ from flask import current_app
 
 from app.errors import ApiError
 from app.extensions import db
+from app import storage
 from app.models import KbChunk, KbDocument
 
 # --- Hằng số pipeline (A6.2) -------------------------------------------------
@@ -264,15 +265,10 @@ def _max_upload_bytes() -> int:
 
 def _save_original_file(data: bytes, ext: str) -> str | None:
     """Lưu file gốc với tên do hệ thống sinh (B8); trả path tương đối."""
-    upload_root = current_app.config.get("UPLOAD_FOLDER") or "uploads"
-    folder = os.path.join(upload_root, "kb")
     try:
-        os.makedirs(folder, exist_ok=True)
         name = f"{uuid.uuid4().hex}{ext}"
-        with open(os.path.join(folder, name), "wb") as fh:
-            fh.write(data)
-        return os.path.join("kb", name)
-    except OSError:
+        return storage.save_bytes(f"kb/{name}", data)
+    except Exception:  # noqa: BLE001 - mất file gốc không chặn nạp tài liệu
         current_app.logger.warning("Không lưu được file KB gốc.", exc_info=True)
         return None
 
@@ -281,11 +277,7 @@ def _remove_original_file(relative_path: str | None) -> None:
     """Xoá file gốc đã lưu khi xử lý tài liệu thất bại (tránh rác trên đĩa)."""
     if not relative_path:
         return
-    upload_root = current_app.config.get("UPLOAD_FOLDER") or "uploads"
-    try:
-        os.remove(os.path.join(upload_root, relative_path))
-    except OSError:
-        pass
+    storage.delete_file(relative_path)
 
 
 def create_document(file_storage, title: str | None, uploaded_by: int) -> KbDocument:
@@ -433,12 +425,7 @@ def get_document_content(document_id: int) -> dict:
     content = None
     source = "chunks"
     if document.file_url:
-        upload_root = current_app.config.get("UPLOAD_FOLDER") or "uploads"
-        try:
-            with open(os.path.join(upload_root, document.file_url), "rb") as fh:
-                data = fh.read()
-        except OSError:
-            data = None  # file gốc đã mất -> dùng chunk trong DB
+        data = storage.read_bytes(document.file_url)  # file gốc đã mất -> dùng chunk trong DB
         if data:
             try:
                 pages = extract_pages(data, os.path.basename(document.file_url or ""))
@@ -533,12 +520,7 @@ def reindex_document(document_id: int) -> dict:
 
     data = None
     if document.file_url:
-        upload_root = current_app.config.get("UPLOAD_FOLDER") or "uploads"
-        try:
-            with open(os.path.join(upload_root, document.file_url), "rb") as fh:
-                data = fh.read()
-        except OSError:
-            data = None  # file gốc đã mất -> dùng đường lùi bên dưới
+        data = storage.read_bytes(document.file_url)  # file gốc đã mất -> dùng đường lùi bên dưới
 
     rebuilt = False
     embedded = failed = 0
@@ -667,8 +649,4 @@ def delete_document(document_id: int) -> None:
     db.session.delete(document)  # chunks xoá theo cascade delete-orphan
     db.session.commit()
     if file_url:
-        upload_root = current_app.config.get("UPLOAD_FOLDER") or "uploads"
-        try:
-            os.remove(os.path.join(upload_root, file_url))
-        except OSError:
-            pass  # file đã bị dọn tay / không tồn tại — không coi là lỗi
+        storage.delete_file(file_url)

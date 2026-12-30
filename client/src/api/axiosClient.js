@@ -121,6 +121,20 @@ api.interceptors.response.use(
       }
     }
 
+    // Request responseType 'blob'/'text' (tải file, xem trước) khi lỗi sẽ
+    // nhận JSON lỗi dưới dạng Blob/chuỗi — parse lại để UI hiện đúng message
+    // của server thay vì câu fallback chung chung.
+    const data = error.response?.data;
+    try {
+      if (data instanceof Blob) {
+        error.response.data = JSON.parse(await data.text());
+      } else if (typeof data === 'string' && data.trim().startsWith('{')) {
+        error.response.data = JSON.parse(data);
+      }
+    } catch {
+      // Không phải JSON lỗi — giữ nguyên response gốc.
+    }
+
     return Promise.reject(error);
   },
 );

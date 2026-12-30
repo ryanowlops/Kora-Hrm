@@ -86,6 +86,13 @@ class Config:
     # --- Upload (CV, tài liệu quy chế) ---
     # Đường dẫn tương đối được quy về thư mục server/ trong create_app().
     UPLOAD_FOLDER = os.environ.get("UPLOAD_FOLDER", "uploads")
+    # Object storage S3-compatible (Backblaze B2 free) cho file upload —
+    # đĩa Render là tạm, redeploy là mất file. Thiếu env -> fallback đĩa local.
+    S3_ENDPOINT_URL = os.environ.get("S3_ENDPOINT_URL", "")
+    S3_BUCKET = os.environ.get("S3_BUCKET", "")
+    S3_ACCESS_KEY_ID = os.environ.get("S3_ACCESS_KEY_ID", "")
+    S3_SECRET_ACCESS_KEY = os.environ.get("S3_SECRET_ACCESS_KEY", "")
+    S3_REGION = os.environ.get("S3_REGION", "")
     MAX_CV_SIZE_MB = int(os.environ.get("MAX_CV_SIZE_MB", "5"))
     MAX_KB_SIZE_MB = int(os.environ.get("MAX_KB_SIZE_MB", "10"))
     # Flask chặn 413 sớm theo giới hạn lớn nhất (KB 10MB); từng service tự

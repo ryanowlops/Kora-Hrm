@@ -89,7 +89,7 @@ DATABASE_URL="<chuỗi Neon>" python seed.py
 ## 5. Giới hạn cần biết (đồ án)
 
 - **Render Free "ngủ" sau ~15 phút không dùng** — lần mở đầu sau khi ngủ chờ tới ~1 phút (mở sẵn trước khi demo). Neon free cũng tự suspend compute khi không có truy vấn (lần gọi đầu chậm vài giây).
-- **File tải lên** (CV, tài liệu KB) lưu trên đĩa tạm của Render — **mất khi service restart/redeploy**. Muốn bền vững cần chuyển sang object storage (S3/Cloudinary) ở giai đoạn sau.
+- **File tải lên** (hồ sơ nhân viên, CV, tài liệu KB) lưu ở object storage Backblaze B2 khi đã đặt env `S3_*` (mục 8) — bền qua restart/redeploy. Thiếu env thì rơi về đĩa tạm của Render và mất khi restart.
 - **Keep-warm chưa xác minh:** docstring của `server/app/health.py` mô tả một hook giữ ấm gọi health mỗi 10 phút để giữ Render/Neon không ngủ, nhưng **không tìm thấy scheduler/pinger nào trong repo** gọi nó. Chưa xác minh hook có đang chạy hay không — xem `docs/operations-status.md`.
 - JWT secret và `DATABASE_URL` chỉ đặt ở biến môi trường Render, tuyệt đối không commit vào repo.
 
@@ -110,3 +110,27 @@ Mỗi kênh release độc lập, người dùng chỉ nghe tin của kênh mìn
 | Android (`mobile/**`) | Workflow Mobile APK chỉ chạy khi `mobile/**` đổi; publish `mobile-latest` + tag `android-v<version>` để quay lui | App kiểm tra `version.json` đính kèm release `mobile-latest` tối đa 1 lần/6 giờ → hộp thoại nhẹ, "Để sau" hoãn 24 giờ; chỉ bắt buộc khi `versionCode < minSupportedVersionCode` |
 
 Nguyên tắc không làm phiền: im lặng (bản vá) → nhắc nhẹ tắt được (tính năng mới) → bắt buộc (chỉ khi breaking/bảo mật). Không push notification cho bản thường.
+
+## 8. Lưu trữ file: Backblaze B2 (30/12/2026)
+
+Đĩa Render là tạm: redeploy là mất file upload trong khi bản ghi ở Neon còn
+(sự cố 30/12/2026 — cả kho tài liệu trả 404 `FILE_NOT_FOUND`). File nay lưu ở
+bucket **private** trên Backblaze B2 (free 10 GB, không cần gắn thẻ) qua giao
+thức S3-compatible (`server/app/storage.py`); backend vẫn kiểm tra phân quyền
+RBAC rồi mới trả nội dung file, bucket không public. Thiếu env `S3_*` (dev
+local/test) thì tự fallback đĩa `UPLOAD_FOLDER` như cũ; đọc thử bucket trước,
+đĩa sau nên file cũ còn sót vẫn mở được.
+
+Biến môi trường trên Render (Dashboard → hrm-ai-api → Environment):
+
+```bash
+S3_ENDPOINT_URL=https://s3.<region>.backblazeb2.com   # vd us-west-004
+S3_BUCKET=kora-hrm
+S3_ACCESS_KEY_ID=<application keyID>
+S3_SECRET_ACCESS_KEY=<applicationKey — chỉ hiện 1 lần khi tạo>
+S3_REGION=<region>                                    # vd us-west-004
+```
+
+Tạo key: Backblaze → B2 Cloud Storage → Application Keys → Add a New
+Application Key, quyền Read and Write, giới hạn đúng bucket. Seed demo tự tạo
+lại file mẫu nếu bản ghi còn mà file mất.
