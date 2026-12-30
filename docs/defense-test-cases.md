@@ -122,3 +122,56 @@ chưa có OCR cho PDF scan. Các giới hạn này đều có đường nâng c�
 3. Đăng nhập Employee → hỏi lương đồng nghiệp (D23, bị từ chối).
 4. Upload tài liệu đuôi lạ → xem trước/tải xuống (D15, B2).
 5. Mở GitHub Actions cho xem CI tách kênh + chạy `pytest tests/test_defense_cases.py`.
+
+## 5. Agent doanh nghiệp (enterprise HR agent)
+
+Research đối chiếu Workday Illuminate, SAP Joule/SuccessFactors, BambooHR AI,
+Glean, Microsoft Copilot ESS, ServiceNow HRSD: điểm chung của agent doanh
+nghiệp là **thực thi workflow trong hệ thống HR nhưng giữ phê duyệt con
+người cho quyết định nhạy cảm**, chạy dưới quyền của người gọi (RBAC theo
+scope self/phòng/toàn công ty) và có audit trail phân biệt hành động của
+người/AI. Kora áp dụng đúng mẫu đó ở quy mô đồ án: **51 tool đọc** (41 cũ
++ 10 doanh nghiệp: sơ đồ tổ chức, khoảng trống kỹ năng, kế nhiệm nội bộ,
+dự báo biến động, chi phí lương theo phòng, sức khoẻ tổ chức, sự kiện sắp
+tới, khảo sát gắn kết, ứng viên nổi bật, nhật ký kiểm toán) và **17 hành
+động ghi** qua xác nhận 2 bước (thêm duyệt tăng ca/giải trình/đổi ca, tạo
+kế hoạch onboarding, đánh dấu đã đọc thông báo).
+
+| Case | Kiểm chứng | Kỳ vọng | Kết quả |
+|---|---|---|---|
+| E01 | "Sơ đồ tổ chức công ty" | Phòng ban + trưởng phòng + span of control thật | ✅ |
+| E02 | "Khoảng trống kỹ năng" | Chỉ ra kỹ năng phụ thuộc đơn + thiếu hồ sơ | ✅ |
+| E03 | "Ứng viên kế nhiệm nội bộ" (Admin) / Employee hỏi | Xếp hạng sẵn sàng / Employee bị chặn | ✅ |
+| E04 | "Dự báo biến động nhân sự" | Xu hướng 6 tháng + ước tính gắn nhãn, không cam kết | ✅ |
+| E05 | "Chi phí lương theo phòng" / Employee hỏi | Tổng theo phòng + biến động kỳ / bị chặn, không lộ số | ✅ |
+| E06 | "Sức khoẻ tổ chức" | Điểm /100 từ turnover/vắng/OKR/đơn chờ | ✅ |
+| E07 | "Sự kiện sắp tới" | Hợp nhất lễ/nghỉ/onboarding/hạn tuyển dụng/sinh nhật | ✅ |
+| E08 | "Nhật ký kiểm toán" Admin / Employee | Xem được / bị chặn | ✅ |
+| E09 | "Duyệt đơn tăng ca của X" → xác nhận → bấm lại | Duyệt đúng cấp, ghi AuditLog, replay không chạy trùng (idempotency) | ✅ |
+| E10 | Employee tự duyệt đơn tăng ca người khác | 403, đơn nguyên trạng, ghi audit `.denied` | ✅ |
+| E11 | Thẻ xác nhận quá 15 phút | Bị từ chối hết hạn, phải soạn thẻ mới | ✅ |
+| E12 | "Tạo kế hoạch onboarding cho X" + "Đánh dấu đã đọc thông báo" | Sinh plan từ mẫu / cập nhật đúng số thông báo | ✅ |
+
+Chạy: `pytest tests/test_enterprise_agent.py` (12 case).
+
+**Câu xoáy:** *"Kiến trúc agent doanh nghiệp của em gồm những lớp nào?"*
+→ 4 lớp: (1) **Tool registry** — 51 tool đọc có schema JSON chặt
+(`additionalProperties: false`), model chỉ được chọn trong whitelist, tham
+số sanitize ở server; tool ghi không nằm trong vòng tự do. (2) **Phân
+quyền 2 lớp** — tool tự ép RBAC theo scope của người gọi (employee chỉ
+mình, manager phòng mình, HR/Admin toàn công ty; lương/kế nhiệm/audit chặn
+theo vai trò), executor kiểm tra lại quyền + trạng thái lúc chạy. (3)
+**Human-in-the-loop** — hành động ghi chỉ là đề xuất thẻ xác nhận
+(preview → người bấm xác nhận → thực thi), thẻ hết hạn 15 phút,
+idempotency key chống double-click/retry chạy trùng. (4) **Audit trail** —
+mọi lần thực thi qua agent ghi `AuditLog` (`kora.<hành động>`, kể cả lần bị
+từ chối `.denied`), tra lại được qua tool nhật ký kiểm toán. Giới hạn vòng
+lặp 4 vòng/8 lần gọi/90 giây chống đốt quota (OWASP Excessive Agency).
+
+**Câu xoáy:** *"Dự báo/kế nhiệm có đáng tin không, có dùng để quyết định
+sa thải/thăng chức không?"*
+→ Không. Dự báo là ngoại suy tuyến tính từ xu hướng thật, luôn gắn nhãn
+ước tính; kế nhiệm là gợi ý xếp hạng theo hiệu suất + kỹ năng + thâm niên.
+Cả hai chỉ hỗ trợ quản lý/HR tham khảo, quyết định cuối do con người — đúng
+giới hạn các hãng thương mại tự đặt (Glean không dùng cho quyết định việc
+làm rủi ro cao).

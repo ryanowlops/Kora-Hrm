@@ -50,6 +50,16 @@ PLANNER_WHITELIST = {
     "my_notifications",
     "offer_letters",
     "recognition_feed",
+    "org_chart",
+    "skill_gap_analysis",
+    "succession_candidates",
+    "workforce_forecast",
+    "payroll_cost_compare",
+    "org_health_report",
+    "upcoming_events",
+    "engagement_surveys",
+    "top_candidates",
+    "audit_activity",
 }
 
 _LLM_PLANNER_SYSTEM_PROMPT = (
@@ -89,6 +99,16 @@ _LLM_PLANNER_SYSTEM_PROMPT = (
     "- my_notifications: thông báo chưa đọc của người hỏi\n"
     "- offer_letters: thư mời nhận việc/offer (HR/Admin)\n"
     "- recognition_feed: kudos, khen thưởng gần đây\n"
+    "- org_chart: sơ đồ tổ chức, quản lý trực tiếp, span of control\n"
+    "- skill_gap_analysis: khoảng trống kỹ năng, phụ thuộc đơn\n"
+    "- succession_candidates: ứng viên kế nhiệm nội bộ\n"
+    "- workforce_forecast: dự báo biến động/turnover nhân sự\n"
+    "- payroll_cost_compare: chi phí lương theo phòng, so sánh kỳ\n"
+    "- org_health_report: báo cáo sức khoẻ tổ chức tổng hợp\n"
+    "- upcoming_events: sự kiện sắp tới (lễ, nghỉ, onboarding, hạn tuyển dụng)\n"
+    "- engagement_surveys: khảo sát gắn kết/eNPS\n"
+    "- top_candidates: ứng viên nổi bật theo điểm khớp CV\n"
+    "- audit_activity: nhật ký kiểm toán (Admin/HR)\n"
     "- export_file: xuất file báo cáo (kèm dataset: employees|attendance|payroll|leave|contracts|recruitment|attrition|assets|training và fmt: excel|csv|word|pdf|json)\n"
     "Quy tắc:\n"
     "1. Nếu câu hỏi chỉ hỏi quy chế/chính sách thuần (không cần tra DB) hoặc chỉ cần 1 công cụ đơn giản, trả {\"plan\": []}.\n"
@@ -140,6 +160,17 @@ TOOL_LABELS = {
     "my_notifications": "Thông báo của bạn",
     "offer_letters": "Thư mời nhận việc",
     "recognition_feed": "Kudos & khen thưởng",
+    "org_chart": "Sơ đồ tổ chức",
+    "skill_gap_analysis": "Khoảng trống kỹ năng",
+    "succession_candidates": "Kế nhiệm nội bộ",
+    "workforce_forecast": "Dự báo biến động nhân sự",
+    "payroll_cost_compare": "Chi phí lương theo phòng",
+    "org_health_report": "Sức khoẻ tổ chức",
+    "upcoming_events": "Sự kiện sắp tới",
+    "engagement_surveys": "Khảo sát gắn kết",
+    "top_candidates": "Ứng viên nổi bật",
+    "audit_activity": "Nhật ký kiểm toán",
+
     "holidays": "Ngày lễ",
     "announcements": "Thông báo công ty",
     "overtime_summary": "Tổng hợp tăng ca",
@@ -404,6 +435,9 @@ def _run_single_tool(user, name: str, kwargs: dict, question: str) -> tuple[str 
         return DEEP_ANALYTICS_TOOLS[name](user, question=question, **kwargs)
     if name in tools_extra.EXTRA_RICH_TOOLS:
         return tools_extra.EXTRA_RICH_TOOLS[name](user, question=question, **kwargs)
+    from app.blueprints.chat.tools_enterprise import ENTERPRISE_TOOLS
+    if name in ENTERPRISE_TOOLS:
+        return ENTERPRISE_TOOLS[name](user, question=question, **kwargs)
     from app.blueprints.chat.tools_modules import MODULE_TOOLS
     if name in MODULE_TOOLS:
         return MODULE_TOOLS[name](user, question=question, **kwargs)

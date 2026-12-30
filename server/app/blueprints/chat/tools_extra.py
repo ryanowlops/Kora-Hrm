@@ -746,7 +746,7 @@ def tool_agent_capabilities(user, **_args) -> tuple[str, dict | None]:
     role = getattr(user, "role", "employee")
     common_read = [
         "**Tra cứu cá nhân:** số phép còn lại, phiếu lương, chấm công tháng, lịch ca tuần, tài sản đang giữ, khóa học, OKR, điểm thưởng & BXH, ngày lễ, sinh nhật tháng, kỷ luật của mình, tài liệu hồ sơ, kỹ năng, thông báo chưa đọc, kudos gần đây.",
-        "**Agent tự chọn công cụ:** cứ hỏi tự nhiên (kỷ luật, onboarding/offboarding, phỏng vấn, đổi ca, offer, kỹ năng theo phòng...) — Kora tự gọi đúng công cụ tra dữ liệu thật theo quyền của bạn, tối đa 4 vòng đào sâu.",
+        "**Agent doanh nghiệp (51 công cụ):** cứ hỏi tự nhiên — sơ đồ tổ chức, khoảng trống kỹ năng, kế nhiệm nội bộ, dự báo biến động, chi phí lương theo phòng, sức khoẻ tổ chức, sự kiện sắp tới, khảo sát gắn kết, ứng viên nổi bật, kỷ luật, onboarding/offboarding, phỏng vấn, đổi ca, offer... Kora tự gọi đúng công cụ tra dữ liệu thật theo quyền của bạn, tối đa 4 vòng đào sâu.",
         "**Hỏi quy chế (RAG):** tra cứu tài liệu nội bộ kèm trích dẫn nguyên văn.",
     ]
     common_actions = [

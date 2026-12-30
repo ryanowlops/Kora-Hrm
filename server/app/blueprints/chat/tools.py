@@ -1190,6 +1190,7 @@ from app.blueprints.chat.tools_extra import (
     build_leave_balance_widget,
     build_payslip_widget,
 )
+from app.blueprints.chat.tools_enterprise import ENTERPRISE_TOOLS
 from app.blueprints.chat.tools_modules import MODULE_TOOLS
 
 TOOLS = {
@@ -1210,7 +1211,7 @@ TOOLS = {
 }
 
 ALL_INTENTS = (set(TOOLS) | set(EXTRA_RICH_TOOLS) | set(DEEP_ANALYTICS_TOOLS)
-               | set(MODULE_TOOLS))
+               | set(MODULE_TOOLS) | set(ENTERPRISE_TOOLS))
 
 
 # ---------------------------------------------------------------------------
@@ -1285,6 +1286,42 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
     _policy_only = any(k in folded for k in (
         "quy dinh", "quy che", "chinh sach", "quy trinh", "thu tuc"))
     if not _policy_only:
+        # Agent doanh nghiệp: phân tích/tra cứu cấp tổ chức (cụ thể -> chung)
+        if any(k in folded for k in ("so do to chuc", "co cau to chuc",
+                                     "quan ly truc tiep cua", "ai quan ly",
+                                     "truong phong nao", "cay to chuc")):
+            return "org_chart", {}
+        if any(k in folded for k in ("khoang trong ky nang", "thieu ky nang",
+                                     "ky nang nao thieu", "phu thuoc don",
+                                     "skill gap")):
+            return "skill_gap_analysis", {}
+        if any(k in folded for k in ("ke nhiem", "succession", "nguoi thay the",
+                                     "san sang thay the", "du phong lanh dao")):
+            return "succession_candidates", {}
+        if any(k in folded for k in ("du bao bien dong", "du bao nhan su",
+                                     "xu huong nghi viec", "du bao turnover",
+                                     "bien dong nhan su sap toi")):
+            return "workforce_forecast", {}
+        if any(k in folded for k in ("chi phi luong theo phong",
+                                     "so sanh chi phi luong", "quy luong tung phong")):
+            return "payroll_cost_compare", {"month": month, "year": year}
+        if any(k in folded for k in ("suc khoe to chuc", "suc khoe cong ty",
+                                     "bao cao dieu hanh tong hop", "org health")):
+            return "org_health_report", {}
+        if any(k in folded for k in ("su kien sap toi", "lich su kien",
+                                     "sap toi co gi", "su kien tuan toi",
+                                     "su kien thang toi")):
+            return "upcoming_events", {}
+        if any(k in folded for k in ("khao sat gan ket", "khao sat nhan vien",
+                                     "enps", "survey gan ket")):
+            return "engagement_surveys", {}
+        if any(k in folded for k in ("ung vien noi bat", "ung vien tot nhat",
+                                     "diem khop cv", "top ung vien")):
+            return "top_candidates", {}
+        if any(k in folded for k in ("nhat ky kiem toan", "audit log",
+                                     "lich su thao tac nhay cam", "ai da thao tac")):
+            return "audit_activity", {}
+
         if any(k in folded for k in ("ky luat", "bien ban", "khien trach",
                                      "canh cao cuoi", "dinh chi cong tac")):
             return "disciplinary_records", {}
@@ -1535,6 +1572,16 @@ _CLASSIFY_SYSTEM_PROMPT = (
     "\"my_notifications\" (thông báo chưa đọc của mình), "
     "\"offer_letters\" (thư mời nhận việc/offer), "
     "\"recognition_feed\" (kudos/ghi nhận/khen thưởng gần đây), "
+    "\"org_chart\" (sơ đồ tổ chức/quản lý trực tiếp), "
+    "\"skill_gap_analysis\" (khoảng trống kỹ năng), "
+    "\"succession_candidates\" (kế nhiệm nội bộ), "
+    "\"workforce_forecast\" (dự báo biến động nhân sự), "
+    "\"payroll_cost_compare\" (chi phí lương theo phòng/so sánh kỳ), "
+    "\"org_health_report\" (sức khoẻ tổ chức), "
+    "\"upcoming_events\" (sự kiện sắp tới), "
+    "\"engagement_surveys\" (khảo sát gắn kết), "
+    "\"top_candidates\" (ứng viên nổi bật/điểm khớp CV), "
+    "\"audit_activity\" (nhật ký kiểm toán), "
     "\"agent_capabilities\" (hỏi trợ lý/agent làm được gì), \"none\" "
     "(mọi câu hỏi khác, đặc biệt là hỏi chính sách/quy chế). month/year là "
     "tháng/năm được nhắc tới trong câu hỏi (số nguyên) hoặc null nếu không nhắc."
@@ -1554,7 +1601,9 @@ _LIVE_HINT_TOKENS = (
     "kpi", "hieu suat", "diem thuong", "xep hang", "sinh nhat",
     "lich ca", "ho so", "lam duoc gi", "ky luat", "tai lieu", "onboarding",
     "offboarding", "phong van", "doi ca", "ky nang", "offer", "kudos",
-    "khen thuong", "ban giao",
+    "khen thuong", "ban giao", "so do to chuc", "ke nhiem", "du bao",
+    "suc khoe to chuc", "su kien", "khao sat", "ung vien noi bat",
+    "kiem toan", "audit", "khoang trong",
 )
 
 _POLICY_HINT_TOKENS = (
@@ -2028,6 +2077,15 @@ def try_answer_rich(user, question: str) -> dict | None:
         except Exception:
             current_app.logger.warning(
                 "Chatbot: deep analytics tool %s lỗi, chuyển sang luồng RAG.", name, exc_info=True)
+            return None
+        return _finish(text, widget)
+
+    if name in ENTERPRISE_TOOLS:
+        try:
+            text, widget = ENTERPRISE_TOOLS[name](user, question=question, **kwargs)
+        except Exception:
+            current_app.logger.warning(
+                "Chatbot: enterprise tool %s lỗi, chuyển sang luồng RAG.", name, exc_info=True)
             return None
         return _finish(text, widget)
 

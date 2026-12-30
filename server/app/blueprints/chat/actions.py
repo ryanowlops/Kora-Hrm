@@ -28,8 +28,10 @@ Mở rộng 2026-11-15 (phân quyền đủ 4 role — admin/hr/manager/employee
   Payload: {target_id, work_date, note?}. Ngày quá khứ / trùng đơn chờ -> từ chối.
 - `create_announcement`: CHỈ admin/hr đăng thông báo công ty.
   Payload: {title, content, category}. Nhân viên/manager -> từ chối rõ ràng.
-- "Duyệt đơn tăng ca / đổi ca" qua chat CHƯA hỗ trợ: detect_action chặn
-  trước khi rơi vào decide_leave và hướng dẫn vào đúng trang để duyệt.
+- Duyệt đơn tăng ca / giải trình / đổi ca, tạo kế hoạch onboarding,
+  đánh dấu đã đọc thông báo: actions_enterprise.py (cùng mẫu 2 bước).
+- Mọi execute đều ghi AuditLog (kora.<type>) + idempotency key chống
+  thực thi trùng + thẻ xác nhận hết hạn sau 15 phút.
 
 Mọi lỗi nghiệp vụ ở bước execute là ApiError nguyên bản của leave
 services (403 không phải cấp duyệt, 409 trùng lịch/trạng thái, 400
@@ -38,6 +40,8 @@ không đủ phép...) — lớp này không bọc lại.
 from __future__ import annotations
 
 import re
+import time
+import uuid
 from datetime import date, timedelta
 
 from flask import current_app
@@ -980,38 +984,28 @@ def detect_action(user, question: str) -> dict | None:
     """
     try:
         folded = _fold(question)
+        from app.blueprints.chat.actions_enterprise import detect_enterprise_action
+        enterprise = detect_enterprise_action(user, question, folded)
+        if enterprise is not None:
+            return _stamp_action(enterprise)
         if _is_decide_intent(folded):
-            # "Duyệt đơn tăng ca / đổi ca" không phải đơn nghỉ — chặn trước
-            # khi rơi vào decide_leave để không duyệt nhầm đơn nghỉ của
-            # cùng người. Duyệt tăng ca/đổi ca làm ở đúng trang của nó.
-            if "tang ca" in folded or "doi ca" in folded:
-                page = "Tăng ca" if "tang ca" in folded else "Đổi ca"
-                return {
-                    "answer": (
-                        f"Duyệt đơn {page.lower()} thì bạn vào trang {page} "
-                        "nhé — ở đó có đủ nút duyệt/từ chối theo đúng cấp. "
-                        "Qua chat mình mới soạn được đơn, chưa duyệt được "
-                        f"đơn {page.lower()}."
-                    ),
-                    "action": None,
-                }
             result = _detect_decide_leave(user, question, folded)
             if result is not None:
-                return result
+                return _stamp_action(result)
         if _is_create_intent(folded):
-            return _detect_create_leave(user, question, folded)
+            return _stamp_action(_detect_create_leave(user, question, folded))
         if _is_overtime_intent(folded):
-            return _detect_create_overtime(user, question, folded)
+            return _stamp_action(_detect_create_overtime(user, question, folded))
         if _is_kudos_intent(folded):
-            return _detect_create_kudos(user, question, folded)
+            return _stamp_action(_detect_create_kudos(user, question, folded))
         if _is_swap_intent(folded):
-            return _detect_create_swap(user, question, folded)
+            return _stamp_action(_detect_create_swap(user, question, folded))
         from app.blueprints.chat.actions_extra import detect_extra_action
         extra = detect_extra_action(user, question, folded)
         if extra is not None:
-            return extra
+            return _stamp_action(extra)
         if _is_announce_intent(folded):
-            return _detect_create_announcement(user, question, folded)
+            return _stamp_action(_detect_create_announcement(user, question, folded))
         return None
     except Exception:
         current_app.logger.warning(
@@ -1250,6 +1244,66 @@ def _execute_create_announcement(user, payload: dict) -> dict:
     return {"result_text": result_text, "announcement_id": created.id}
 
 
+_CONFIRM_TTL_S = 15 * 60
+
+
+def _stamp_action(result):
+    """Gắn idempotency key + thời điểm phát hành vào thẻ xác nhận."""
+    if isinstance(result, dict) and isinstance(result.get("action"), dict):
+        payload = result["action"].setdefault("payload", {})
+        if isinstance(payload, dict):
+            payload.setdefault("_idem", uuid.uuid4().hex)
+            payload.setdefault("_issued_at", int(time.time()))
+    return result
+
+
+def _audit_agent_action(user, action_type, payload, result=None, error=None):
+    """Ghi AuditLog cho mọi lần thực thi qua agent (kể cả bị từ chối)."""
+    try:
+        from app.models import AuditLog
+        detail = {
+            "via": "kora_agent",
+            "idem": payload.get("_idem"),
+            "payload": {k: v for k, v in payload.items()
+                        if not k.startswith("_")},
+        }
+        if result is not None:
+            detail["result"] = {k: v for k, v in result.items()
+                                if k != "result_text"}
+        if error is not None:
+            detail["error"] = str(error)
+        entity_id = (payload.get("request_id") or payload.get("employee_id")
+                     or (result or {}).get("plan_id"))
+        db.session.add(AuditLog(
+            user_id=getattr(user, "id", None),
+            action=f"kora.{action_type}" + (".denied" if error else ""),
+            entity_type=action_type,
+            entity_id=entity_id if isinstance(entity_id, int) else None,
+            detail=detail,
+        ))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.warning("Ghi AuditLog cho agent action lỗi.",
+                                   exc_info=True)
+
+
+def _find_executed(user, action_type, idem):
+    """Kết quả đã thực thi với cùng idempotency key (chống chạy trùng)."""
+    if not idem:
+        return None
+    from app.models import AuditLog
+    rows = (AuditLog.query
+            .filter(AuditLog.user_id == getattr(user, "id", None),
+                    AuditLog.action == f"kora.{action_type}")
+            .order_by(AuditLog.id.desc()).limit(50).all())
+    for row in rows:
+        detail = row.detail or {}
+        if detail.get("idem") == idem:
+            return detail
+    return None
+
+
 def execute_action(user, action_type: str, payload: dict) -> dict:
     """Thực thi 1 hành động đã được người dùng xác nhận trên FE.
 
@@ -1259,6 +1313,30 @@ def execute_action(user, action_type: str, payload: dict) -> dict:
     """
     if not isinstance(payload, dict):
         payload = {}
+    issued_at = payload.get("_issued_at")
+    if isinstance(issued_at, (int, float)) and time.time() - issued_at > _CONFIRM_TTL_S:
+        raise ApiError(409, "ACTION_EXPIRED",
+                       "Thẻ xác nhận đã hết hạn (15 phút). Bạn nhắn lại yêu cầu "
+                       "để mình soạn thẻ mới nhé.")
+    prior = _find_executed(user, action_type, payload.get("_idem"))
+    if prior is not None:
+        return {"result_text": "Yêu cầu này đã được thực hiện trước đó — "
+                               "mình không chạy lại để tránh trùng lặp.",
+                "idempotent_replay": True, **(prior.get("result") or {})}
+    try:
+        result = _execute_action_inner(user, action_type, payload)
+    except Exception as exc:
+        # Service từng module có ApiError riêng (khác class) — vẫn audit
+        # lần bị từ chối rồi ném nguyên bản cho tầng route xử lý.
+        if hasattr(exc, "status") and hasattr(exc, "code"):
+            _audit_agent_action(user, action_type, payload,
+                                error=getattr(exc, "message", str(exc)))
+        raise
+    _audit_agent_action(user, action_type, payload, result=result)
+    return result
+
+
+def _execute_action_inner(user, action_type: str, payload: dict) -> dict:
     if action_type == "create_leave":
         return _execute_create_leave(user, payload)
     if action_type == "decide_leave":
@@ -1271,6 +1349,10 @@ def execute_action(user, action_type: str, payload: dict) -> dict:
         return _execute_create_shift_swap(user, payload)
     if action_type == "create_announcement":
         return _execute_create_announcement(user, payload)
+    from app.blueprints.chat.actions_enterprise import execute_enterprise_action
+    enterprise_res = execute_enterprise_action(user, action_type, payload)
+    if enterprise_res is not None:
+        return enterprise_res
     from app.blueprints.chat.actions_extra import execute_extra_action
     extra_res = execute_extra_action(user, action_type, payload)
     if extra_res is not None:

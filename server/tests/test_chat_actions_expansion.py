@@ -86,9 +86,12 @@ def test_create_overtime_detect_and_execute(client, session):
     assert created.status == OvertimeRequest.STATUS_PENDING
     assert created.hours == 3.0
 
-    # Tạo trùng ngày -> 409 (không tính trùng giờ tăng ca 2 lần).
+    # Bấm lại cùng thẻ xác nhận -> idempotency replay, không tạo trùng.
     r2 = _execute(client, "lan@hrm.local", "Test@123", action)
-    assert r2.status_code == 409, r2.get_json()
+    assert r2.status_code == 200, r2.get_json()
+    assert r2.get_json().get("idempotent_replay") is True
+    assert OvertimeRequest.query.filter_by(
+        employee_id=users["lan"].id, work_date=date(2026, 11, 21)).count() == 1
 
 
 def test_create_overtime_missing_hours_asks(client, session):
@@ -190,11 +193,15 @@ def test_create_announcement_hr_ok_employee_refused(client, session):
 
 
 def test_decide_overtime_not_routed_to_leave(client, session):
-    """[BUG nếu fail] "Duyệt đơn tăng ca của Lan" không được đề xuất
-    duyệt đơn NGHỈ PHÉP của Lan."""
-    _setup(session)
+    """[BUG nếu fail] "Duyệt đơn tăng ca của Lan" phải đề xuất duyệt đơn
+    TĂNG CA của Lan (agent doanh nghiệp), không rơi vào đơn nghỉ phép."""
+    users = _setup(session)
+    session.add(OvertimeRequest(
+        employee_id=users["lan"].id, work_date=date.today() + timedelta(days=1),
+        hours=2, reason="Release", status=OvertimeRequest.STATUS_PENDING))
+    session.commit()
     data = _ask(client, "manager@hrm.local", "Test@123",
                 "duyệt đơn tăng ca của Lan")
-    assert data.get("action") is None
-    assert "Tăng ca" in data["answer"]
+    assert data.get("action") is not None
+    assert data["action"]["type"] == "decide_overtime"
     assert "duyệt đơn nghỉ" not in data["answer"].lower()
