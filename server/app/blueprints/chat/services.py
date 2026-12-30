@@ -56,9 +56,9 @@ from app.blueprints.kb import services as kb_services
 from app.extensions import db
 from app.models import ChatLog, KbChunk, KbDocument
 
-TOP_K = 5
-CANDIDATE_LIMIT = 20        # ứng viên tối đa mỗi phía (vector / từ khóa)
-RERANK_CANDIDATE_LIMIT = 10 # chỉ gửi top ứng viên đã trộn RRF cho LLM rerank
+TOP_K = 6
+CANDIDATE_LIMIT = 40        # ứng viên tối đa mỗi phía (vector / từ khóa) — recall sâu
+RERANK_CANDIDATE_LIMIT = 14 # chỉ gửi top ứng viên đã trộn RRF cho LLM rerank
 VECTOR_WEIGHT = 0.65        # trọng số phía vector trong RRF
 KEYWORD_WEIGHT = 0.35       # trọng số phía BM25 trong RRF
 RRF_K = 60                  # hằng số Reciprocal Rank Fusion chuẩn
@@ -516,6 +516,33 @@ def _rerank_with_llm(question: str, contexts: list[dict]) -> list[dict] | None:
     return picked
 
 
+_QUERY_SYNONYMS = {
+    "nghi": {"phep", "vang", "om"},
+    "phep": {"nghi", "vang"},
+    "luong": {"thu", "nhap", "phu", "cap", "thuong"},
+    "thuong": {"luong", "khen"},
+    "cham": {"cong", "check", "muon"},
+    "muon": {"cham", "cong", "tre"},
+    "hop": {"dong", "ky", "han"},
+    "tuyen": {"dung", "ung", "vien"},
+    "thai": {"san", "nghi"},
+    "om": {"benh", "nghi"},
+    "benh": {"om", "nghi"},
+    "tang": {"ca", "ot", "them"},
+    "ot": {"tang", "ca"},
+    "ky": {"luat", "phat", "canh", "cao"},
+    "thoi": {"viec", "nghi", "cham", "dut"},
+}
+
+
+def _expand_query_tokens(question: str) -> set[str]:
+    """Mở rộng truy vấn bằng từ đồng nghĩa HR cho câu hỏi mơ hồ/ngắn."""
+    out: set[str] = set()
+    for tok in tokenize(question):
+        out |= _QUERY_SYNONYMS.get(tok, set())
+    return out
+
+
 def retrieve_contexts(question: str, top_k: int = TOP_K) -> tuple[list[dict], str]:
     """Tìm tối đa `top_k` chunk liên quan nhất. Trả (contexts, search_mode).
 
@@ -527,7 +554,7 @@ def retrieve_contexts(question: str, top_k: int = TOP_K) -> tuple[list[dict], st
     if index.get("empty"):
         return [], "none"
     meta_by_id = index["meta_by_id"]
-    question_tokens = tokenize(question)
+    question_tokens = tokenize(question) | _expand_query_tokens(question)
 
     # 1) Phía vector: dot product trên vector L2-normalized (bỏ sqrt/norm lặp lại)
     vector_scores: dict[int, float] = {}
@@ -913,7 +940,7 @@ def execute_action(user, action_type: str, payload: dict) -> dict:
     return chat_actions.execute_action(user, action_type, payload)
 
 
-def ask_question(
+def _ask_question_impl(
     user,
     question: str,
     model_override: str | None = None,
@@ -1017,7 +1044,7 @@ def ask_question(
     # Trích xuất tự động 0-LLM sở thích/xưng hô rõ ràng (lỗi không làm gián đoạn chat)
     try:
         chat_memory.extract_auto_memories(user.id, question)
-        memory_block = chat_memory.format_memory_prompt(user.id)
+        memory_block = chat_memory.format_memory_prompt(user.id, question=question)
     except Exception:
         current_app.logger.warning("Agent memory hook skipped on error.", exc_info=True)
         memory_block = ""
@@ -1317,6 +1344,19 @@ def ask_question(
     return {"answer": answer, "sources": sources,
             "mode": "rag", "retrieval_mode": retrieval_mode, "action": None,
             "agent_meta": agent_meta, "model_used": model_used}
+
+
+def ask_question(user, question: str, model_override: str | None = None,
+                 attachment: dict | None = None, effort: str = "medium") -> dict:
+    """Trả lời + tự học bộ nhớ dài hạn ở nền (không chặn câu trả lời)."""
+    result = _ask_question_impl(user, question, model_override=model_override,
+                                attachment=attachment, effort=effort)
+    try:
+        if not attachment:
+            chat_memory.schedule_learn(user.id, question, result.get("answer", ""))
+    except Exception:
+        current_app.logger.warning("Memory schedule skipped.", exc_info=True)
+    return result
 
 
 def get_history(user_id: int, page: int = 1, limit: int = 20) -> dict:

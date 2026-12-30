@@ -2,13 +2,17 @@
 
 - Lưu bền vững trong bảng `agent_memories` (tương thích SQLite & PostgreSQL).
 - Phân tách nghiêm ngặt theo `user_id` (mỗi người dùng chỉ đọc/xoá bộ nhớ của mình).
-- Hỗ trợ 3 cơ chế:
+- Hỗ trợ 4 cơ chế:
     1) Lệnh trực tiếp trong chat ("hãy nhớ rằng...", "bạn nhớ gì về tôi", "quên hết bộ nhớ").
     2) Trích xuất tự động 0-LLM cho sở thích/xưng hô rõ ràng ("gọi tôi là...", "trả lời ngắn gọn"...).
-    3) CRUD REST API (/api/v1/chat/memories) cho Web & Mobile.
+    3) Tự học bằng LLM sau mỗi lượt có dấu hiệu thông tin cá nhân bền vững
+       (chạy nền, không chặn câu trả lời; dedupe + topic-key thay fact cũ
+       mâu thuẫn). Recall chọn memory liên quan tới câu hỏi, không nhét tất cả.
+    4) CRUD REST API (/api/v1/chat/memories) cho Web & Mobile.
 """
 from __future__ import annotations
 
+import json
 import re
 import threading
 import unicodedata
@@ -51,6 +55,16 @@ def ensure_memory_table() -> None:
         if key in _ENSURED_URIS:
             return
         AgentMemory.__table__.create(db.engine, checkfirst=True)
+        # DB cũ chưa có cột topic_key -> thêm tại chỗ (SQLite/PostgreSQL).
+        try:
+            from sqlalchemy import inspect, text
+            cols = {c["name"] for c in inspect(db.engine).get_columns("agent_memories")}
+            if "topic_key" not in cols:
+                with db.engine.begin() as conn:
+                    conn.execute(text(
+                        "ALTER TABLE agent_memories ADD COLUMN topic_key VARCHAR(80)"))
+        except Exception:
+            pass
         _ENSURED_URIS.add(key)
 
 
@@ -61,6 +75,7 @@ def serialize_memory(row: AgentMemory) -> dict:
         "content": row.content,
         "source": row.source,
         "importance": row.importance,
+        "topic": getattr(row, "topic_key", None),
         "createdAt": _iso_utc(row.created_at),
         "updatedAt": _iso_utc(row.updated_at),
     }
@@ -78,12 +93,50 @@ def list_memories(user_id: int, limit: int = 30) -> list[dict]:
     return [serialize_memory(r) for r in rows]
 
 
+_TOPIC_PREFIXES = {
+    "phong ban phu trach": "phong-ban-phu-trach",
+    "nguoi dung muon duoc goi la": "xung-ho",
+    "phong cach tra loi ua thich": "phong-cach-tra-loi",
+    "dinh dang xuat bao cao ua thich": "dinh-dang-xuat",
+    "phong ban hien tai": "phong-ban-hien-tai",
+    "chuc vu hien tai": "chuc-vu-hien-tai",
+}
+
+
+def derive_topic_key(content: str, topic: str | None = None) -> str | None:
+    """Khóa chủ đề ổn định: fact cùng chủ đề mới thay cũ (consolidation)."""
+    if topic:
+        key = re.sub(r"[^a-z0-9]+", "-", _fold(str(topic))).strip("-")[:80]
+        return key or None
+    folded = _fold(content)
+    for prefix, key in _TOPIC_PREFIXES.items():
+        if folded.startswith(prefix):
+            return key
+    if ":" in (content or ""):
+        head = _fold(content.split(":", 1)[0])
+        if 2 <= len(head.split()) <= 6:
+            return re.sub(r"[^a-z0-9]+", "-", head).strip("-")[:80] or None
+    return None
+
+
+def _tokens(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", _fold(text)) if len(w) >= 2}
+
+
+def _similarity(a: str, b: str) -> float:
+    ta, tb = _tokens(a), _tokens(b)
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / len(ta | tb)
+
+
 def add_memory(
     user_id: int,
     content: str,
     category: str = "preference",
     source: str = "manual",
     importance: int = 6,
+    topic: str | None = None,
 ) -> dict:
     ensure_memory_table()
     clean = re.sub(r"\s+", " ", (content or "")).strip()
@@ -97,13 +150,20 @@ def add_memory(
     imp = max(1, min(10, int(importance or 5)))
 
     folded_new = _fold(clean)
+    topic_key = derive_topic_key(clean, topic)
     existing_rows = AgentMemory.query.filter_by(user_id=user_id).all()
     for row in existing_rows:
-        if _fold(row.content) == folded_new:
+        row_topic = getattr(row, "topic_key", None) or derive_topic_key(row.content)
+        same_topic = bool(topic_key and row_topic == topic_key)
+        near_dup = _similarity(row.content, clean) >= 0.82
+        if _fold(row.content) == folded_new or same_topic or near_dup:
+            # Fact mới thắng fact cũ cùng chủ đề/gần trùng (consolidation).
             row.content = clean
             row.category = cat
             row.importance = max(row.importance, imp)
             row.source = source
+            if hasattr(row, "topic_key"):
+                row.topic_key = topic_key or row_topic
             row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
             db.session.commit()
             return serialize_memory(row)
@@ -119,6 +179,7 @@ def add_memory(
         content=clean,
         source=source,
         importance=imp,
+        topic_key=topic_key,
     )
     db.session.add(row)
     db.session.commit()
@@ -142,15 +203,43 @@ def clear_memories(user_id: int) -> int:
     return int(count or 0)
 
 
-def format_memory_prompt(user_id: int, limit: int = 8) -> str:
-    """Đóng gói top mục bộ nhớ dài hạn để chèn vào prompt LLM (không bịa thêm)."""
+def recall_memories(user_id: int, question: str = "", limit: int = 8) -> list:
+    """Chọn memory liên quan nhất tới câu hỏi (keyword bỏ dấu + importance
+    + độ mới). instruction/profile luôn được giữ (xưng hô/cách trả lời);
+    fact không liên quan bị loại để prompt không nhiễu."""
     ensure_memory_table()
-    rows = (
-        AgentMemory.query.filter_by(user_id=user_id)
-        .order_by(AgentMemory.importance.desc(), AgentMemory.updated_at.desc(), AgentMemory.id.desc())
-        .limit(max(1, limit))
-        .all()
-    )
+    rows = AgentMemory.query.filter_by(user_id=user_id).all()
+    if not rows:
+        return []
+    q_tokens = _tokens(question)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    def score(row) -> float:
+        overlap = len(q_tokens & _tokens(row.content))
+        age_days = 0.0
+        if row.updated_at:
+            age_days = max(0.0, (now - row.updated_at).total_seconds() / 86400)
+        recency = 1.0 / (1.0 + age_days / 30.0)
+        return overlap * 3.0 + (row.importance or 5) / 10.0 + recency * 0.5
+
+    always = [r for r in rows if r.category in ("instruction", "profile")]
+    always.sort(key=score, reverse=True)
+    picked = always[:4]
+    rest = [r for r in rows if r not in picked]
+    rest.sort(key=score, reverse=True)
+    for row in rest:
+        if len(picked) >= limit:
+            break
+        # Chỉ lấy fact có liên quan thật, hoặc top importance khi chưa có gì.
+        if q_tokens & _tokens(row.content) or not picked:
+            picked.append(row)
+    picked.sort(key=score, reverse=True)
+    return picked[:limit]
+
+
+def format_memory_prompt(user_id: int, question: str = "", limit: int = 8) -> str:
+    """Đóng gói memory LIÊN QUAN tới câu hỏi để chèn vào prompt LLM."""
+    rows = recall_memories(user_id, question=question, limit=limit)
     if not rows:
         return ""
     now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -255,3 +344,102 @@ def handle_memory_command(user, question: str) -> dict | None:
             return {"answer": f"Đã ghi nhớ: **{saved['content']}**. Mình sẽ áp dụng thông tin này cho các cuộc trò chuyện sau."}
 
     return None
+
+
+# ---------------------------------------------------------------------------
+# Tự học bằng LLM sau mỗi lượt (nền, không chặn câu trả lời)
+# ---------------------------------------------------------------------------
+
+_LEARN_CUES = (
+    "toi thich", "minh thich", "toi muon", "tu nay", "luon ", "dung bao gio",
+    "goi toi", "goi minh", "phu trach", "dang theo doi", "quan tam",
+    "lam o phong", "chuyen sang phong", "chuyen qua phong", "moi chuyen",
+    "muc tieu cua toi", "uu tien", "thuong xuyen hoi", "hay bao cao",
+    "dinh dang", "ngan gon", "chi tiet", "dang bang", "xung ho",
+)
+
+_LEARN_SYSTEM_PROMPT = (
+    "Bạn trích xuất BỘ NHỚ DÀI HẠN về NGƯỜI DÙNG từ một lượt hội thoại HR. "
+    "Chỉ lưu thông tin bền vững về chính người dùng: sở thích cách trả lời, "
+    "xưng hô, vai trò/phòng ban phụ trách, mối quan tâm lặp lại, quyết định, "
+    "việc đang theo dõi. KHÔNG lưu số liệu công ty, câu hỏi tra cứu, thông tin "
+    "về nhân viên khác, hay nội dung chỉ dùng một lần. Không có gì đáng nhớ "
+    "thì trả mảng rỗng. Chỉ trả JSON thuần: "
+    '{"memories": [{"content": "câu ngắn gọn ngôi thứ ba", '
+    '"category": "preference|profile|fact|instruction", '
+    '"topic": "khoa-chu-de-on-dinh", "importance": 1-10}]} tối đa 3 mục. '
+    "topic phải ổn định để fact mới thay fact cũ cùng chủ đề "
+    "(vd phong-ban-phu-trach, phong-cach-tra-loi, xung-ho, moi-quan-tam-chinh)."
+)
+
+
+def should_learn(question: str) -> bool:
+    folded = _fold(question or "")
+    return any(cue in folded for cue in _LEARN_CUES)
+
+
+def learn_from_turn(user_id: int, question: str, answer: str = "",
+                    provider=None) -> list[dict]:
+    """Trích xuất + lưu facts đáng nhớ bằng LLM. Lỗi -> [] (không hỏng chat)."""
+    if not should_learn(question):
+        return []
+    try:
+        if provider is None:
+            from app import ai_service
+            provider = ai_service.get_provider()
+        if provider is None or not getattr(provider, "is_available", False):
+            return []
+        raw = provider.chat_completion(
+            _LEARN_SYSTEM_PROMPT,
+            f"Người dùng nói: {(question or '')[:1000]}\n"
+            f"Kora trả lời: {(answer or '')[:600]}",
+            temperature=0.1, json_mode=True, max_tokens=400)
+        text = (raw or "").strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text,
+                          flags=re.IGNORECASE | re.DOTALL).strip()
+        parsed = json.loads(text)
+        items = parsed.get("memories") if isinstance(parsed, dict) else []
+        saved = []
+        for item in (items or [])[:3]:
+            if not isinstance(item, dict):
+                continue
+            content = str(item.get("content") or "").strip()
+            if len(content) < 5:
+                continue
+            saved.append(add_memory(
+                user_id, content,
+                category=str(item.get("category") or "fact"),
+                source="auto_llm",
+                importance=int(item.get("importance") or 6),
+                topic=str(item.get("topic") or "") or None))
+        return saved
+    except Exception:
+        try:
+            current_app.logger.warning("Memory auto-learn skipped.", exc_info=True)
+        except Exception:
+            pass
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        return []
+
+
+def schedule_learn(user_id: int, question: str, answer: str = "") -> None:
+    """Chạy learn_from_turn ở thread nền với app context riêng."""
+    if not should_learn(question):
+        return
+    if current_app.config.get("TESTING") and not current_app.config.get(
+            "CHAT_MEMORY_LEARN_SYNC"):
+        return  # test gọi learn_from_turn trực tiếp, tránh thread đua dữ liệu
+    if current_app.config.get("CHAT_MEMORY_LEARN_SYNC"):
+        learn_from_turn(user_id, question, answer)
+        return
+    app_obj = current_app._get_current_object()
+
+    def _run():
+        with app_obj.app_context():
+            learn_from_turn(user_id, question, answer)
+
+    threading.Thread(target=_run, daemon=True, name="kora-memory-learn").start()

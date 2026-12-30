@@ -1314,6 +1314,12 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
             ds = "employees"
         return "export_file", {"dataset": ds, "fmt": fmt, "month": month, "year": year}
 
+    if "so sanh" in folded and "phong" in folded:
+        return "department_compare", {}
+    if any(k in folded for k in ("lich su nghi", "lich su don nghi", "cac don nghi cua",
+                                 "da nghi nhung ngay nao", "nghi phep cua")):
+        return "employee_leave_history", {}
+
     if ("rui ro nghi viec" in folded or "nguy co nghi viec" in folded
             or "attrition" in folded or "ai co nguy co nghi" in folded
             or "phan tich nghi viec" in folded):
@@ -1337,6 +1343,10 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
     if ("khoa hoc" in folded or "dao tao" in folded or "tien do hoc" in folded):
         return "training_overview", {}
 
+    if any(k in folded for k in ("hieu suat tot", "top nhan vien", "nhan vien xuat sac",
+                                 "xep hang nhan vien", "hieu suat cao nhat",
+                                 "lam viec tot nhat", "top hieu suat")):
+        return "top_performers", {}
     if ("okr" in folded or "kpi" in folded or "diem danh gia" in folded
             or "hieu suat" in folded or "muc tieu cua toi" in folded):
         return "performance_overview", {}

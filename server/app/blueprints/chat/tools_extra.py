@@ -15,12 +15,16 @@ from sqlalchemy.orm import joinedload, selectinload
 from app.extensions import db
 from app.models import (
     Asset,
+    Attendance,
+    LeaveRequest,
     AssetAssignment,
     Contract,
     Course,
     CourseEnrollment,
     Department,
     Employee,
+    KeyResult,
+    Kudo,
     Objective,
     PayrollItem,
     PayrollPeriod,
@@ -897,6 +901,236 @@ def tool_export_file(user, question="", dataset=None, fmt=None, month=None, year
     return "\n".join(lines), widget
 
 
+# ---------------------------------------------------------------------------
+# So sánh 2 phòng ban + lịch sử nghỉ của 1 nhân viên (truy xuất sâu)
+# ---------------------------------------------------------------------------
+
+def _dept_stats(dept, since):
+    emps = Employee.query.filter(
+        Employee.department_id == dept.id,
+        Employee.status != Employee.STATUS_RESIGNED).all()
+    ids = [e.id for e in emps]
+    late = leave_days = pending = 0
+    if ids:
+        late = Attendance.query.filter(
+            Attendance.employee_id.in_(ids),
+            Attendance.work_date >= since,
+            Attendance.status == Attendance.STATUS_LATE).count()
+        reqs = LeaveRequest.query.filter(
+            LeaveRequest.employee_id.in_(ids),
+            LeaveRequest.from_date >= since).all()
+        leave_days = sum(r.days_count or 0 for r in reqs
+                         if r.status == LeaveRequest.STATUS_APPROVED)
+        pending = sum(1 for r in reqs if r.status == LeaveRequest.STATUS_PENDING)
+    return {"headcount": len(emps), "late60": late,
+            "leave_days60": leave_days, "pending": pending}
+
+
+def tool_department_compare(user, question: str = "", **_args) -> tuple[str, dict | None]:
+    """So sánh 2 phòng ban được nhắc tên: sĩ số, đi muộn, phép, đơn chờ (60 ngày)."""
+    base = _helpers()
+    role = getattr(user, "role", "employee")
+    if role not in ("admin", "hr", "manager"):
+        return ("So sánh phòng ban chỉ dành cho Trưởng phòng, HR và Quản trị viên.", None)
+    folded = base._fold(question)
+    named = [d for d in Department.query.all()
+             if d.name and base._fold(d.name) in folded]
+    if len(named) < 2:
+        return ("Bạn nêu rõ tên 2 phòng ban cần so sánh nhé "
+                "(vd: 'So sánh phòng Kỹ thuật và Kinh doanh').", None)
+    # Manager chỉ so sánh phòng mình quản lý.
+    if role == "manager":
+        _, dept_ids, _ = base._scoped_employee_ids(user)
+        named = [d for d in named if dept_ids and d.id in dept_ids]
+        if len(named) < 2:
+            return ("Bạn chỉ so sánh được các phòng ban mình quản lý.", None)
+    since = date.today() - timedelta(days=60)
+    a, b = named[0], named[1]
+    sa, sb = _dept_stats(a, since), _dept_stats(b, since)
+    rows = [
+        ["Sĩ số", sa["headcount"], sb["headcount"]],
+        ["Lượt đi muộn 60 ngày", sa["late60"], sb["late60"]],
+        ["Ngày phép đã duyệt 60 ngày", sa["leave_days60"], sb["leave_days60"]],
+        ["Đơn phép đang chờ", sa["pending"], sb["pending"]],
+    ]
+    text = (f"**So sánh {a.name} vs {b.name} (60 ngày gần nhất)**\n"
+            f"- Sĩ số: {a.name} {sa['headcount']} · {b.name} {sb['headcount']}\n"
+            f"- Đi muộn: {sa['late60']} vs {sb['late60']} lượt · "
+            f"Phép đã duyệt: {sa['leave_days60']} vs {sb['leave_days60']} ngày · "
+            f"Đơn chờ: {sa['pending']} vs {sb['pending']}")
+    widget = {"kind": "analytics", "title": f"{a.name} vs {b.name}",
+              "subtitle": "60 ngày gần nhất",
+              "table": {"columns": ["Chỉ số", a.name, b.name], "rows": rows}}
+    return text, widget
+
+
+def tool_employee_leave_history(user, question: str = "", **_args) -> tuple[str, dict | None]:
+    """Lịch sử đơn nghỉ của 1 nhân viên (tên/mã trong câu hỏi), ép RBAC."""
+    base = _helpers()
+    role = getattr(user, "role", "employee")
+    me = base._employee_of(user)
+    folded = base._fold(question)
+    q_low = (question or "").lower()
+    if role == "employee":
+        pool = [me] if me else []
+    else:
+        emp_ids, _, _ = base._scoped_employee_ids(user)
+        q = Employee.query
+        if emp_ids is not None:
+            ids = set(emp_ids) | ({me.id} if me else set())
+            q = q.filter(Employee.id.in_(sorted(ids) or [-1]))
+        pool = q.all()
+    target = None
+    for emp in pool:
+        if emp is None:
+            continue
+        if ((emp.code or "").strip().lower() in q_low
+                or base._fold(emp.full_name or "") in folded):
+            target = emp
+            break
+    if target is None and role == "employee":
+        target = me
+    if target is None:
+        return ("Mình chưa tìm thấy nhân viên khớp trong phạm vi của bạn. "
+                "Nêu rõ họ tên đầy đủ hoặc mã NV nhé.", None)
+    reqs = (LeaveRequest.query.filter_by(employee_id=target.id)
+            .order_by(LeaveRequest.from_date.desc()).limit(10).all())
+    if not reqs:
+        return f"**{target.full_name} ({target.code})** chưa có đơn nghỉ nào trong hệ thống.", None
+    lines = [f"**Lịch sử nghỉ — {target.full_name} ({target.code})** "
+             f"({len(reqs)} đơn gần nhất):"]
+    for r in reqs:
+        ltype = r.leave_type.name if r.leave_type else "Nghỉ"
+        lines.append(f"- {base._fmt_date(r.from_date)} → {base._fmt_date(r.to_date)} · "
+                     f"{ltype} · {r.days_count} ngày · {r.status}")
+    approved = sum(r.days_count or 0 for r in reqs
+                   if r.status == LeaveRequest.STATUS_APPROVED)
+    lines.append(f"Tổng ngày đã duyệt trong các đơn trên: **{approved} ngày**.")
+    return "\n".join(lines), None
+
+
+
+
+def tool_top_performers(user, question: str = "", **_args) -> tuple[str, dict | None]:
+    """Xếp hạng nhân viên hiệu suất tốt: điểm review -> tiến độ OKR ->
+    kudos/chuyên cần khi kỳ chưa có điểm. Không bao giờ trả card trống."""
+    base = _helpers()
+    role = getattr(user, "role", "employee")
+    me = base._employee_of(user)
+    if role == "employee":
+        if me is None:
+            return base._NO_PROFILE_TEXT, None
+        emp_ids, scope_label = [me.id], "cá nhân bạn"
+    else:
+        emp_ids, _, scope_label = base._scoped_employee_ids(user)
+    emp_q = Employee.query.options(joinedload(Employee.department)).filter(
+        Employee.status != Employee.STATUS_RESIGNED)
+    if emp_ids is not None:
+        ids = set(emp_ids) | ({me.id} if me else set())
+        emp_q = emp_q.filter(Employee.id.in_(sorted(ids) or [-1]))
+    employees = emp_q.all()
+    if not employees:
+        return "Chưa có nhân viên nào trong phạm vi của bạn để xếp hạng.", None
+    ids = [e.id for e in employees]
+    since = date.today() - timedelta(days=60)
+
+    # Điểm review: ưu tiên kỳ gần nhất có điểm, thiếu thì lấy mọi kỳ.
+    revs = (PerformanceReview.query
+            .filter(PerformanceReview.employee_id.in_(ids),
+                    PerformanceReview.score.isnot(None))
+            .order_by(PerformanceReview.cycle_id.desc()).all())
+    review_score: dict[int, float] = {}
+    if revs:
+        latest_cycle = revs[0].cycle_id
+        by_emp: dict[int, list[float]] = {}
+        for r in revs:
+            if r.cycle_id == latest_cycle:
+                by_emp.setdefault(r.employee_id, []).append(float(r.score))
+        review_score = {eid: sum(v) / len(v) for eid, v in by_emp.items()}
+
+    # Tiến độ OKR từ KeyResult (current/target, chặn trần 100%).
+    okr_progress: dict[int, float] = {}
+    objs = (Objective.query.options(joinedload(Objective.key_results))
+            .filter(Objective.employee_id.in_(ids)).all())
+    by_emp_obj: dict[int, list[float]] = {}
+    for o in objs:
+        ratios = []
+        for kr in o.key_results:
+            target = float(kr.target_value or 0)
+            if target > 0:
+                ratios.append(min(1.0, float(kr.current_value or 0) / target))
+        if ratios:
+            by_emp_obj.setdefault(o.employee_id, []).append(
+                sum(ratios) / len(ratios))
+        elif o.status == Objective.STATUS_COMPLETED:
+            by_emp_obj.setdefault(o.employee_id, []).append(1.0)
+    okr_progress = {eid: sum(v) / len(v) * 100 for eid, v in by_emp_obj.items()}
+
+    kudos: dict[int, int] = {}
+    for eid, cnt in (db.session.query(Kudo.to_employee_id, func.count(Kudo.id))
+                     .filter(Kudo.to_employee_id.in_(ids),
+                             Kudo.created_at >= since)
+                     .group_by(Kudo.to_employee_id).all()):
+        kudos[eid] = cnt
+    late: dict[int, int] = {}
+    for eid, cnt in (db.session.query(Attendance.employee_id, func.count(Attendance.id))
+                     .filter(Attendance.employee_id.in_(ids),
+                             Attendance.work_date >= since,
+                             Attendance.status == Attendance.STATUS_LATE)
+                     .group_by(Attendance.employee_id).all()):
+        late[eid] = cnt
+
+    has_reviews = bool(review_score)
+    ranked = []
+    for e in employees:
+        rev = review_score.get(e.id)
+        okr = okr_progress.get(e.id)
+        kd, lt = kudos.get(e.id, 0), late.get(e.id, 0)
+        if has_reviews and rev is not None:
+            composite = rev * 0.7 + (okr or 0) * 0.3
+        else:
+            # Thiếu điểm review: tín hiệu thay thế minh bạch.
+            composite = (okr or 0) * 0.6 + min(kd, 10) * 2 + max(0, 20 - lt * 4)
+        ranked.append((composite, e, rev, okr, kd, lt))
+    ranked.sort(key=lambda x: x[0], reverse=True)
+    top = ranked[:10]
+
+    signal = ("điểm đánh giá kỳ gần nhất (70%) + tiến độ OKR (30%)"
+              if has_reviews else
+              "kỳ hiện tại chưa có điểm đánh giá — xếp theo tiến độ OKR (60%) "
+              "+ kudos 60 ngày + chuyên cần (trừ điểm đi muộn)")
+    lines = [f"**Nhân viên hiệu suất tốt nhất ({scope_label})** — xếp theo {signal}:"]
+    rows = []
+    for rank, (comp, e, rev, okr, kd, lt) in enumerate(top, start=1):
+        dept = e.department.name if e.department else "Chưa phân bổ"
+        detail = []
+        if rev is not None:
+            detail.append(f"điểm {rev:.0f}/100")
+        if okr is not None:
+            detail.append(f"OKR {okr:.0f}%")
+        if kd:
+            detail.append(f"{kd} kudos")
+        detail.append(f"đi muộn {lt} lần/60 ngày")
+        lines.append(f"{rank}. **{e.full_name}** ({dept}) — {comp:.0f} điểm tổng hợp · "
+                     + " · ".join(detail))
+        rows.append([rank, e.full_name, dept, f"{comp:.0f}",
+                     f"{rev:.0f}" if rev is not None else "chưa chấm",
+                     f"{okr:.0f}%" if okr is not None else "chưa có OKR", kd])
+    if top:
+        best = top[0][1]
+        lines.append(f"\n**Nhận định:** {best.full_name} đang dẫn đầu theo tín hiệu trên. "
+                     "Nên ghi nhận/cân nhắc giao việc trọng điểm, đồng thời rà soát "
+                     "nhóm cuối bảng để hỗ trợ kịp thời.")
+    widget = {"kind": "analytics", "title": "Top nhân viên hiệu suất tốt",
+              "subtitle": signal,
+              "table": {"columns": ["#", "Họ tên", "Phòng ban", "Điểm TH",
+                                    "Điểm review", "OKR", "Kudos"],
+                        "rows": rows},
+              "link": {"label": "Mở trang KPI & OKR", "to": "/performance"}}
+    return "\n".join(lines), widget
+
+
+
 EXTRA_RICH_TOOLS = {
     "attrition_risk": tool_attrition_risk,
     "expiring_contracts": tool_expiring_contracts,
@@ -909,4 +1143,7 @@ EXTRA_RICH_TOOLS = {
     "my_schedule": tool_my_schedule,
     "agent_capabilities": tool_agent_capabilities,
     "export_file": tool_export_file,
+    "department_compare": tool_department_compare,
+    "employee_leave_history": tool_employee_leave_history,
+    "top_performers": tool_top_performers,
 }

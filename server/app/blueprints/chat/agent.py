@@ -33,6 +33,10 @@ PLANNER_WHITELIST = {
     "birthdays_milestones",
     "my_schedule",
     "export_file",
+    "department_compare",
+    "employee_leave_history",
+    "department_headcount",
+    "top_performers",
 }
 
 _LLM_PLANNER_SYSTEM_PROMPT = (
@@ -55,6 +59,10 @@ _LLM_PLANNER_SYSTEM_PROMPT = (
     "- rewards_leaderboard: điểm thưởng, kudos, BXH\n"
     "- birthdays_milestones: sinh nhật, nhân sự mới\n"
     "- my_schedule: lịch ca làm việc\n"
+    "- department_compare: so sánh 2 phòng ban (sĩ số, đi muộn, phép)\n"
+    "- employee_leave_history: lịch sử đơn nghỉ của 1 nhân viên theo tên/mã\n"
+    "- department_headcount: sĩ số từng phòng ban\n"
+    "- top_performers: xếp hạng nhân viên hiệu suất tốt/top/xuất sắc\n"
     "- export_file: xuất file báo cáo (kèm dataset: employees|attendance|payroll|leave|contracts|recruitment|attrition|assets|training và fmt: excel|csv|word|pdf|json)\n"
     "Quy tắc:\n"
     "1. Nếu câu hỏi chỉ hỏi quy chế/chính sách thuần (không cần tra DB) hoặc chỉ cần 1 công cụ đơn giản, trả {\"plan\": []}.\n"
@@ -91,6 +99,9 @@ TOOL_LABELS = {
     "department_headcount": "Cơ cấu phòng ban",
     "export_file": "Khởi tạo file xuất báo cáo",
     "agent_capabilities": "Liệt kê năng lực Kora AI",
+    "department_compare": "So sánh hai phòng ban",
+    "employee_leave_history": "Lịch sử nghỉ của nhân viên",
+    "top_performers": "Xếp hạng nhân viên hiệu suất tốt",
 }
 
 
@@ -159,6 +170,15 @@ def _detect_multi_intents(question: str) -> list[tuple[str, dict]]:
     Trả danh sách rỗng nếu chỉ là câu đơn để nhường luồng single-pass siêu nhanh.
     """
     folded = chat_tools._fold(question)
+    # Multi-hop phụ thuộc: tìm phòng đông nhất trước, rồi đào sâu rủi ro/
+    # chuyên cần của chính phòng đó (kết quả bước 1 nuôi bước sau).
+    if ("dong nhat" in folded or "phong nao lon nhat" in folded) and any(
+            k in folded for k in ("rui ro", "nghi viec", "chuyen can", "di muon", "de xuat")):
+        return [("department_headcount", {}), ("attrition_risk", {}),
+                ("attendance_deep_analytics", {})]
+    if "so sanh" in folded and "phong" in folded and any(
+            k in folded for k in ("rui ro", "de xuat", "nhan xet")):
+        return [("department_compare", {}), ("attrition_risk", {})]
     # Chỉ kích hoạt multi-step planner khi câu có dấu hiệu ghép ý rõ ràng
     if not any(sep in folded for sep in (" va ", " roi ", " kem ", " dong thoi ", " cung voi ", ",", "+")):
         return []
@@ -385,6 +405,20 @@ def suggest_followups(role: str, tools_used: list[str], mode: str) -> list[str]:
     return ["Chấm công vào giúp tôi", "Tôi còn bao nhiêu ngày phép?", "Phiếu lương tháng này của tôi"]
 
 
+def _departments_in_text(text: str) -> list[str]:
+    """Tên phòng ban xuất hiện trong kết quả tool (theo thứ tự xuất hiện)."""
+    try:
+        from app.models import Department
+        folded = chat_tools._fold(text or "")
+        hits = []
+        for dept in Department.query.all():
+            if dept.name and chat_tools._fold(dept.name) in folded:
+                hits.append((folded.index(chat_tools._fold(dept.name)), dept.name))
+        return [name for _, name in sorted(hits)][:3]
+    except Exception:
+        return []
+
+
 def try_run_multi_step(user, question: str, model_override: str | None = None,
                        effort: str = "medium", memory_block: str = "",
                        history: list | None = None) -> dict | None:
@@ -423,10 +457,22 @@ def try_run_multi_step(user, question: str, model_override: str | None = None,
     export_cfg: dict | None = None
     tools_used: list[str] = []
 
+    context_notes: list[str] = []
     for idx, (name, kwargs) in enumerate(plan, start=2):
         st = time.perf_counter()
         try:
-            text, widget = _run_single_tool(user, name, kwargs, question)
+            # Multi-hop: kết quả bước trước (phòng ban/names nổi bật) làm
+            # đầu vào cho bước sau thay vì chạy các tool độc lập mù.
+            step_question = question
+            if context_notes:
+                step_question = (f"{question}\n[Ngữ cảnh từ bước trước: "
+                                 f"{'; '.join(context_notes)}]")
+            text, widget = _run_single_tool(user, name, kwargs, step_question)
+            if text:
+                for dept_name in _departments_in_text(text):
+                    note = f"phòng {dept_name}"
+                    if note not in context_notes:
+                        context_notes.append(note)
             ms = max(1, round((time.perf_counter() - st) * 1000))
             if text:
                 sections.append(text.strip())

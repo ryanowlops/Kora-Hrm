@@ -95,6 +95,8 @@ class AgentMemory(TimestampMixin, db.Model):
     content = db.Column(db.Text, nullable=False)
     source = db.Column(db.String(20), nullable=False, default="auto")
     importance = db.Column(db.Integer, nullable=False, default=5)
+    # Khóa chủ đề để fact mới thay fact cũ mâu thuẫn (vd "phong-ban-phu-trach").
+    topic_key = db.Column(db.String(80), nullable=True, index=True)
     last_used_at = db.Column(db.DateTime, nullable=True)
 
     user = db.relationship("User", foreign_keys=[user_id])
