@@ -45,6 +45,7 @@ def test_seed_freshness_fills_demo_and_is_idempotent(app, session):
     assert first["future_leaves"] == 4
     assert first["briefing"] == 1
     assert first["payroll_locked"] == 1
+    assert first["attendance_history"] > 0
 
     assert PerformanceReview.query.filter(
         PerformanceReview.score.isnot(None)).count() >= 5
@@ -61,7 +62,8 @@ def test_seed_freshness_fills_demo_and_is_idempotent(app, session):
 
     second = seed_module.seed_demo_freshness(today=today)
     assert second == {"reviews": 0, "probation": 0, "future_leaves": 0,
-                      "briefing": 0, "payroll_locked": 0}
+                      "briefing": 0, "payroll_locked": 0,
+                      "attendance_history": 0}
     assert Briefing.query.filter_by(period="week").count() == 1
     assert PayrollPeriod.query.filter_by(status="locked").count() == 1
 

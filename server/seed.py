@@ -1316,6 +1316,52 @@ def seed_demo_freshness(today: date | None = None) -> dict:
                 db.session.rollback()
             break
 
+    # --- 6. Lịch sử chấm công 8 tháng hoàn chỉnh (dự báo/backtest có số) --
+    # Chỉ chèn ngày còn thiếu (khóa tự nhiên employee+work_date), mẫu xác
+    # định theo mã nhân viên+tháng để chạy lại không đổi số liệu.
+    import random as _random
+    history_added = 0
+    employees = Employee.query.filter(
+        Employee.status != Employee.STATUS_RESIGNED).all()
+    cursor = today.replace(day=1)
+    month_starts = []
+    for _ in range(8):
+        cursor = (cursor - timedelta(days=1)).replace(day=1)
+        month_starts.append(cursor)
+    for m_start in month_starts:
+        m_end = (m_start.replace(day=28) + timedelta(days=4)).replace(day=1)
+        existing = {(a.employee_id, a.work_date) for a in Attendance.query.filter(
+            Attendance.work_date >= m_start, Attendance.work_date < m_end).all()}
+        # Tháng đã có dữ liệu thật dày thì không chèn mẫu vào nữa.
+        if len(existing) >= max(100, len(employees) * 10):
+            continue
+        for emp in employees:
+            if emp.start_date and emp.start_date >= m_end:
+                continue
+            rng = _random.Random(f"{emp.code}-{m_start.year}-{m_start.month}")
+            day = max(m_start, emp.start_date or m_start)
+            while day < m_end:
+                if day.weekday() < 5 and (emp.id, day) not in existing:
+                    draw = rng.random()
+                    if draw < 0.04:
+                        status, cin, cout = Attendance.STATUS_ABSENT, None, None
+                    elif draw < 0.11:
+                        status = Attendance.STATUS_LATE
+                        cin = datetime.combine(day, time(8, 50))
+                        cout = datetime.combine(day, time(17, 45))
+                    else:
+                        status = Attendance.STATUS_PRESENT
+                        cin = datetime.combine(day, time(8, 5))
+                        cout = datetime.combine(day, time(17, 40))
+                    db.session.add(Attendance(
+                        employee_id=emp.id, work_date=day, status=status,
+                        check_in_at=cin, check_out_at=cout))
+                    history_added += 1
+                day += timedelta(days=1)
+    if history_added:
+        db.session.commit()
+    counts["attendance_history"] = history_added
+
     print(f"Seed demo freshness ({today.isoformat()}): {counts}")
     return counts
 

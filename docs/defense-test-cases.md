@@ -141,8 +141,8 @@ kế hoạch onboarding, đánh dấu đã đọc thông báo).
 |---|---|---|---|
 | E01 | "Sơ đồ tổ chức công ty" | Phòng ban + trưởng phòng + span of control thật | ✅ |
 | E02 | "Khoảng trống kỹ năng" | Chỉ ra kỹ năng phụ thuộc đơn + thiếu hồ sơ | ✅ |
-| E03 | "Ứng viên kế nhiệm nội bộ" (Admin) / Employee hỏi | Xếp hạng sẵn sàng / Employee bị chặn | ✅ |
-| E04 | "Dự báo biến động nhân sự" | Xu hướng 6 tháng + ước tính gắn nhãn, không cam kết | ✅ |
+| E03 | "Ứng viên kế nhiệm nội bộ" (Admin) / Employee hỏi | Rubric 6 tiêu chí có trọng số công khai, điểm từng tiêu chí + độ phủ dữ liệu, phân loại sẵn sàng ngay/6–12 tháng/1–2 năm, kế hoạch phát triển + người kèm cặp, rủi ro vị trí then chốt / Employee bị chặn | ✅ |
+| E04 | "Dự báo biến động nhân sự" | Xu hướng trọng số gần đây (+mùa vụ khi ≥13 tháng), khoảng dự báo 80% dạng khoảng người, backtest rolling-origin MAE/MAPE, tháng dở dang/bất thường bị gắn cờ loại khỏi mô hình, cảnh báo sớm | ✅ |
 | E05 | "Chi phí lương theo phòng" / Employee hỏi | Tổng theo phòng + biến động kỳ / bị chặn, không lộ số | ✅ |
 | E06 | "Sức khoẻ tổ chức" | Điểm /100 từ turnover/vắng/OKR/đơn chờ | ✅ |
 | E07 | "Sự kiện sắp tới" | Hợp nhất lễ/nghỉ/onboarding/hạn tuyển dụng/sinh nhật | ✅ |
@@ -170,8 +170,21 @@ lặp 4 vòng/8 lần gọi/90 giây chống đốt quota (OWASP Excessive Agenc
 
 **Câu xoáy:** *"Dự báo/kế nhiệm có đáng tin không, có dùng để quyết định
 sa thải/thăng chức không?"*
-→ Không. Dự báo là ngoại suy tuyến tính từ xu hướng thật, luôn gắn nhãn
-ước tính; kế nhiệm là gợi ý xếp hạng theo hiệu suất + kỹ năng + thâm niên.
-Cả hai chỉ hỗ trợ quản lý/HR tham khảo, quyết định cuối do con người — đúng
-giới hạn các hãng thương mại tự đặt (Glean không dùng cho quyết định việc
-làm rủi ro cao).
+→ Dự báo không còn là ngoại suy một con số: mô hình xu hướng hồi quy có
+trọng số suy giảm (tháng gần nặng hơn), mùa vụ chỉ bật khi ≥13 tháng lịch
+sử và giảm chấn 50%, kết quả trình bày dạng **khoảng dự báo 80%** (vd nghỉ
+việc quý tới 0–1 người, sĩ số 52–53) kèm **backtest rolling-origin** công
+bố sai số thật ngay trong câu trả lời (trên dữ liệu seed 8 tháng hoàn
+chỉnh: vắng mặt MAE 1,1 điểm %/MAPE 29%, đi muộn MAE 1,6 điểm %/MAPE 21%,
+4 điểm cắt). Tháng hiện tại dở dang hoặc bất thường (vắng ~100% do lỗi dữ
+liệu) bị gắn cờ và loại khỏi mô hình; lịch sử ngắn/ít sự kiện thì độ tin
+cậy tự hạ xuống thấp/trung bình và nói rõ. Kế nhiệm dùng **rubric 6 tiêu
+chí trọng số công khai** (hiệu suất 30% = review 70% + OKR 30%, kỹ năng
+khớp vị trí đích 25%, chuyên cần/kỷ luật 15%, thâm niên 10%, kudos 10%,
+tín hiệu lãnh đạo 10%), mỗi ứng viên có điểm + lý do từng tiêu chí, độ phủ
+dữ liệu, mức sẵn sàng (ngay/6–12 tháng/1–2 năm), điều kiện còn thiếu, kế
+hoạch phát triển và người kèm cặp gợi ý; kèm phân tích vị trí then chốt
+(trưởng phòng chưa có người thay, kỹ năng/chức danh chỉ 1 người nắm). Cả
+hai là **hỗ trợ quyết định bằng bằng chứng** — quyết định bổ nhiệm/giữ
+chân cuối cùng thuộc con người, đúng giới hạn các hãng thương mại tự đặt.
+Benchmark: `pytest tests/test_forecast_succession.py` (10 case).

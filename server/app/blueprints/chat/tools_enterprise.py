@@ -22,21 +22,25 @@ from app.blueprints.chat.tools_modules import (
     _widget,
 )
 from app.extensions import db
+from app.blueprints.chat import analytics
 from app.models import (
     Attendance,
     AuditLog,
     Candidate,
     CvAnalysis,
     Department,
+    DisciplinaryRecord,
     Employee,
     EmployeeSkill,
     Holiday,
     JobPosting,
+    Kudo,
     LeaveRequest,
     Objective,
     OffboardingProcess,
     OnboardingPlan,
     OnboardingTask,
+    OvertimeRequest,
     PayrollItem,
     PayrollPeriod,
     PerformanceReview,
@@ -188,15 +192,43 @@ def tool_skill_gap_analysis(user, department=None, question="", **_args):
 
 
 # ---------------------------------------------------------------------------
-# 3. Kế nhiệm nội bộ
+# 3. Kế nhiệm nội bộ — rubric minh bạch 6 tiêu chí + rủi ro vị trí then chốt
 # ---------------------------------------------------------------------------
+
+# Trọng số công khai trong kết quả (tổng 100).
+SUCCESSION_RUBRIC = {
+    "performance": ("Hiệu suất (review 70% + OKR 30%)", 30),
+    "skills": ("Kỹ năng khớp vị trí đích", 25),
+    "conduct": ("Chuyên cần & kỷ luật", 15),
+    "tenure": ("Thâm niên/kinh nghiệm", 10),
+    "recognition": ("Kudos/ghi nhận", 10),
+    "leadership": ("Tín hiệu lãnh đạo", 10),
+}
+
+
+def _okr_progress(emp_ids):
+    """Tiến độ OKR trung bình (%) theo nhân viên từ key results."""
+    progress: dict[int, list[float]] = {}
+    if not emp_ids:
+        return {}
+    for obj in Objective.query.filter(Objective.employee_id.in_(emp_ids)).all():
+        if not obj.employee_id:
+            continue
+        for kr in obj.key_results or []:
+            target = float(kr.target_value or 0)
+            if target:
+                progress.setdefault(obj.employee_id, []).append(
+                    min(float(kr.current_value or 0) / target, 1.2) * 100)
+    return {eid: sum(v) / len(v) for eid, v in progress.items() if v}
+
 
 def tool_succession_candidates(user, query=None, department=None, question="", **_args):
     if _role(user) == "employee":
         return ("Kế hoạch kế nhiệm là thông tin quản trị — bạn không có quyền xem. "
                 "Hãy liên hệ HR/quản lý trực tiếp nếu cần trao đổi lộ trình.", None)
     ids = _visible_ids(user)
-    emps = _active_employees(ids)
+    all_emps = _active_employees(ids)
+    emps = all_emps
     if department:
         folded = _base()._fold(department)
         emps = [e for e in emps
@@ -204,7 +236,9 @@ def tool_succession_candidates(user, query=None, department=None, question="", *
     if not emps:
         return "Chưa có nhân sự trong phạm vi để đề xuất kế nhiệm.", None
     emp_ids = [e.id for e in emps]
-    # Điểm review manager gần nhất + độ rộng kỹ năng + thâm niên
+    today = _today()
+    since = today - timedelta(days=180)
+
     reviews = (PerformanceReview.query
                .filter(PerformanceReview.employee_id.in_(emp_ids),
                        PerformanceReview.review_type == "manager",
@@ -213,51 +247,264 @@ def tool_succession_candidates(user, query=None, department=None, question="", *
     latest_score: dict[int, float] = {}
     for r in reviews:
         latest_score.setdefault(r.employee_id, float(r.score))
-    skill_rows = (db.session.query(EmployeeSkill.employee_id,
-                                   func.count(EmployeeSkill.id),
-                                   func.avg(EmployeeSkill.level))
-                  .filter(EmployeeSkill.employee_id.in_(emp_ids))
-                  .group_by(EmployeeSkill.employee_id).all())
-    skills = {eid: (cnt, float(avg or 0)) for eid, cnt, avg in skill_rows}
-    today = _today()
+    okr = _okr_progress(emp_ids)
+
+    skill_links = (EmployeeSkill.query.options(joinedload(EmployeeSkill.skill))
+                   .filter(EmployeeSkill.employee_id.in_(emp_ids)).all())
+    skills_of: dict[int, dict[str, int]] = {}
+    for link in skill_links:
+        skills_of.setdefault(link.employee_id, {})[link.skill.name] = link.level
+    # Kỹ năng đích: kỹ năng của trưởng phòng/quản lý trong phạm vi (chuẩn vị trí
+    # kế nhiệm); không có quản lý thì lấy kỹ năng phổ biến cấp cao trong phòng.
+    manager_ids = {e.id for e in emps if e.managed_departments or e.subordinates}
+    target_skills: dict[str, int] = {}
+    for mid in manager_ids:
+        for name, level in skills_of.get(mid, {}).items():
+            target_skills[name] = max(target_skills.get(name, 0), level)
+    if not target_skills:
+        freq: dict[str, list[int]] = {}
+        for owned in skills_of.values():
+            for name, level in owned.items():
+                freq.setdefault(name, []).append(level)
+        target_skills = {name: max(levels) for name, levels in
+                         sorted(freq.items(), key=lambda kv: -len(kv[1]))[:6]}
+
+    att_rows = (db.session.query(Attendance.employee_id, Attendance.status,
+                                 func.count(Attendance.id))
+                .filter(Attendance.employee_id.in_(emp_ids),
+                        Attendance.work_date >= since)
+                .group_by(Attendance.employee_id, Attendance.status).all())
+    att: dict[int, dict[str, int]] = {}
+    for eid, status, cnt in att_rows:
+        att.setdefault(eid, {})[status] = cnt
+    discipline: dict[int, int] = {}
+    sev_weight = {"low": 8, "medium": 18, "high": 35}
+    for rec in (DisciplinaryRecord.query
+                .filter(DisciplinaryRecord.employee_id.in_(emp_ids),
+                        DisciplinaryRecord.status == DisciplinaryRecord.STATUS_ACTIVE)
+                .all()):
+        discipline[rec.employee_id] = (discipline.get(rec.employee_id, 0)
+                                       + sev_weight.get(rec.severity, 10))
+    kudos: dict[int, int] = {}
+    leadership_kudos: dict[int, int] = {}
+    for kudo in (Kudo.query.filter(Kudo.to_employee_id.in_(emp_ids),
+                                   Kudo.created_at >= since).all()):
+        kudos[kudo.to_employee_id] = kudos.get(kudo.to_employee_id, 0) + 1
+        if kudo.badge == Kudo.BADGE_LEADERSHIP:
+            leadership_kudos[kudo.to_employee_id] = \
+                leadership_kudos.get(kudo.to_employee_id, 0) + 1
+
+    def assess(e):
+        criteria: dict[str, tuple[float | None, str]] = {}
+        review = latest_score.get(e.id)
+        okr_pct = okr.get(e.id)
+        if review is not None and okr_pct is not None:
+            perf = review * 0.7 + min(okr_pct, 100) * 0.3
+            perf_note = f"review {review:.0f}/100, OKR {okr_pct:.0f}%"
+        elif review is not None:
+            perf, perf_note = review, f"review {review:.0f}/100, chưa có OKR"
+        elif okr_pct is not None:
+            perf, perf_note = min(okr_pct, 100), f"chưa có review, OKR {okr_pct:.0f}%"
+        else:
+            perf, perf_note = None, "chưa có review/OKR"
+        criteria["performance"] = (perf, perf_note)
+
+        owned = skills_of.get(e.id, {})
+        if target_skills:
+            matched = {n: owned[n] for n in target_skills if n in owned}
+            coverage = len(matched) / len(target_skills)
+            depth = (sum(min(owned[n] / max(target_skills[n], 1), 1)
+                         for n in matched) / len(matched)) if matched else 0
+            skill_score = coverage * 60 + depth * 40
+            missing = [n for n in target_skills if n not in owned]
+            skill_note = (f"khớp {len(matched)}/{len(target_skills)} kỹ năng đích"
+                          + (f", thiếu: {', '.join(missing[:3])}" if missing else ""))
+        elif owned:
+            skill_score = min(len(owned), 8) / 8 * 50 + \
+                (sum(owned.values()) / len(owned)) / 5 * 50
+            skill_note = f"{len(owned)} kỹ năng, TB cấp {sum(owned.values())/len(owned):.1f}/5"
+            missing = []
+        else:
+            skill_score, skill_note, missing = None, "chưa có hồ sơ kỹ năng", []
+        criteria["skills"] = (skill_score, skill_note)
+
+        counts = att.get(e.id, {})
+        total_att = sum(counts.values())
+        if total_att >= 10:
+            bad_rate = (counts.get("absent", 0) + counts.get("late", 0) * 0.5) \
+                / total_att * 100
+            conduct = max(0.0, 100 - bad_rate * 4 - discipline.get(e.id, 0))
+            conduct_note = (f"vắng {counts.get('absent', 0)}, muộn {counts.get('late', 0)}"
+                            f"/{total_att} ngày"
+                            + (", có kỷ luật đang hiệu lực"
+                               if discipline.get(e.id) else ""))
+        elif discipline.get(e.id):
+            conduct = max(0.0, 70 - discipline[e.id])
+            conduct_note = "có kỷ luật đang hiệu lực, ít dữ liệu chấm công"
+        else:
+            conduct, conduct_note = None, "chưa đủ dữ liệu chấm công"
+        criteria["conduct"] = (conduct, conduct_note)
+
+        tenure_y = ((today - e.start_date).days / 365.25) if e.start_date else 0
+        criteria["tenure"] = (min(tenure_y / 4, 1) * 100,
+                              f"thâm niên {tenure_y:.1f} năm")
+        kudo_cnt = kudos.get(e.id, 0)
+        criteria["recognition"] = (min(kudo_cnt, 5) / 5 * 100,
+                                   f"{kudo_cnt} kudos/6 tháng")
+        lead = (40 if e.subordinates else 0) + (30 if e.managed_departments else 0) \
+            + min(leadership_kudos.get(e.id, 0), 3) * 10
+        criteria["leadership"] = (min(lead, 100),
+                                  f"{len(e.subordinates or [])} cấp dưới trực tiếp, "
+                                  f"{leadership_kudos.get(e.id, 0)} kudos lãnh đạo")
+        # Chuẩn hoá theo tiêu chí có dữ liệu; báo độ phủ dữ liệu riêng.
+        weighted = covered_weight = 0.0
+        for key, (_label, weight) in SUCCESSION_RUBRIC.items():
+            value = criteria[key][0]
+            if value is not None:
+                weighted += value * weight
+                covered_weight += weight
+        total = weighted / covered_weight if covered_weight else 0
+        coverage_pct = covered_weight  # tổng trọng số = 100
+        return total, criteria, coverage_pct, missing, tenure_y
+
     scored = []
     for e in emps:
-        score = latest_score.get(e.id)
-        cnt, avg_level = skills.get(e.id, (0, 0.0))
-        tenure_y = ((today - e.start_date).days / 365.25) if e.start_date else 0
-        readiness = ((score or 50) * 0.6 + min(cnt, 8) * 2.5
-                     + avg_level * 4 + min(tenure_y, 5) * 2)
-        scored.append((readiness, e, score, cnt, avg_level, tenure_y))
-    scored.sort(key=lambda t: -t[0])
-    top = scored[:8]
+        total, criteria, coverage_pct, missing, tenure_y = assess(e)
+        scored.append({"emp": e, "total": total, "criteria": criteria,
+                       "coverage": coverage_pct, "missing": missing,
+                       "tenure": tenure_y})
+    scored.sort(key=lambda s: -s["total"])
+
+    def band_of(s):
+        if s["total"] >= 78 and s["coverage"] >= 80:
+            return "Sẵn sàng ngay"
+        if s["total"] >= 65:
+            return "Sẵn sàng trong 6–12 tháng"
+        if s["total"] >= 50:
+            return "Sẵn sàng trong 1–2 năm"
+        return "Cần phát triển dài hạn"
+
     scope = f"phòng {department}" if department else _scope_label(user)
-    lines = [f"**Ứng viên kế nhiệm nội bộ** ({scope}) — xếp theo độ sẵn sàng "
-             "(điểm đánh giá 60% + độ rộng/cấp kỹ năng + thâm niên):"]
+    rubric_txt = " · ".join(f"{label} {weight}%"
+                            for label, weight in SUCCESSION_RUBRIC.values())
+    lines = [f"**Đánh giá kế nhiệm nội bộ** ({scope}) — rubric công khai: {rubric_txt}.",
+             "Điểm chuẩn hoá theo tiêu chí có dữ liệu; độ phủ dữ liệu ghi kèm từng người."]
+    if target_skills:
+        lines.append("Kỹ năng đích (chuẩn từ quản lý hiện tại): "
+                     + ", ".join(f"{n} cấp {lv}" for n, lv in
+                                 list(target_skills.items())[:8]) + ".")
     rows = []
-    for i, (ready, e, score, cnt, avg_level, tenure_y) in enumerate(top, 1):
-        band = "Sẵn sàng ngay" if ready >= 75 else (
-            "1–2 năm nữa" if ready >= 60 else "Cần phát triển thêm")
-        score_txt = f"{score:.0f}/100" if score is not None else "chưa có điểm review"
-        lines.append(
-            f"{i}. **{_emp_label(e)}** — sẵn sàng {ready:.0f} điểm ({band}); "
-            f"đánh giá {score_txt}, {cnt} kỹ năng (TB cấp {avg_level:.1f}/5), "
-            f"thâm niên {tenure_y:.1f} năm.")
+    dept_manager = {}
+    for dept in Department.query.all():
+        if dept.manager:
+            dept_manager[dept.name] = dept.manager
+    for i, s in enumerate(scored[:6], 1):
+        e = s["emp"]
+        band = band_of(s)
+        detail = "; ".join(
+            f"{SUCCESSION_RUBRIC[k][0].split(' (')[0]} "
+            + (f"{v[0]:.0f} ({v[1]})" if v[0] is not None else f"thiếu dữ liệu ({v[1]})")
+            for k, v in s["criteria"].items())
+        lines.append(f"{i}. **{_emp_label(e)}** — **{s['total']:.0f}/100, {band}** "
+                     f"(độ phủ dữ liệu {s['coverage']:.0f}%). {detail}.")
+        # Điều kiện còn thiếu + kế hoạch phát triển từ tiêu chí yếu nhất.
+        weak = sorted(((v[0], k) for k, v in s["criteria"].items()
+                       if v[0] is not None))[:2]
+        actions = []
+        for value, key in weak:
+            if value >= 75:
+                continue
+            if key == "skills" and s["missing"]:
+                actions.append("bổ sung kỹ năng " + ", ".join(s["missing"][:3])
+                               + " (đào tạo/dự án thực tế)")
+            elif key == "performance":
+                actions.append("đặt mục tiêu OKR thử thách + review giữa kỳ")
+            elif key == "leadership":
+                actions.append("giao dẫn dắt nhóm nhỏ/dự án liên phòng")
+            elif key == "conduct":
+                actions.append("cải thiện chuyên cần, theo dõi 1 quý")
+            elif key == "tenure":
+                actions.append("tích luỹ thêm kinh nghiệm qua nhiệm vụ trọng điểm")
+            elif key == "recognition":
+                actions.append("tăng hiện diện qua chia sẻ chuyên môn/mentor đồng nghiệp")
+        mentor = dept_manager.get(e.department.name) if e.department else None
+        if mentor and mentor.id != e.id:
+            actions.append(f"người kèm cặp gợi ý: {mentor.full_name}")
+        if actions:
+            lines.append("   Kế hoạch phát triển: " + "; ".join(actions) + ".")
         rows.append([e.full_name, e.department.name if e.department else "—",
-                     round(ready), band])
-    if not latest_score:
-        lines.append("Lưu ý: chưa có điểm đánh giá hiệu suất trong phạm vi này — "
-                     "xếp hạng đang dựa chủ yếu vào kỹ năng + thâm niên, chỉ để tham khảo.")
-    lines.append("Đây là gợi ý phân tích, không phải quyết định bổ nhiệm — "
-                 "cần HR/quản lý đánh giá thêm về năng lực lãnh đạo và nguyện vọng cá nhân.")
+                     round(s["total"]), band, f"{s['coverage']:.0f}%"])
+
+    # Rủi ro vị trí then chốt: trưởng phòng không có người sẵn sàng thay,
+    # kỹ năng chỉ 1 người nắm, chức danh chỉ 1 người giữ.
+    lines.append("**Rủi ro vị trí then chốt:**")
+    ready_by_dept: dict[str, int] = {}
+    for s in scored:
+        if band_of(s) in ("Sẵn sàng ngay", "Sẵn sàng trong 6–12 tháng"):
+            name = s["emp"].department.name if s["emp"].department else "—"
+            ready_by_dept[name] = ready_by_dept.get(name, 0) + 1
+    risk_lines = []
+    dept_names = {e.department.name for e in emps if e.department}
+    for name in sorted(dept_names):
+        manager = dept_manager.get(name)
+        cover = ready_by_dept.get(name, 0)
+        if manager and cover == 0:
+            risk_lines.append(f"🔴 {name}: trưởng phòng {manager.full_name} chưa có "
+                              "ứng viên sẵn sàng trong 12 tháng (điểm đơn lẻ).")
+        elif manager:
+            risk_lines.append(f"🟢 {name}: {cover} ứng viên sẵn sàng ≤12 tháng "
+                              f"dự phòng cho {manager.full_name}.")
+        else:
+            risk_lines.append(f"🟠 {name}: chưa có trưởng phòng chính thức.")
+    skill_holders: dict[str, list] = {}
+    for eid, owned in skills_of.items():
+        for name in owned:
+            skill_holders.setdefault(name, []).append(eid)
+    emp_by_id = {e.id: e for e in emps}
+    singles = [(name, holders[0]) for name, holders in skill_holders.items()
+               if len(holders) == 1]
+    if singles:
+        risk_lines.append("🔴 Kỹ năng chỉ 1 người nắm: " + "; ".join(
+            f"{name} ({emp_by_id[eid].full_name})"
+            for name, eid in singles[:6] if eid in emp_by_id) + ".")
+    title_holders: dict[str, list] = {}
+    for e in emps:
+        if e.position:
+            title_holders.setdefault(e.position.title, []).append(e)
+    solo_titles = [(t, hs[0]) for t, hs in title_holders.items() if len(hs) == 1]
+    if solo_titles:
+        risk_lines.append("🟠 Chức danh chỉ 1 người giữ: " + "; ".join(
+            f"{t} ({e.full_name})" for t, e in solo_titles[:6]) + ".")
+    lines.extend(f"- {r}" for r in risk_lines)
+    lines.append("Hỗ trợ quyết định bằng bằng chứng từng tiêu chí — quyết định bổ nhiệm "
+                 "cuối cùng thuộc về con người (HR/quản lý xét thêm năng lực lãnh đạo "
+                 "thực tế và nguyện vọng cá nhân).")
     widget = _widget("Kế nhiệm nội bộ", scope,
-                     [{"label": "Ứng viên", "value": len(top)}],
-                     ["Nhân viên", "Phòng ban", "Sẵn sàng", "Mức"], rows)
+                     [{"label": "Ứng viên", "value": min(len(scored), 6)},
+                      {"label": "Sẵn sàng ngay",
+                       "value": sum(1 for s in scored if band_of(s) == "Sẵn sàng ngay")}],
+                     ["Nhân viên", "Phòng ban", "Điểm", "Mức sẵn sàng", "Độ phủ DL"],
+                     rows)
     return "\n".join(lines), widget
 
 
 # ---------------------------------------------------------------------------
-# 4. Dự báo biến động nhân sự
+# 4. Dự báo biến động nhân sự — xu hướng trọng số + mùa vụ + khoảng tin cậy
+#    + backtest rolling-origin + gắn cờ tháng chưa hoàn chỉnh
 # ---------------------------------------------------------------------------
+
+def _month_starts(today, count):
+    starts = []
+    cursor = today.replace(day=1)
+    for _ in range(count):
+        starts.append(cursor)
+        cursor = (cursor - timedelta(days=1)).replace(day=1)
+    return list(reversed(starts))
+
+
+def _next_month(m):
+    return (m.replace(day=28) + timedelta(days=4)).replace(day=1)
+
 
 def tool_workforce_forecast(user, question="", **_args):
     if _role(user) == "employee":
@@ -269,68 +516,193 @@ def tool_workforce_forecast(user, question="", **_args):
         return "Chưa có nhân sự trong phạm vi để dự báo.", None
     emp_ids = [e.id for e in emps]
     today = _today()
-    # Xu hướng 6 tháng: vắng mặt (absent+on_leave) và đi muộn theo tháng
-    months = []
-    cursor = today.replace(day=1)
-    for _ in range(6):
-        months.append(cursor)
-        cursor = (cursor - timedelta(days=1)).replace(day=1)
-    months.reverse()
-    series = []
-    for m in months:
-        nxt = (m.replace(day=28) + timedelta(days=4)).replace(day=1)
-        rows = (db.session.query(Attendance.status, func.count(Attendance.id))
-                .filter(Attendance.employee_id.in_(emp_ids),
-                        Attendance.work_date >= m, Attendance.work_date < nxt)
-                .group_by(Attendance.status).all())
-        counts = dict(rows)
-        total = sum(counts.values()) or 1
-        absent_rate = (counts.get("absent", 0) + counts.get("on_leave", 0)) / total * 100
-        late_rate = counts.get("late", 0) / total * 100
-        series.append((m, absent_rate, late_rate, sum(counts.values())))
-    with_data = [s for s in series if s[3] > 0]
-    # Nghỉ việc 6 tháng qua (offboarding last_working_day) + tuyển mới
-    since = today - timedelta(days=180)
-    leavers = (OffboardingProcess.query
-               .filter(OffboardingProcess.employee_id.in_(emp_ids),
-                       OffboardingProcess.last_working_day >= since,
-                       OffboardingProcess.last_working_day <= today).count())
-    joiners = sum(1 for e in emps if e.start_date and e.start_date >= since)
     headcount = len(emps)
-    turnover_6m = leavers / headcount * 100 if headcount else 0
+
+    # 12 tháng gần nhất + tháng hiện tại (dở dang, gắn cờ, loại khỏi mô hình).
+    starts = _month_starts(today, 13)
+    series = []
+    for m in starts:
+        nxt = _next_month(m)
+        counts = dict(db.session.query(Attendance.status, func.count(Attendance.id))
+                      .filter(Attendance.employee_id.in_(emp_ids),
+                              Attendance.work_date >= m,
+                              Attendance.work_date < nxt)
+                      .group_by(Attendance.status).all())
+        total = sum(counts.values())
+        joiners = sum(1 for e in emps if e.start_date and m <= e.start_date < nxt)
+        leavers = (OffboardingProcess.query
+                   .filter(OffboardingProcess.employee_id.in_(emp_ids),
+                           OffboardingProcess.last_working_day >= m,
+                           OffboardingProcess.last_working_day < nxt).count())
+        leave_days = float(db.session.query(func.coalesce(
+            func.sum(LeaveRequest.days_count), 0))
+            .filter(LeaveRequest.employee_id.in_(emp_ids),
+                    LeaveRequest.status.in_(("approved", "manager_approved")),
+                    LeaveRequest.from_date >= m,
+                    LeaveRequest.from_date < nxt).scalar() or 0)
+        ot_hours = float(db.session.query(func.coalesce(
+            func.sum(OvertimeRequest.hours), 0))
+            .filter(OvertimeRequest.employee_id.in_(emp_ids),
+                    OvertimeRequest.work_date >= m,
+                    OvertimeRequest.work_date < nxt).scalar() or 0)
+        absent_rate = ((counts.get("absent", 0) + counts.get("on_leave", 0))
+                       / total * 100) if total else None
+        late_rate = (counts.get("late", 0) / total * 100) if total else None
+        series.append({
+            "month": m, "records": total, "counts": counts,
+            "absent_rate": absent_rate, "late_rate": late_rate,
+            "joiners": joiners, "leavers": leavers,
+            "leave_days": leave_days, "ot_hours": ot_hours,
+            "partial": m == today.replace(day=1),
+        })
+    # Gắn cờ tháng không dùng được cho mô hình: dở dang, thiếu bản ghi,
+    # hoặc bất thường dữ liệu (vắng ~100%, không ai có mặt — lỗi seed/chấm công).
+    for s in series:
+        flags = []
+        if s["partial"]:
+            flags.append("tháng hiện tại chưa kết thúc")
+        if s["records"] == 0:
+            flags.append("không có bản ghi chấm công")
+        elif s["records"] < max(20, headcount * 3):
+            flags.append(f"ít bản ghi ({s['records']})")
+        present = s["counts"].get("present", 0) + s["counts"].get("late", 0)
+        if s["records"] and present == 0 and (s["absent_rate"] or 0) >= 90:
+            flags.append("bất thường: vắng ~100%, không ai có mặt — nghi lỗi dữ liệu")
+        s["flags"] = flags
+        s["usable"] = not flags
+    usable = [s for s in series if s["usable"]]
+    flagged = [s for s in series if s["flags"] and (s["records"] or s["partial"])]
+
     lines = [f"**Dự báo biến động nhân sự** ({_scope_label(user)}, {headcount} nhân sự) "
-             "— ước tính từ xu hướng dữ liệu thật, không phải cam kết:"]
-    if with_data:
-        trend_txt = "; ".join(
-            f"{m.month:02d}/{m.year}: vắng {a:.1f}%, muộn {l:.1f}%"
-            for m, a, l, _ in with_data)
-        lines.append(f"- Chuyên cần 6 tháng: {trend_txt}.")
-        if len(with_data) >= 2:
-            delta = with_data[-1][1] - with_data[0][1]
-            direction = ("đang tăng — cần chú ý tải việc/sức khoẻ đội ngũ"
-                         if delta > 1 else
-                         "đang giảm — xu hướng tích cực" if delta < -1
-                         else "ổn định")
-            lines.append(f"- Tỷ lệ vắng mặt {direction} ({delta:+.1f} điểm % so với "
-                         f"{len(with_data)} tháng trước).")
+             "— ước tính bằng mô hình xu hướng trọng số gần đây"
+             + (" + mùa vụ" if len(usable) >= 13 else "")
+             + ", khoảng dự báo 80%, kiểm chứng bằng backtest:"]
+    if flagged:
+        lines.append("- ⚠️ Tháng bị loại khỏi mô hình: " + "; ".join(
+            f"{s['month'].month:02d}/{s['month'].year} ({', '.join(s['flags'])})"
+            for s in flagged[-3:]) + ".")
+
+    def series_of(key):
+        return [float(s[key]) for s in usable], [s["month"].month for s in usable]
+
+    # --- Nghỉ việc quý tới + sĩ số (khoảng, không số giả chính xác) ---
+    leaver_vals, leaver_months = series_of("leavers")
+    joiner_vals, _ = series_of("joiners")
+    if usable:
+        fc = analytics.forecast(leaver_vals, leaver_months, horizon=3)
+        q_mean = sum(p[0] for p in fc["points"])
+        q_low = sum(p[1] for p in fc["points"])
+        q_high = sum(p[2] for p in fc["points"])
+        # Bất định đếm người (Poisson) cộng thêm vào khoảng mô hình.
+        import math as _math
+        poisson = 1.2816 * _math.sqrt(max(q_mean, 0.25))
+        q_low = max(0.0, q_low - poisson * 0.5)
+        q_high = q_high + poisson * 0.5
+        # Chưa từng có người nghỉ không có nghĩa quý tới chắc chắn 0:
+        # cận trên tối thiểu theo quy tắc sự kiện hiếm (Poisson).
+        total_leavers = sum(leaver_vals)
+        if total_leavers < 3:
+            rare_upper = -_math.log(0.2) / max(len(leaver_vals), 1) * 3
+            q_high = max(q_high, _math.ceil(rare_upper))
+        bt = analytics.backtest(leaver_vals, leaver_months)
+        conf, conf_note = analytics.confidence_label(len(usable), bt["mape"])
+        if sum(leaver_vals) < 3 and conf == "khá":
+            conf = "trung bình"
+            conf_note += ", nhưng rất ít sự kiện nghỉ việc trong lịch sử"
+        lines.append(
+            f"- Nghỉ việc quý tới: dự báo **{q_low:.0f}–{q_high:.0f} người** "
+            f"(kỳ vọng ~{q_mean:.1f}) nếu xu hướng giữ nguyên và chưa tính tuyển mới; "
+            f"sĩ số dự kiến **{headcount - q_high:.0f}–{headcount - q_low:.0f} người**.")
+        joiner_fc = analytics.forecast(joiner_vals, leaver_months, horizon=3)
+        j_mean = sum(p[0] for p in joiner_fc["points"])
+        if j_mean >= 0.5:
+            lines.append(f"- Nếu nhịp tuyển như xu hướng gần đây (~{j_mean:.0f} người/quý), "
+                         f"sĩ số ròng khoảng {headcount - q_high + j_mean:.0f}–"
+                         f"{headcount - q_low + j_mean:.0f} người.")
+        if bt["n"]:
+            mape_txt = f", MAPE {bt['mape']:.0f}%" if bt["mape"] is not None else \
+                " (MAPE không tính được vì nhiều tháng 0 người nghỉ)"
+            lines.append(f"- Backtest nghỉ việc (rolling-origin {bt['n']} điểm cắt): "
+                         f"MAE {bt['mae']:.2f} người/tháng{mape_txt}. "
+                         f"Độ tin cậy: **{conf}** ({conf_note}).")
+        else:
+            lines.append(f"- Chưa backtest được (lịch sử ngắn). Độ tin cậy: **{conf}** "
+                         f"({conf_note}) — chỉ dùng định hướng, không chốt kế hoạch cứng.")
     else:
-        lines.append("- Chưa có dữ liệu chấm công 6 tháng gần nhất để tính xu hướng chuyên cần.")
-    lines.append(f"- 6 tháng qua: {joiners} người mới vào, {leavers} người nghỉ việc "
-                 f"(turnover {turnover_6m:.1f}%/6 tháng).")
-    projected_leavers = round(leavers / 2) if leavers else 0
-    lines.append(f"- Ước tính quý tới (ngoại suy tuyến tính): khoảng "
-                 f"{projected_leavers} người nghỉ việc nếu xu hướng giữ nguyên; "
-                 f"sĩ số dự kiến ~{headcount - projected_leavers} người chưa tính tuyển mới.")
-    if turnover_6m >= 10:
-        lines.append("- ⚠️ Turnover cao: ưu tiên phỏng vấn giữ chân nhóm hiệu suất tốt "
-                     "và rà soát nguyên nhân nghỉ (lương, quản lý, tải việc).")
-    rows = [[f"{m.month:02d}/{m.year}", f"{a:.1f}%", f"{l:.1f}%"]
-            for m, a, l, _ in with_data]
+        lines.append("- Chưa có tháng dữ liệu hoàn chỉnh nào để chạy mô hình — "
+                     "độ tin cậy thấp, cần tích luỹ thêm chấm công/biến động.")
+
+    # --- Chuyên cần tháng tới + backtest ---
+    for key, label in (("absent_rate", "Vắng mặt"), ("late_rate", "Đi muộn")):
+        vals, months = series_of(key)
+        vals = [v for v in vals if v is not None]
+        if len(vals) >= 3:
+            fc = analytics.forecast(vals, months[:len(vals)], horizon=1,
+                                    floor=0, ceil=100)
+            mean, low, high = fc["points"][0]
+            bt = analytics.backtest(vals, months[:len(vals)])
+            bt_txt = (f" Backtest MAE {bt['mae']:.1f} điểm %"
+                      + (f", MAPE {bt['mape']:.0f}%" if bt["mape"] is not None else "")
+                      + f" ({bt['n']} điểm cắt)." if bt["n"] else "")
+            lines.append(f"- {label} tháng tới: dự báo **{low:.1f}–{high:.1f}%** "
+                         f"(kỳ vọng {mean:.1f}%, xu hướng {fc['slope']:+.2f} điểm %/tháng)."
+                         + bt_txt)
+
+    # --- Cảnh báo sớm ---
+    alerts = []
+    if len(usable) >= 4:
+        latest, prior = usable[-1], usable[-4:-1]
+        for key, label, threshold in (("absent_rate", "vắng mặt", 3.0),
+                                      ("late_rate", "đi muộn", 3.0)):
+            prior_avg = sum(s[key] or 0 for s in prior) / len(prior)
+            delta = (latest[key] or 0) - prior_avg
+            if delta >= threshold:
+                alerts.append(f"🟠 {label} tháng {latest['month'].month:02d}/"
+                              f"{latest['month'].year} tăng {delta:+.1f} điểm % so với "
+                              f"TB 3 tháng trước ({prior_avg:.1f}% → {latest[key]:.1f}%)")
+        if latest["leavers"] >= 3:
+            alerts.append(f"🔴 {latest['leavers']} người nghỉ việc trong tháng "
+                          f"{latest['month'].month:02d}/{latest['month'].year}")
+        ot_prior = sum(s["ot_hours"] for s in prior) / len(prior)
+        if ot_prior and latest["ot_hours"] > ot_prior * 1.5 and latest["ot_hours"] >= 20:
+            alerts.append(f"🟠 Tăng ca {latest['ot_hours']:.0f} giờ, gấp "
+                          f"{latest['ot_hours'] / ot_prior:.1f} lần TB 3 tháng trước "
+                          "— rủi ro quá tải/kiệt sức")
+    # Turnover theo phòng 6 tháng
+    since = today - timedelta(days=180)
+    dept_sizes: dict[str, int] = {}
+    for e in emps:
+        name = e.department.name if e.department else "Chưa xếp phòng"
+        dept_sizes[name] = dept_sizes.get(name, 0) + 1
+    dept_leavers: dict[str, int] = {}
+    emp_dept = {e.id: (e.department.name if e.department else "Chưa xếp phòng")
+                for e in emps}
+    for proc in (OffboardingProcess.query
+                 .filter(OffboardingProcess.employee_id.in_(emp_ids),
+                         OffboardingProcess.last_working_day >= since,
+                         OffboardingProcess.last_working_day <= today).all()):
+        name = emp_dept.get(proc.employee_id, "—")
+        dept_leavers[name] = dept_leavers.get(name, 0) + 1
+    for name, cnt in dept_leavers.items():
+        size = dept_sizes.get(name, 0)
+        if size >= 5 and cnt / size >= 0.15:
+            alerts.append(f"🔴 Turnover phòng {name}: {cnt}/{size} người nghỉ/6 tháng "
+                          f"({cnt / size * 100:.0f}%)")
+    lines.append("- Cảnh báo sớm: " + ("; ".join(alerts) if alerts
+                                       else "chưa chỉ số nào vượt ngưỡng bất thường") + ".")
+    lines.append("Giả định: xu hướng gần đây giữ nguyên, không biến động tổ chức lớn; "
+                 "khoảng dự báo là khoảng 80% — quyết định tuyển dụng/giữ chân vẫn do "
+                 "con người chốt với bối cảnh ngoài dữ liệu.")
+    rows = [[f"{s['month'].month:02d}/{s['month'].year}",
+             f"{s['absent_rate']:.1f}%" if s["absent_rate"] is not None else "—",
+             f"{s['late_rate']:.1f}%" if s["late_rate"] is not None else "—",
+             s["joiners"], s["leavers"],
+             "Loại: " + ", ".join(s["flags"]) if s["flags"] else "Dùng cho mô hình"]
+            for s in series if s["records"] or s["joiners"] or s["leavers"]]
     widget = _widget("Dự báo biến động", _scope_label(user),
                      [{"label": "Sĩ số", "value": headcount},
-                      {"label": "Turnover 6 tháng", "value": f"{turnover_6m:.1f}%"},
-                      {"label": "Dự kiến nghỉ quý tới", "value": projected_leavers}],
-                     ["Tháng", "Vắng mặt", "Đi muộn"], rows)
+                      {"label": "Tháng hoàn chỉnh", "value": len(usable)}],
+                     ["Tháng", "Vắng", "Muộn", "Vào", "Ra", "Trạng thái dữ liệu"], rows)
     return "\n".join(lines), widget
 
 
