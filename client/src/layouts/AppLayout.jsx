@@ -53,7 +53,11 @@ import { useAuth } from '../app/AuthContext.jsx';
 import { useTheme } from '../app/ThemeContext.jsx';
 import { prefetchRoute } from '../app/pages.js';
 import { notificationsApi } from '../api/index.js';
-import { fetchOverview } from '../features/dashboard/services';
+import {
+  fetchOverview,
+  overviewRetryDelay,
+  shouldRetryOverview,
+} from '../features/dashboard/services';
 import { getAnnouncements } from '../features/announcements/services';
 import PageTransition from '../components/motion/PageTransition.jsx';
 import { ConfirmDialog } from '../components/ui';
@@ -302,6 +306,8 @@ export default function AppLayout() {
     queryClient.prefetchQuery({
       queryKey: ['stats', 'overview'],
       queryFn: fetchOverview,
+      retry: shouldRetryOverview,
+      retryDelay: overviewRetryDelay,
       staleTime: 60_000,
     });
     queryClient.prefetchQuery({

@@ -43,7 +43,12 @@ import { getMyBalances } from '../../leave/services';
 import { getMyPayslip } from '../../payroll/services';
 import { getMyPoints, getMyBadges } from '../../rewards/services';
 import { getToday } from '../../attendance/services';
-import { fetchOverview, fetchTodayStats } from '../services';
+import {
+  fetchOverview,
+  fetchTodayStats,
+  overviewRetryDelay,
+  shouldRetryOverview,
+} from '../services';
 
 const AttendanceChart = lazy(() =>
   import('../components/DashboardCharts.jsx').then((m) => ({ default: m.AttendanceChart })),
@@ -865,11 +870,12 @@ export default function DashboardPage() {
   const role = user?.role || '';
   const isEmployee = role === 'employee';
 
-  const { data, isLoading, isError, error, refetch } = useQuery({
+  const { data, isLoading, isError, error, refetch, failureCount } = useQuery({
     queryKey: ['stats', 'overview'],
     queryFn: fetchOverview,
     enabled: !isEmployee,
-    retry: 1,
+    retry: shouldRetryOverview,
+    retryDelay: overviewRetryDelay,
     staleTime: 60_000,
   });
 
@@ -958,13 +964,26 @@ export default function DashboardPage() {
       </header>
 
       {isLoading ? (
-        <DashboardSkeleton />
+        <>
+          {failureCount > 0 && (
+            <Alert tone="info" className="mb-4">
+              <span className="font-semibold">Máy chủ đang thức dậy… </span>
+              Bản demo dùng máy chủ miễn phí nên lần mở đầu có thể chờ tới
+              khoảng một phút. Đang tự thử lại, bạn không cần làm gì thêm.
+            </Alert>
+          )}
+          <DashboardSkeleton />
+        </>
       ) : isError ? (
         <Card>
           <CardBody className="py-5">
             <Alert tone="error">
               <span className="font-semibold">Không tải được số liệu tổng quan. </span>
-              {error?.response?.data?.error?.message || 'Vui lòng thử lại.'}
+              {error?.response?.status === 429
+                ? 'Hệ thống đang bận, vui lòng đợi ít phút rồi thử lại.'
+                : !error?.response
+                  ? 'Chưa kết nối được tới máy chủ (có thể đang thức dậy). Vui lòng thử lại.'
+                  : error?.response?.data?.error?.message || 'Vui lòng thử lại.'}
             </Alert>
             <Button variant="secondary" size="sm" className="mt-3" onClick={() => refetch()}>
               Thử lại

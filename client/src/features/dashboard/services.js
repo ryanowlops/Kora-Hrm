@@ -132,10 +132,32 @@ function normalizeOverview(payload) {
 /**
  * Lấy số liệu tổng quan cho Dashboard (đã chuẩn hoá).
  * Ném lỗi (Axios error) ra ngoài để TanStack Query xử lý trạng thái error.
+ * Timeout 75s riêng cho GET này: backend free (Render) ngủ sau ~15 phút,
+ * lần gọi đầu chờ thức dậy có thể ~60s — timeout mặc định 30s sẽ báo lỗi
+ * oan dù máy chủ sắp trả lời.
  */
 export async function fetchOverview() {
-  const payload = await api.get('/stats/overview');
+  const payload = await api.get('/stats/overview', { timeout: 75_000 });
   return normalizeOverview(payload);
+}
+
+/**
+ * Chính sách retry cho query tổng quan: lỗi mạng / 429 / 5xx (máy chủ đang
+ * thức dậy, quá tải tạm thời) thử lại tối đa 3 lần với backoff tăng dần;
+ * lỗi 4xx khác (401/403/404...) không retry vì thử lại cũng vậy.
+ */
+export function shouldRetryOverview(failureCount, error) {
+  if (failureCount >= 3) return false;
+  const status = error?.response?.status;
+  return status === undefined || status === 429 || status >= 500;
+}
+
+export function overviewRetryDelay(attemptIndex, error) {
+  const retryAfter = Number(error?.response?.headers?.['retry-after']);
+  if (Number.isFinite(retryAfter) && retryAfter > 0) {
+    return Math.min(retryAfter * 1000, 30_000);
+  }
+  return [2_000, 5_000, 10_000][attemptIndex] ?? 10_000;
 }
 
 // ---------- Thống kê hôm nay (realtime) ----------

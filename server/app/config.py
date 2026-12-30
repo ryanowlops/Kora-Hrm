@@ -104,7 +104,10 @@ class Config:
     CORS_ORIGINS = _cors_origins()
 
     # --- Rate limit (Flask-Limiter) ---
-    RATELIMIT_DEFAULT = os.environ.get("RATELIMIT_DEFAULT", "600 per hour")
+    # Trần mặc định tính theo user (đã đăng nhập) / IP (chưa đăng nhập) —
+    # 3000/giờ đủ cho dashboard tải song song + polling dùng thật; login và
+    # endpoint công khai vẫn có limit riêng chặt hơn ở từng route.
+    RATELIMIT_DEFAULT = os.environ.get("RATELIMIT_DEFAULT", "3000 per hour")
     RATELIMIT_STORAGE_URI = os.environ.get("RATELIMIT_STORAGE_URI", "memory://")
 
     # --- AI (A6.3: không khóa nhà cung cấp, cấu hình hoàn toàn qua env) ---

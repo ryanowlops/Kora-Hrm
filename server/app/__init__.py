@@ -166,7 +166,7 @@ def create_app(config=None) -> Flask:
     # Sau proxy của nền tảng deploy (Render/Cloudflare): tin X-Forwarded-*
     # của đúng 1 hop proxy để request.remote_addr là IP THẬT của client.
     # Thiếu bước này, rate limit (khóa theo remote_addr) dồn toàn bộ người
-    # dùng vào vài IP proxy dùng chung một hạn mức 600/giờ — và chính
+    # dùng vào vài IP proxy dùng chung một hạn mức — và chính
     # health check của Render cũng bị trả 429 oan (báo động giả 22/10).
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
@@ -238,6 +238,7 @@ def create_app(config=None) -> Flask:
                     ", ".join(registered) if registered else "(chưa có module)")
 
     @app.get("/")
+    @limiter.exempt
     def index():
         # Render tự cấp RENDER_GIT_COMMIT — hiển thị để kiểm tra nhanh từ
         # bên ngoài xem bản deploy đang chạy là commit nào (rỗng khi local).
