@@ -1011,7 +1011,8 @@ def tool_employee_leave_history(user, question: str = "", **_args) -> tuple[str,
 
 
 
-def tool_top_performers(user, question: str = "", **_args) -> tuple[str, dict | None]:
+def tool_top_performers(user, question: str = "", limit: int = 10,
+                        department: str | None = None, **_args) -> tuple[str, dict | None]:
     """Xếp hạng nhân viên hiệu suất tốt: điểm review -> tiến độ OKR ->
     kudos/chuyên cần khi kỳ chưa có điểm. Không bao giờ trả card trống."""
     base = _helpers()
@@ -1029,6 +1030,10 @@ def tool_top_performers(user, question: str = "", **_args) -> tuple[str, dict | 
         ids = set(emp_ids) | ({me.id} if me else set())
         emp_q = emp_q.filter(Employee.id.in_(sorted(ids) or [-1]))
     employees = emp_q.all()
+    if department:
+        dept_folded = department.strip().lower()
+        employees = [e for e in employees
+                     if e.department and dept_folded in e.department.name.lower()]
     if not employees:
         return "Chưa có nhân viên nào trong phạm vi của bạn để xếp hạng.", None
     ids = [e.id for e in employees]
@@ -1093,7 +1098,7 @@ def tool_top_performers(user, question: str = "", **_args) -> tuple[str, dict | 
             composite = (okr or 0) * 0.6 + min(kd, 10) * 2 + max(0, 20 - lt * 4)
         ranked.append((composite, e, rev, okr, kd, lt))
     ranked.sort(key=lambda x: x[0], reverse=True)
-    top = ranked[:10]
+    top = ranked[:max(1, min(int(limit or 10), 50))]
 
     signal = ("điểm đánh giá kỳ gần nhất (70%) + tiến độ OKR (30%)"
               if has_reviews else

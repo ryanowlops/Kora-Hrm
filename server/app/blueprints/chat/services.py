@@ -84,7 +84,9 @@ SYSTEM_PROMPT = (
     "thông để tư vấn, nhưng nói rõ phần đó là kiến thức chung (vd mở đầu 'Theo thông lệ chung…'), "
     "tuyệt đối không trình bày kiến thức chung như quy định của công ty và không bịa số liệu nội bộ. "
     "Nếu câu hỏi chỉ hỏi quy định nội bộ mà tài liệu không có, nói rõ chưa thấy trong tài liệu rồi "
-    "mới gợi ý hướng chung + khuyên xác nhận với HR. Văn bản thuần, không JSON."
+    "mới gợi ý hướng chung + khuyên xác nhận với HR. Diễn đạt lại bằng tiếng Việt có dấu đầy đủ "
+    "kể cả khi tài liệu gốc không dấu; tuyệt đối không sao chép nguyên khối văn bản tài liệu. "
+    "Văn bản thuần, không JSON."
 )
 
 CONVERSATIONAL_SYSTEM_PROMPT = (
@@ -860,25 +862,36 @@ def _ask_conversational(
     return (text or None), (getattr(provider, "last_used_model", None) or effective_model)
 
 
-def _extractive_answer(contexts: list[dict]) -> str:
-    """Câu trả lời dự phòng KHÔNG qua AI: trích nguyên văn đoạn liên quan nhất.
+def _clean_excerpt(text: str) -> str:
+    """Trình bày trích đoạn sạch: giữ xuống dòng, tách chương/điều/mục
+    thành dòng riêng thay vì đổ một khối chữ liền."""
+    cleaned = re.sub(r"[ \t]+", " ", (text or "").replace("\r\n", "\n")).strip()
+    cleaned = re.sub(
+        r"(?<!^)(?<!\n)\s+((?:Chương|CHƯƠNG|Chuong|CHUONG|Điều|ĐIỀU|Dieu|DIEU|"
+        r"Mục|MỤC|Muc|MUC)\s+(?:[IVXLCDM]+|\d+)\b)",
+        r"\n\n\1", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    if len(cleaned) > 900:
+        cleaned = cleaned[:900].rstrip() + "…"
+    return cleaned
 
-    Chỉ trình bày lại nội dung có sẵn trong tài liệu kèm nguồn — không
-    diễn giải thêm nên không có nguy cơ bịa chính sách.
-    """
+
+def _extractive_answer(contexts: list[dict]) -> str:
+    """Câu trả lời dự phòng cuối khi LLM không khả dụng: trích đoạn sạch
+    kèm nguồn rõ ràng — không diễn giải nên không bịa chính sách."""
     lines = [
-        "Dựa trên tài liệu quy chế nội bộ, thông tin liên quan nhất tới câu hỏi của bạn:",
+        "Mình chưa diễn giải được bằng AI lúc này, dưới đây là trích đoạn "
+        "liên quan nhất từ tài liệu nội bộ:",
     ]
     for ctx in contexts[:2]:
-        excerpt = re.sub(r"\s+", " ", ctx["text"]).strip()
-        if len(excerpt) > 600:
-            excerpt = excerpt[:600].rstrip() + "…"
         page = f", trang {ctx['page_no']}" if ctx.get("page_no") else ""
-        lines.append(f"\n— {excerpt} [{ctx['document_title']}{page}]")
+        lines.append(
+            f"\n**Trích từ tài liệu {ctx['document_title']}**{page}:\n\n"
+            + "\n".join(f"> {line}" if line.strip() else ">"
+                          for line in _clean_excerpt(ctx["text"]).split("\n")))
     lines.append(
-        "\n(Đây là trích đoạn nguyên văn từ tài liệu — hệ thống AI đang "
-        "không khả dụng nên chưa diễn giải được. Cần rõ thêm vui lòng liên hệ HR.)"
-    )
+        "\n(Trích nguyên văn từ tài liệu trên — cần diễn giải rõ thêm "
+        "vui lòng hỏi lại sau hoặc liên hệ HR.)")
     return "\n".join(lines)
 
 
@@ -938,6 +951,106 @@ def _iso_utc(dt) -> str | None:
 def execute_action(user, action_type: str, payload: dict) -> dict:
     """Thực thi hành động chatbot đã xác nhận (v5 mục A) — xem actions.py."""
     return chat_actions.execute_action(user, action_type, payload)
+
+
+# ---------------------------------------------------------------------------
+# Câu nối tiếp rút gọn ("lấy 3 nhân viên thôi", "chỉ top 3", "rút gọn lại",
+# "chỉ phòng Kỹ thuật thôi") — kế thừa ý định + dữ liệu lượt trước, tuyệt
+# đối không rơi sang RAG quy chế (bug live 30/12/2026 19:36).
+# ---------------------------------------------------------------------------
+
+_REFINE_LIMIT_RE = re.compile(
+    r"\b(?:lay|chi lay|chi|top|gioi han|hien thi|liet ke|con)\s+"
+    r"(?:top\s+)?(\d{1,2})\b")
+_REFINE_SHORTEN = ("rut gon", "ngan gon", "tom tat lai", "gon lai",
+                   "ngan lai", "tom lai")
+_REFINE_DEPT_RE = re.compile(r"\bchi phong\s+(.+?)\s+thoi\b")
+
+
+def _parse_refine(question: str) -> dict | None:
+    folded = _fold_accents(question or "").strip(" .!?")
+    if not folded or len(folded.split()) > 10:
+        return None
+    limit_match = _REFINE_LIMIT_RE.search(folded)
+    dept_match = _REFINE_DEPT_RE.search(folded)
+    shorten = any(k in folded for k in _REFINE_SHORTEN)
+    if not (limit_match or dept_match or shorten):
+        return None
+    # Câu có ý định riêng rõ ràng (hỏi chính sách/số liệu mới) không phải
+    # câu rút gọn, trừ khi chỉ là "chỉ phòng X thôi".
+    if not dept_match and chat_tools.detect_intent(question):
+        return None
+    return {
+        "limit": int(limit_match.group(1)) if limit_match else None,
+        "department_folded": dept_match.group(1).strip() if dept_match else None,
+        "shorten": shorten,
+    }
+
+
+def _try_refine_followup(user, question: str) -> dict | None:
+    """Trả {answer, widget} cho câu rút gọn nối tiếp, None nếu không phải."""
+    refine = _parse_refine(question)
+    if refine is None:
+        return None
+    prev = (ChatLog.query.filter_by(user_id=user.id)
+            .order_by(ChatLog.created_at.desc(), ChatLog.id.desc())
+            .first())
+    if prev is None or not (prev.answer or "").strip():
+        return None
+
+    limit = refine["limit"] or (5 if refine["shorten"] else None)
+    dept_name = None
+    if refine["department_folded"]:
+        from app.models import Department
+
+        for dept in Department.query.all():
+            if _fold_accents(dept.name) == refine["department_folded"] or \
+                    refine["department_folded"] in _fold_accents(dept.name):
+                dept_name = dept.name
+                break
+        dept_name = dept_name or refine["department_folded"]
+
+    # Lượt trước là xếp hạng hiệu suất -> chạy lại tool với limit/phòng mới
+    # để số liệu tươi và đúng thứ tự, thay vì cắt text cũ.
+    prev_intent = chat_tools.detect_intent(prev.question or "")
+    if prev_intent and prev_intent[0] == "top_performers":
+        try:
+            text, widget = chat_tools.EXTRA_RICH_TOOLS["top_performers"](
+                user, question=prev.question, limit=limit or 10,
+                department=dept_name)
+            if text and text.strip():
+                intro = (f"Rút gọn theo yêu cầu của bạn"
+                         + (f" — chỉ phòng {dept_name}" if dept_name else "")
+                         + (f", lấy {limit} nhân viên đầu danh sách" if limit else "")
+                         + ":\n\n")
+                return {"answer": intro + text.strip(), "widget": widget}
+        except Exception:
+            current_app.logger.warning("Refine top_performers lỗi.", exc_info=True)
+
+    # Chung: cắt danh sách dòng đánh số/gạch đầu dòng của câu trả lời trước.
+    prev_lines = [ln.rstrip() for ln in (prev.answer or "").splitlines()]
+    item_lines = [ln for ln in prev_lines
+                  if re.match(r"^\s*(?:\d+[.)]|[-*•])\s+\S", ln)]
+    if dept_name:
+        folded_dept = _fold_accents(dept_name)
+        item_lines = [ln for ln in item_lines
+                      if folded_dept in _fold_accents(ln)]
+    if item_lines:
+        chosen = item_lines[:limit] if limit else item_lines
+        header = next((ln for ln in prev_lines if ln.strip()), "")
+        parts = ["Rút gọn từ danh sách vừa rồi:"]
+        if header and not re.match(r"^\s*(?:\d+[.)]|[-*•])\s", header):
+            parts.append(header)
+        parts.extend(chosen)
+        return {"answer": "\n".join(parts), "widget": None}
+
+    # Không có danh sách để cắt: tóm tắt đầu câu trả lời trước, vẫn giữ
+    # ngữ cảnh thay vì tra RAG lạc đề.
+    condensed = "\n".join(
+        ln for ln in prev_lines if ln.strip())[:600].rstrip()
+    return {"answer": f"Tóm tắt ngắn lại ý vừa rồi:\n\n{condensed}",
+            "widget": None}
+
 
 
 def _ask_question_impl(
@@ -1119,6 +1232,38 @@ def _ask_question_impl(
             "agent_meta": agent_meta,
             "model_used": model_used,
         }
+
+    # Câu nối tiếp rút gọn kế thừa lượt trước (trước mọi routing khác).
+    if not attachment:
+        refine_res = _try_refine_followup(user, question)
+        if refine_res is not None:
+            elapsed_ms = max(1, round((time.perf_counter() - t_start) * 1000))
+            model_used = "Fast-Path (0 LLM)"
+            agent_meta = chat_agent.build_single_step_meta(
+                user,
+                tool_label="Rút gọn theo ngữ cảnh hội thoại",
+                tool_key="refine_followup",
+                mode="live_data",
+                duration_ms=elapsed_ms,
+                detail="Kế thừa ý định + dữ liệu lượt trước",
+                routing={
+                    "used_llm": False,
+                    "reason": "refine_followup",
+                    "label": "Fast-Path (0 LLM)",
+                },
+                model_used=model_used,
+            )
+            markers = [{"_meta": {"mode": "live_data"}}, {"_agent": agent_meta}]
+            if refine_res.get("widget"):
+                markers.append({"_widget": refine_res["widget"]})
+            log = ChatLog(user_id=user.id, question=question,
+                          answer=refine_res["answer"], sources=markers)
+            db.session.add(log)
+            db.session.commit()
+            return {"answer": refine_res["answer"], "sources": [],
+                    "mode": "live_data", "retrieval_mode": None, "action": None,
+                    "widget": refine_res.get("widget"), "agent_meta": agent_meta,
+                    "model_used": model_used}
 
     action_result = chat_actions.detect_action(user, question)
     if action_result is not None:
