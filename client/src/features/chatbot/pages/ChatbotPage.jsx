@@ -89,7 +89,6 @@ import {
   CitationList,
 } from '../components/ChatMessageVisuals.jsx';
 
-const KB_MAX_SIZE_MB = 10;
 
 function formatFileSize(bytes) {
   const n = Number(bytes || 0);
@@ -322,10 +321,6 @@ export default function ChatbotPage() {
       setKbError('Chỉ hỗ trợ file PDF hoặc TXT.');
       return;
     }
-    if (file.size > KB_MAX_SIZE_MB * 1024 * 1024) {
-      setKbError(`File vượt quá ${KB_MAX_SIZE_MB} MB, vui lòng chọn file nhỏ hơn.`);
-      return;
-    }
     setKbFile(file);
   }
 
@@ -479,10 +474,6 @@ export default function ChatbotPage() {
     const f = e.target.files?.[0];
     e.target.value = '';
     if (!f) return;
-    if (f.size > KB_MAX_SIZE_MB * 1024 * 1024) {
-      setKbError(`Tệp vượt quá ${KB_MAX_SIZE_MB}MB.`);
-      return;
-    }
     setAttachedFile(f);
     setAttachMenuOpen(false);
     inputRef.current?.focus();
@@ -970,7 +961,7 @@ export default function ChatbotPage() {
                         </span>
                         <div className="min-w-0">
                           <div className="text-[12.5px] font-semibold text-zinc-900">Đính kèm tệp hỏi ngay</div>
-                          <div className="truncate text-[11px] text-zinc-500">PDF, Word, Excel, CSV, TXT (≤10MB)</div>
+                          <div className="truncate text-[11px] text-zinc-500">PDF, Word, Excel, CSV, TXT — không giới hạn dung lượng</div>
                         </div>
                       </button>
 
@@ -1304,7 +1295,7 @@ export default function ChatbotPage() {
                       <span className="text-[10.5px] text-zinc-400">
                         {kbFile
                           ? `${(kbFile.size / 1024).toFixed(0)} KB`
-                          : `Tối đa ${KB_MAX_SIZE_MB} MB`}
+                          : 'Không giới hạn dung lượng'}
                       </span>
                     </label>
                   </div>

@@ -30,7 +30,6 @@ from app.errors import ApiError
 from app.extensions import limiter, user_or_ip_key
 
 MAX_QUESTION_CHARS = 2000
-MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
 
 @bp.get("/models")
@@ -60,16 +59,6 @@ def ask():
                     "VALIDATION_ERROR",
                     "Định dạng tệp chưa hỗ trợ. Chấp nhận: PDF, DOCX, XLSX, DOC, XLS, CSV, TXT.",
                     [{"field": "file", "message": f"Định dạng {ext or 'không rõ'} không được hỗ trợ."}],
-                )
-            file_obj.stream.seek(0, os.SEEK_END)
-            size_bytes = file_obj.stream.tell()
-            file_obj.stream.seek(0)
-            if size_bytes > MAX_ATTACHMENT_BYTES:
-                raise ApiError(
-                    400,
-                    "VALIDATION_ERROR",
-                    "Tệp đính kèm quá lớn (tối đa 10MB).",
-                    [{"field": "file", "message": "Vượt quá dung lượng 10MB."}],
                 )
             try:
                 attachment = services.extract_attachment_text(file_obj)

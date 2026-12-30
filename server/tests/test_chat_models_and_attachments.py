@@ -75,7 +75,7 @@ def test_ask_with_explicit_model_passes_override(client, session, monkeypatch):
     data = res.get_json()
     assert captured["model_override"] == "gemini-2.5-pro"
     assert data["model_used"] == "gemini-2.5-pro"
-    assert "Nhận định AI:" in data["answer"]
+    assert "Số liệu chi tiết:" in data["answer"]
 
 
 def test_ask_with_txt_and_csv_attachment(client, session, monkeypatch):

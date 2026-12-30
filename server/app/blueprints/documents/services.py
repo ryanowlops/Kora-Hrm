@@ -8,8 +8,9 @@ Quy tắc chính (hợp đồng feature-expansion-v3 mục 2):
 - Scope dữ liệu: employee = chỉ hồ sơ của mình; manager = bản thân + nhân
   viên mình quản lý (trực tiếp hoặc qua phòng ban làm trưởng phòng — bám
   cách leave/services xác định manager scope); hr/admin = toàn công ty.
-- Upload: file lưu ở UPLOAD_FOLDER/documents với tên UUID + đuôi gốc,
-  tối đa 10MB, chặn đuôi file thực thi nguy hiểm (.exe/.sh/.bat...).
+- Upload: mọi định dạng, không giới hạn dung lượng (chỉ chặn file rỗng/
+  không tên); lưu object storage/đĩa với tên UUID + đuôi gốc, tải xuống
+  luôn ép attachment, preview định dạng lạ thì fallback tải xuống.
 - Giấy xác nhận duyệt 1 cấp HR/Admin; khi approve thì sinh issued_content
   (văn bản trang trọng) lấy chức vụ/phòng ban/lương cơ bản từ hồ sơ hiện
   có — số liệu nào không có thì ghi "theo hồ sơ nhân sự", không bịa số.
@@ -43,14 +44,6 @@ class ApiError(Exception):
 
 
 COMPANY_NAME = "Công ty Kora People Operations"
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10MB
-# Allowlist định dạng nghiệp vụ cho kho tài liệu (kiểm toán bảo mật 23/10):
-# trước đây dùng blocklist nên html/svg/js vẫn lọt — dù download luôn ép
-# attachment, phòng thủ theo chiều sâu vẫn nên chỉ cho phép định dạng cần thiết.
-ALLOWED_EXTENSIONS = {
-    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
-    "png", "jpg", "jpeg", "gif", "webp", "txt", "csv",
-}
 HR_ADMIN_ROLES = ("admin", "hr")
 
 
@@ -222,25 +215,11 @@ def save_document_file(file_storage):
             [{"field": "file", "message": "File là bắt buộc."}],
         )
     ext = _extension_of(original)
-    if ext not in ALLOWED_EXTENSIONS:
-        raise ApiError(
-            400,
-            "INVALID_FILE_TYPE",
-            "Định dạng file này chưa được hỗ trợ trong kho tài liệu.",
-            [{"field": "file", "message": f"Đuôi .{ext} không nằm trong danh sách cho phép."}],
-        )
     content = file_storage.read()
     if not content:
         raise ApiError(
             400, "VALIDATION_ERROR", "File rỗng, không thể lưu.",
             [{"field": "file", "message": "File rỗng."}],
-        )
-    if len(content) > MAX_UPLOAD_BYTES:
-        raise ApiError(
-            413,
-            "FILE_TOO_LARGE",
-            "File vượt quá dung lượng tối đa 10MB.",
-            [{"field": "file", "message": "Tối đa 10MB."}],
         )
     safe_ext = "".join(ch for ch in ext if ch.isalnum())[:10]
     filename = f"{uuid.uuid4().hex}.{safe_ext}" if safe_ext else uuid.uuid4().hex

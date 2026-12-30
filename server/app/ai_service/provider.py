@@ -303,6 +303,7 @@ class FallbackProvider(AIProvider):
         self.fallback = fallback
         self.name = primary.name
         self.model = primary.model
+        self.last_used_model = primary.model
         self.embedding_model = getattr(primary, "embedding_model", "")
 
     @property
@@ -314,20 +315,24 @@ class FallbackProvider(AIProvider):
                         json_mode: bool = True,
                         max_tokens: int | None = None) -> str:
         try:
-            return self.primary.chat_completion(
+            result = self.primary.chat_completion(
                 system_prompt, user_prompt,
                 temperature=temperature, json_mode=json_mode,
                 max_tokens=max_tokens)
+            self.last_used_model = self.primary.model
+            return result
         except AIError as exc:
             if not self.fallback.is_available:
                 raise
             logger.warning(
                 "AI provider chính (%s) lỗi: %s — chuyển sang provider dự phòng (%s/%s).",
                 self.primary.name, exc, self.fallback.name, self.fallback.model)
-            return self.fallback.chat_completion(
+            result = self.fallback.chat_completion(
                 system_prompt, user_prompt,
                 temperature=temperature, json_mode=json_mode,
                 max_tokens=max_tokens)
+            self.last_used_model = self.fallback.model
+            return result
 
     def create_embeddings(self, inputs) -> list[list[float]]:
         return self.primary.create_embeddings(inputs)
@@ -446,4 +451,15 @@ def get_provider(model_override: str | None = None) -> AIProvider:
     fallback = _get_fallback_provider(cfg["timeout"])
     if fallback is not None:
         return FallbackProvider(primary, fallback)
+    # Model Gemini cấu hình lỗi (vd bản pro không có quyền/không tồn tại trên
+    # key) thì thử gemini-2.5-flash cùng key/endpoint trước khi tầng trên rơi
+    # về Extractive. Đặt AI_MODEL=gemini-2.5-flash vẫn là cách chạy thẳng.
+    if (api_key and effective_model.lower().startswith("gemini")
+            and effective_model != "gemini-2.5-flash"):
+        flash = OpenAICompatibleProvider(
+            api_key=api_key, model="gemini-2.5-flash",
+            base_url=cfg["base_url"], timeout=cfg["timeout"],
+            provider_name=cfg["provider"],
+            embedding_model=cfg["embedding_model"])
+        return FallbackProvider(primary, flash)
     return primary

@@ -42,14 +42,14 @@ def test_effort_controls_max_tokens_and_synthesis(client, session, monkeypatch):
     monkeypatch.setattr(ai_service, "get_provider", lambda model_override=None: _FakeProvider())
     headers = _make_user_headers(client, session, "effort@test.local", role="admin")
 
-    # high effort forces Tier 2 LLM synthesis even in auto mode with max_tokens=900
+    # high effort forces Tier 2 LLM synthesis even in auto mode with max_tokens=1600
     r_high = client.post(
         "/api/v1/chat/ask",
         headers=headers,
         json={"question": "Thống kê nhân sự hiện tại", "model": "auto", "effort": "high"},
     )
     assert r_high.status_code == 200
-    assert calls and calls[-1]["max_tokens"] == 900
+    assert calls and calls[-1]["max_tokens"] == 1600
     assert "Phân tích sâu" in calls[-1]["prompt"]
 
     # low effort skips Tier 2 LLM synthesis in auto mode for simple DB lookup
@@ -62,14 +62,14 @@ def test_effort_controls_max_tokens_and_synthesis(client, session, monkeypatch):
     assert r_low.status_code == 200
     assert len(calls) == before
 
-    # explicit model + low effort passes max_tokens=220 and short hint
+    # explicit model + low effort passes max_tokens=350 and short hint
     r_low_exp = client.post(
         "/api/v1/chat/ask",
         headers=headers,
         json={"question": "Thống kê nhân sự hiện tại", "model": "fake-effort", "effort": "low"},
     )
     assert r_low_exp.status_code == 200
-    assert calls[-1]["max_tokens"] == 220
+    assert calls[-1]["max_tokens"] == 350
     assert "2-3 câu" in calls[-1]["prompt"]
 
 

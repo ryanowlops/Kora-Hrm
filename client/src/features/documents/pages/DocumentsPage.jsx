@@ -65,8 +65,6 @@ const CERT_STATUS_META = {
   rejected: { label: 'Đã từ chối', tone: 'red' },
 };
 
-const BLOCKED_EXTS = ['exe', 'sh', 'bat', 'cmd', 'ps1', 'msi', 'com', 'scr', 'vbs', 'jar'];
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 function fmtDate(value) {
   if (!value) return '—';
@@ -742,12 +740,6 @@ function UploadModal({ employees, canManage, defaultEmployeeId, onClose, onDone 
     setFile(f);
     setErrors((p) => ({ ...p, file: undefined }));
     if (f) {
-      const ext = f.name.includes('.') ? f.name.split('.').pop().toLowerCase() : '';
-      if (BLOCKED_EXTS.includes(ext)) {
-        setErrors((p) => ({ ...p, file: 'Định dạng file này bị chặn vì lý do an toàn.' }));
-      } else if (f.size > MAX_FILE_BYTES) {
-        setErrors((p) => ({ ...p, file: 'File vượt quá 10MB.' }));
-      }
       if (!form.title) setForm((prev) => ({ ...prev, title: f.name.replace(/\.[^.]+$/, '') }));
     }
   };
@@ -787,7 +779,7 @@ function UploadModal({ employees, canManage, defaultEmployeeId, onClose, onDone 
     <Modal
       open
       title="Tải tài liệu lên"
-      subtitle="Tối đa 10MB; chặn các định dạng file thực thi nguy hiểm."
+      subtitle="Mọi định dạng, không giới hạn dung lượng."
       onClose={onClose}
       actions={(
         <>

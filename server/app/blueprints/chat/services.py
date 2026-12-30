@@ -64,7 +64,7 @@ KEYWORD_WEIGHT = 0.35       # trọng số phía BM25 trong RRF
 RRF_K = 60                  # hằng số Reciprocal Rank Fusion chuẩn
 RERANK_EXCERPT_CHARS = 350  # độ dài trích đoạn tối đa gửi cho LLM rerank
 SOURCE_EXCERPT_CHARS = 320  # độ dài trích đoạn trả về FE cho nguồn trích dẫn
-HISTORY_TURNS = 3           # số lượt hội thoại gần nhất đưa vào ngữ cảnh RAG
+HISTORY_TURNS = 6           # số lượt hội thoại gần nhất đưa vào ngữ cảnh LLM
 DEFAULT_MIN_SIMILARITY = 0.56  # ngưỡng cosine khi chỉ có vector (chặn câu lạc đề)
 HYBRID_MIN_SIMILARITY = 0.45   # ngưỡng cosine khi có kèm khớp từ khoá BM25
 RERANK_SKIP_SCORE = 0.72       # bỏ qua LLM rerank khi top-1 đã rất rõ (giảm 2-4s)
@@ -75,16 +75,16 @@ NO_INFO_ANSWER = (
 )
 
 SYSTEM_PROMPT = (
-    "Bạn là Kora — một đồng nghiệp nhân sự (HR) thân thiện, tinh tế và nói chuyện tự nhiên "
-    "như người thật trong team. Xưng hô gần gũi kiểu mình/bạn (nếu bộ nhớ dài hạn có tên "
-    "riêng hoặc cách xưng hô người dùng thích thì ưu tiên dùng đúng cách đó). "
-    "Đi thẳng vào ý chính trước, câu ngắn gọn, giọng điệu ấm áp vừa phải, đa dạng cách mở đầu — "
-    "TUYỆT ĐỐI tránh văn phong máy móc kiểu 'Dựa trên tài liệu được cung cấp', 'Theo hệ thống', "
-    "'Tôi là trợ lý AI' hay xin lỗi dài dòng.\n"
-    "Nguyên tắc bắt buộc: chỉ dựa vào các đoạn tài liệu dưới đây, không bịa chính sách hay "
-    "số liệu không có trong tài liệu. Gắn nguồn dạng [Tên tài liệu, trang X] gọn gàng cho "
-    "ý chính. Nếu tài liệu không đủ thông tin, nói thẳng tự nhiên rằng mình chưa thấy ghi "
-    "trong tài liệu và gợi ý hỏi HR. Trả lời bằng văn bản thuần, không dùng JSON."
+    "Bạn là Kora — đồng nghiệp HR thân thiện, sắc sảo, nói chuyện tự nhiên như người thật. "
+    "Xưng mình/bạn (hoặc theo bộ nhớ dài hạn). Trả lời thẳng câu hỏi, kết luận/ý chính trước, "
+    "cấu trúc rõ (gạch đầu dòng khi nhiều ý), tránh văn phong máy móc và xin lỗi dài dòng.\n"
+    "Nguyên tắc nguồn: tài liệu nội bộ dưới đây là nguồn ƯU TIÊN và duy nhất cho chính sách, "
+    "quy chế, số liệu riêng của công ty — ý lấy từ tài liệu gắn nguồn [Tên tài liệu, trang X]. "
+    "Khi tài liệu không có hoặc chưa đủ, bạn ĐƯỢC dùng kiến thức HR/quản trị/luật lao động phổ "
+    "thông để tư vấn, nhưng nói rõ phần đó là kiến thức chung (vd mở đầu 'Theo thông lệ chung…'), "
+    "tuyệt đối không trình bày kiến thức chung như quy định của công ty và không bịa số liệu nội bộ. "
+    "Nếu câu hỏi chỉ hỏi quy định nội bộ mà tài liệu không có, nói rõ chưa thấy trong tài liệu rồi "
+    "mới gợi ý hướng chung + khuyên xác nhận với HR. Văn bản thuần, không JSON."
 )
 
 CONVERSATIONAL_SYSTEM_PROMPT = (
@@ -622,7 +622,7 @@ def _recent_history(user_id: int, limit: int = HISTORY_TURNS) -> list[tuple[str,
             .order_by(ChatLog.created_at.desc(), ChatLog.id.desc())
             .limit(limit)
             .all())
-    return [(r.question or "", (r.answer or "")[:300]) for r in reversed(rows)]
+    return [(r.question or "", (r.answer or "")[:600]) for r in reversed(rows)]
 
 
 def _contextualize_query(question: str, history: list[tuple[str, str]]) -> str:
@@ -729,10 +729,11 @@ def extract_attachment_text(file_storage) -> dict:
 
 
 _EFFORT_BUDGETS = {
-    "low": (220, "Trả lời thật ngắn gọn trong 2-3 câu.\n"),
-    "medium": (480, ""),
-    "high": (900, "Phân tích sâu, chỉ rõ nguyên nhân, điểm cần chú ý và đề xuất hành động cụ thể.\n"),
+    "low": (350, "Trả lời thật ngắn gọn trong 2-3 câu.\n"),
+    "medium": (900, ""),
+    "high": (1600, "Phân tích sâu: kết luận trước, bằng chứng, nguyên nhân, rủi ro và đề xuất hành động cụ thể theo thứ tự ưu tiên.\n"),
 }
+_EFFORT_TEMPERATURES = {"low": 0.4, "medium": 0.65, "high": 0.75}
 
 
 def _ask_ai(question: str, contexts: list[dict],
@@ -748,7 +749,7 @@ def _ask_ai(question: str, contexts: list[dict],
         return None, None
     if provider is None or not getattr(provider, "is_available", False):
         return None, None
-    effective_model = getattr(provider, "model", None) or model_override
+    effective_model = getattr(provider, "model", None) or model_override  # cập nhật sau khi gọi (fallback)
     max_tok, effort_hint = _EFFORT_BUDGETS.get(effort, _EFFORT_BUDGETS["medium"])
 
     references = []
@@ -770,10 +771,7 @@ def _ask_ai(question: str, contexts: list[dict],
         f"Câu hỏi hiện tại: {question}\n\n"
         "Tài liệu tham khảo:\n" + "\n\n---\n\n".join(references)
     )
-    try:
-        chat_temperature = float(current_app.config.get("AI_CHAT_TEMPERATURE", 0.7))
-    except (TypeError, ValueError):
-        chat_temperature = 0.7
+    chat_temperature = _EFFORT_TEMPERATURES.get(effort, 0.65)
     try:
         raw = provider.chat_completion(
             SYSTEM_PROMPT, user_prompt,
@@ -782,6 +780,7 @@ def _ask_ai(question: str, contexts: list[dict],
         current_app.logger.warning("Chatbot: gọi AI thất bại, dùng trích đoạn thay thế.",
                                    exc_info=True)
         return None, None
+    effective_model = getattr(provider, "last_used_model", None) or effective_model
     if not raw or not str(raw).strip():
         return None, None
     text = str(raw).strip()
@@ -811,7 +810,7 @@ def _ask_conversational(
         return None, None
     if provider is None or not getattr(provider, "is_available", False):
         return None, None
-    effective_model = getattr(provider, "model", None) or model_override
+    effective_model = getattr(provider, "model", None) or model_override  # cập nhật sau khi gọi (fallback)
     max_tok, effort_hint = _EFFORT_BUDGETS.get(effort, _EFFORT_BUDGETS["medium"])
 
     history_block = ""
@@ -821,10 +820,7 @@ def _ask_conversational(
         )
         history_block = f"Hội thoại gần đây:\n{turns}\n\n"
     user_prompt = f"{effort_hint}{memory_block}{history_block}Tin nhắn hiện tại: {question}"
-    try:
-        chat_temperature = float(current_app.config.get("AI_CHAT_TEMPERATURE", 0.75))
-    except (TypeError, ValueError):
-        chat_temperature = 0.75
+    chat_temperature = _EFFORT_TEMPERATURES.get(effort, 0.65)
     try:
         raw = provider.chat_completion(
             CONVERSATIONAL_SYSTEM_PROMPT, user_prompt,
@@ -834,7 +830,7 @@ def _ask_conversational(
         current_app.logger.warning("Chatbot: hội thoại AI tự do thất bại.", exc_info=True)
         return None, None
     text = (str(raw) if raw else "").strip()
-    return (text or None), effective_model
+    return (text or None), (getattr(provider, "last_used_model", None) or effective_model)
 
 
 def _extractive_answer(contexts: list[dict]) -> str:
@@ -1127,7 +1123,7 @@ def ask_question(
                 "agent_meta": agent_meta, "model_used": model_used}
 
     # 1) Multi-step planner cho câu hỏi ghép nhiều nghiệp vụ (vd: thống kê + rủi ro + xuất file)
-    multi_res = chat_agent.try_run_multi_step(user, question, model_override=mode_sel)
+    multi_res = chat_agent.try_run_multi_step(user, question, model_override=mode_sel, effort=effort_sel, memory_block=memory_block, history=_recent_history(user.id))
     if multi_res is not None:
         live_answer = multi_res["answer"]
         widget = multi_res.get("widget")
@@ -1171,16 +1167,24 @@ def ask_question(
             try:
                 provider = ai_service.get_provider(model_override=explicit_llm)
                 if provider is not None and getattr(provider, "is_available", False):
+                    hist = _recent_history(user.id)
+                    hist_block = ""
+                    if hist:
+                        turns = "\n".join(f"- Người hỏi: {q}\n  Kora: {a}" for q, a in hist)
+                        hist_block = f"Hội thoại gần đây:\n{turns}\n\n"
                     synth = provider.chat_completion(
-                        "Bạn là Kora — đồng nghiệp nhân sự thân thiện, nói chuyện tự nhiên như người thật. "
-                        "CHỈ dựa vào số liệu dưới đây, KHÔNG bịa thêm con số nào. "
-                        "Viết 1-2 câu nhận định ngắn gọn, đời thường, sắc bén bằng tiếng Việt đúng ý người hỏi.",
-                        f"{effort_hint}{memory_block}Câu hỏi: {question}\n\nSố liệu thật từ DB:\n{live_answer}",
-                        max_tokens=effort_max_tok,
+                        "Bạn là Kora — đồng nghiệp HR sắc sảo, tự nhiên. Mọi con số/tên riêng của "
+                        "công ty chỉ lấy từ số liệu dưới đây, không bịa. Trả lời thẳng câu hỏi: "
+                        "kết luận trước, bằng chứng số liệu, nguyên nhân khả thi (ghi rõ là suy "
+                        "luận), đề xuất hành động cụ thể nếu được hỏi. Kiến thức quản trị chung "
+                        "được dùng nhưng tách rõ khỏi số liệu công ty.",
+                        f"{effort_hint}{memory_block}{hist_block}Câu hỏi: {question}\n\nSố liệu thật từ DB:\n{live_answer}",
+                        temperature=_EFFORT_TEMPERATURES.get(effort_sel, 0.65),
+                        json_mode=False, max_tokens=effort_max_tok,
                     )
                     if synth and synth.strip():
-                        live_answer = f"{live_answer}\n\n**Nhận định AI:** {synth.strip()}"
-                        model_used = getattr(provider, "model", None) or explicit_llm or configured_model
+                        live_answer = f"{synth.strip()}\n\n---\n\n**Số liệu chi tiết:**\n\n{live_answer}"
+                        model_used = getattr(provider, "last_used_model", None) or getattr(provider, "model", None) or explicit_llm or configured_model
                         routing = {
                             "used_llm": True,
                             "reason": "llm_reasoning_synthesis",

@@ -95,19 +95,20 @@ TOOL_LABELS = {
 
 
 _LLM_REASONING_CUES = (
-    "phan tich sau",
-    "so sanh",
-    "de xuat",
-    "nhan xet",
-    "giai thich tai sao",
-    "tai sao",
-    "nguyen nhan",
-    "viet email",
-    "soan thong bao",
-    "tom tat cho sep",
-    "tu van",
-    "danh gia chi tiet",
+    "phan tich", "so sanh", "de xuat", "nhan xet", "nhan dinh",
+    "giai thich", "tai sao", "vi sao", "nguyen nhan", "giai phap",
+    "khuyen nghi", "nen lam gi", "lam the nao de", "uu nhuoc",
+    "danh gia", "tu van", "viet email", "soan thong bao",
+    "soan email", "tom tat cho sep", "tom tat", "tong hop va",
+    "rui ro", "cai thien", "toi uu", "chien luoc", "ke hoach",
+    "xu huong", "du bao", "uu tien", "bang chung", "vi du cu the",
 )
+
+
+def has_reasoning_cue(question: str) -> bool:
+    """Câu hỏi cần suy luận/phân tích (không trả mẫu cứng Fast-Path)."""
+    folded = chat_tools._fold(question or "")
+    return any(cue in folded for cue in _LLM_REASONING_CUES)
 
 
 def decide_model_routing(
@@ -123,14 +124,14 @@ def decide_model_routing(
             "label": "Fast-Path (0 LLM)",
         }
     folded = chat_tools._fold(question or "")
-    has_reasoning_cue = any(cue in folded for cue in _LLM_REASONING_CUES)
-    if has_deterministic_tool and not has_reasoning_cue:
+    reasoning = has_reasoning_cue(question)
+    if has_deterministic_tool and not reasoning:
         return {
             "used_llm": False,
             "reason": "deterministic_fast_path",
             "label": "Fast-Path (0 LLM)",
         }
-    if has_deterministic_tool and has_reasoning_cue:
+    if has_deterministic_tool and reasoning:
         return {
             "used_llm": True,
             "reason": "llm_reasoning_synthesis",
@@ -384,7 +385,9 @@ def suggest_followups(role: str, tools_used: list[str], mode: str) -> list[str]:
     return ["Chấm công vào giúp tôi", "Tôi còn bao nhiêu ngày phép?", "Phiếu lương tháng này của tôi"]
 
 
-def try_run_multi_step(user, question: str, model_override: str | None = None) -> dict | None:
+def try_run_multi_step(user, question: str, model_override: str | None = None,
+                       effort: str = "medium", memory_block: str = "",
+                       history: list | None = None) -> dict | None:
     """Thực thi kế hoạch đa bước (ưu tiên deterministic siêu nhanh, fallback sang LLM Planner cho câu tự do)."""
     from app.blueprints.auth.permissions import has_permission
     if not has_permission(user, "ai.multi_step"):
@@ -472,11 +475,52 @@ def try_run_multi_step(user, question: str, model_override: str | None = None) -
             primary_widget["export"] = export_cfg
         primary_widget["title"] = f"Báo cáo tổng hợp đa chiều ({len(tools_used)} nguồn dữ liệu)"
 
-    total_ms = max(1, round((time.perf_counter() - t0) * 1000))
     answer = "\n\n---\n\n".join(sections)
     follow_ups = suggest_followups(role, tools_used, mode="live_data")
-
     model_used = planner_model if used_llm_planner else "Fast-Path (0 LLM)"
+    routing = {
+        "used_llm": bool(used_llm_planner),
+        "reason": "llm_multi_step_planner" if used_llm_planner else "deterministic_multi_step",
+        "label": "LLM Planner" if used_llm_planner else "Fast-Path (0 LLM)",
+    }
+
+    # Câu phân tích/đề xuất: LLM tổng hợp trên dữ liệu tool thật, không trả
+    # nguyên mẫu cứng ghép các khối. Lỗi LLM -> giữ bản ghép deterministic.
+    if (model_override or "").strip() != "fast_path" and (
+            has_reasoning_cue(question) or effort == "high"):
+        try:
+            from app import ai_service
+            override = model_override if model_override not in (None, "", "auto") else None
+            provider = ai_service.get_provider(model_override=override)
+            if provider is not None and getattr(provider, "is_available", False):
+                history_block = ""
+                if history:
+                    turns = "\n".join(f"- Người hỏi: {q}\n  Kora: {a}" for q, a in history[-6:])
+                    history_block = f"Hội thoại gần đây:\n{turns}\n\n"
+                synth = provider.chat_completion(
+                    "Bạn là Kora — đồng nghiệp HR sắc sảo, nói chuyện tự nhiên. "
+                    "Chỉ dùng số liệu trong dữ liệu công cụ dưới đây cho mọi con số/tên riêng "
+                    "của công ty, không bịa. Trả lời thẳng câu hỏi: kết luận trước, rồi bằng "
+                    "chứng số liệu, nguyên nhân khả thi (nêu rõ là suy luận), và đề xuất hành "
+                    "động cụ thể kèm thứ tự ưu tiên nếu câu hỏi yêu cầu. Kiến thức quản trị "
+                    "chung được dùng nhưng phải tách rõ khỏi số liệu công ty.",
+                    f"{memory_block}{history_block}Câu hỏi: {question}\n\n"
+                    f"Dữ liệu thật từ hệ thống:\n{answer}",
+                    temperature=0.65, json_mode=False,
+                    max_tokens=1600 if effort == "high" else 1000)
+                if synth and synth.strip():
+                    answer = synth.strip() + "\n\n---\n\n**Số liệu chi tiết:**\n\n" + answer
+                    model_used = (getattr(provider, "last_used_model", None)
+                                  or getattr(provider, "model", None) or model_used)
+                    routing = {"used_llm": True, "reason": "llm_reasoning_synthesis",
+                               "label": f"DB + {model_used}"}
+                    trace.append({"step": len(trace) + 1, "tool": "llm_synthesis",
+                                  "label": "LLM phân tích & đề xuất", "status": "ok",
+                                  "durationMs": 1, "detail": model_used})
+        except Exception:
+            current_app.logger.warning("Multi-step LLM synthesis skipped.", exc_info=True)
+
+    total_ms = max(1, round((time.perf_counter() - t0) * 1000))
     return {
         "answer": answer,
         "widget": primary_widget,
@@ -489,11 +533,7 @@ def try_run_multi_step(user, question: str, model_override: str | None = None) -
             "steps": trace,
             "followUps": follow_ups,
             "modelUsed": model_used,
-            "routing": {
-                "used_llm": bool(used_llm_planner),
-                "reason": "llm_multi_step_planner" if used_llm_planner else "deterministic_multi_step",
-                "label": "LLM Planner" if used_llm_planner else "Fast-Path (0 LLM)",
-            },
+            "routing": routing,
         },
     }
 

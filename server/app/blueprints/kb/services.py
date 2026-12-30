@@ -2,8 +2,8 @@
 
 Luồng xử lý (docs A5.5, A6.2):
 
-    Upload (PDF/TXT, <= MAX_KB_SIZE_MB, mặc định 10MB ở tầng service;
-    Flask còn chặn sớm bằng MAX_CONTENT_LENGTH)
+    Upload (PDF/TXT, không giới hạn dung lượng; giữ kiểm tra định dạng
+    vì pipeline chỉ trích được text từ PDF/TXT)
       -> kiểm tra định dạng bằng đuôi file + magic bytes (%PDF-)
       -> trích text (pypdf cho PDF, giải mã UTF-8 cho TXT)
       -> chia chunk 500-1000 ký tự, overlap 100 ký tự, ưu tiên cắt ở
@@ -254,14 +254,6 @@ def split_chunks(text: str, max_chars: int = CHUNK_MAX_CHARS,
 # CRUD tài liệu
 # ---------------------------------------------------------------------------
 
-def _max_upload_bytes() -> int:
-    mb = current_app.config.get("MAX_KB_SIZE_MB", 10)
-    try:
-        mb = int(mb)
-    except (TypeError, ValueError):
-        mb = 10
-    return mb * 1024 * 1024
-
 
 def _save_original_file(data: bytes, ext: str) -> str | None:
     """Lưu file gốc với tên do hệ thống sinh (B8); trả path tương đối."""
@@ -289,9 +281,6 @@ def create_document(file_storage, title: str | None, uploaded_by: int) -> KbDocu
     ext = os.path.splitext(filename)[1].lower()
 
     data = file_storage.read()
-    if len(data) > _max_upload_bytes():
-        raise ApiError(413, "FILE_TOO_LARGE",
-                       f"Tài liệu vượt quá giới hạn {current_app.config.get('MAX_KB_SIZE_MB', 10)}MB.")
     if not data:
         raise ApiError(400, "EMPTY_FILE", "Tệp tài liệu rỗng.")
 
@@ -585,9 +574,6 @@ def update_document(document_id: int, *, title: str | None = None,
         filename = file_storage.filename
         ext = os.path.splitext(filename)[1].lower()
         data = file_storage.read()
-        if len(data) > _max_upload_bytes():
-            raise ApiError(413, "FILE_TOO_LARGE",
-                           f"Tài liệu vượt quá giới hạn {current_app.config.get('MAX_KB_SIZE_MB', 10)}MB.")
         if not data:
             raise ApiError(400, "EMPTY_FILE", "Tệp tài liệu rỗng.")
         pages = extract_pages(data, filename)

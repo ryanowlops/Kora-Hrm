@@ -94,10 +94,10 @@ class Config:
     S3_SECRET_ACCESS_KEY = os.environ.get("S3_SECRET_ACCESS_KEY", "")
     S3_REGION = os.environ.get("S3_REGION", "")
     MAX_CV_SIZE_MB = int(os.environ.get("MAX_CV_SIZE_MB", "5"))
-    MAX_KB_SIZE_MB = int(os.environ.get("MAX_KB_SIZE_MB", "10"))
-    # Flask chặn 413 sớm theo giới hạn lớn nhất (KB 10MB); từng service tự
-    # kiểm tra giới hạn riêng của mình (CV 5MB, KB 10MB).
-    MAX_CONTENT_LENGTH = max(MAX_CV_SIZE_MB, MAX_KB_SIZE_MB) * 1024 * 1024
+    # Tài liệu/KB/chat attachment: không giới hạn dung lượng (30/12/2026).
+    # MAX_CONTENT_LENGTH=None để Flask không chặn ngầm; riêng CV tuyển dụng
+    # vẫn tự kiểm tra MAX_CV_SIZE_MB ở tầng service.
+    MAX_CONTENT_LENGTH = None
     ALLOWED_CV_EXTENSIONS = {"pdf"}
 
     # --- CORS (chỉ cho phép domain frontend, B8) ---
