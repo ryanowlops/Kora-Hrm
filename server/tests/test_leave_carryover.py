@@ -99,6 +99,30 @@ def _create(session, employee, leave_type, from_day, to_day):
     })
 
 
+def _setup_carried(session, emp, leave_type, monday, carried_used=7):
+    """Carried 5 ngày cho năm chứa `monday`, hạn 31/12 năm đó.
+
+    Bình thường đi qua rollover thật (năm trước -> năm nay). Khi thứ Hai
+    tới đã sang năm mới, rollover của năm hiện tại bị cấm (chưa hết năm)
+    nên tạo thẳng row carryover như rollover đầu năm sẽ tạo — phần được
+    kiểm chứng ở các test này là trừ/hoàn FIFO, không phải rollover.
+    Trả về năm của đơn nghỉ.
+    """
+    year = monday.year
+    leave.update_carry_policy({"expiry_mmdd": "12-31"})
+    _set_balance(session, emp, leave_type, year - 1,
+                 total=12, used=carried_used)
+    if year == _year():
+        leave.rollover_leave(year - 1)
+    else:
+        session.add(LeaveCarryover(
+            employee_id=emp.id, leave_type_id=leave_type.id,
+            from_year=year - 1, initial_days=5, days_remaining=5,
+            expires_on=date(year, 12, 31)))
+        session.commit()
+    return year
+
+
 def _approve(session, team, request):
     leave.manager_decision(team["manager"], request.id,
                            {"decision": "approved", "note": ""})
@@ -206,12 +230,9 @@ def test_available_days_is_quota_plus_carried(session, team, leave_type):
 
 
 def test_approve_consumes_carryover_first(session, team, leave_type):
-    year = _year()
-    leave.update_carry_policy({"expiry_mmdd": "12-31"})
     emp = team["employee"]
-    _set_balance(session, emp, leave_type, year - 1, total=12, used=7)
-    leave.rollover_leave(year - 1)  # carried 5
     monday = _next_monday()
+    year = _setup_carried(session, emp, leave_type, monday)  # carried 5
     req1 = _create(session, emp, leave_type, monday, monday + timedelta(days=2))
     assert req1.days_count == 3
     _approve(session, team, req1)
@@ -246,13 +267,10 @@ def test_expired_carryover_not_available_and_not_consumed(session, team, leave_t
 
 def test_create_uses_available_including_carried(session, team, leave_type):
     """Tạo đơn xin 14 ngày khi quota còn 10 nhưng có carried 5 -> được tạo."""
-    year = _year()
-    leave.update_carry_policy({"expiry_mmdd": "12-31"})
     emp = team["employee"]
-    _set_balance(session, emp, leave_type, year - 1, total=12, used=7)
-    leave.rollover_leave(year - 1)  # carried 5
-    _set_balance(session, emp, leave_type, year, total=12, used=2)
     monday = _next_monday()
+    year = _setup_carried(session, emp, leave_type, monday)  # carried 5
+    _set_balance(session, emp, leave_type, year, total=12, used=2)
     # 14 ngày làm việc: 2 tuần + 4 ngày.
     req = _create(session, emp, leave_type, monday, monday + timedelta(days=17))
     assert req.days_count == 14
@@ -268,12 +286,9 @@ def test_create_uses_available_including_carried(session, team, leave_type):
 # ---------------------------------------------------------------------------
 
 def test_cancel_approved_refunds_quota_first_then_carryover(session, team, leave_type):
-    year = _year()
-    leave.update_carry_policy({"expiry_mmdd": "12-31"})
     emp = team["employee"]
-    _set_balance(session, emp, leave_type, year - 1, total=12, used=7)
-    leave.rollover_leave(year - 1)  # carried 5
     monday = _next_monday()
+    year = _setup_carried(session, emp, leave_type, monday)  # carried 5
     req = _create(session, emp, leave_type, monday, monday + timedelta(days=8))
     assert req.days_count == 7
     _approve(session, team, req)

@@ -2,7 +2,8 @@
 
 Mọi role đã đăng nhập đều xem được (kể cả nhân viên): ai muộn / ai chưa
 chấm / ai nghỉ / ai về sớm trong ngày, realtime theo giờ ICT.
-Phạm vi: admin/hr/employee = toàn công ty; manager = chỉ phòng của mình.
+Phạm vi: admin/hr = toàn công ty; manager = phòng mình quản lý;
+employee = chỉ phòng ban của mình (chốt 30/12/2026).
 """
 from datetime import datetime, time
 
@@ -109,36 +110,31 @@ def _get_today(client, email, password):
     return resp.get_json()
 
 
-def test_employee_sees_company_today(client, roster):
-    """Nhân viên gọi được 200, thấy toàn công ty, số liệu khớp."""
+def test_employee_sees_only_own_department(client, roster):
+    """Nhân viên chỉ thấy phòng ban của mình (Kỹ thuật), không lộ phòng khác."""
     data = _get_today(client, "minh@hrm.local", "Employee@123")
 
     assert data["date"] == roster["today"].isoformat()
     assert data["generated_at"]
-    assert data["scope"] == "company"
+    assert data["scope"] == ["Kỹ thuật"]
     assert data["counts"] == {
-        "present": 3, "late": 2, "onLeave": 1,
-        "notCheckedIn": 2, "earlyLeave": 1,
+        "present": 2, "late": 1, "onLeave": 1,
+        "notCheckedIn": 1, "earlyLeave": 0,
     }
 
-    # Đi muộn xếp theo giờ vào; ngưỡng muộn = 08:00 + 15' = 08:15.
+    # Đi muộn: chỉ người phòng mình; ngưỡng muộn = 08:00 + 15' = 08:15.
     late = data["late"]
-    assert [item["name"] for item in late] == ["Vũ Thị Trễ", "Lê Văn Muộn"]
-    assert [item["minutesLate"] for item in late] == [15, 45]
-    assert late[0]["employeeCode"] == "NV0008"
-    assert late[0]["checkInAt"].endswith("T08:30:00")
-    assert late[1]["checkInAt"].endswith("T09:00:00")
+    assert [item["name"] for item in late] == ["Lê Văn Muộn"]
+    assert [item["minutesLate"] for item in late] == [45]
+    assert late[0]["checkInAt"].endswith("T09:00:00")
 
-    # Chưa chấm xếp theo tên; người đã nghỉ việc + người nghỉ phép bị loại.
-    assert [item["name"] for item in data["notCheckedIn"]] == [
-        "An Văn A", "Bình Văn B"]
+    # Chưa chấm: chỉ phòng mình; người đã nghỉ việc + nghỉ phép bị loại,
+    # người phòng Kinh doanh (An Văn A) không xuất hiện.
+    assert [item["name"] for item in data["notCheckedIn"]] == ["Bình Văn B"]
 
     # Nghỉ phép: người có đơn đã duyệt bao hôm nay (dù chưa có bản ghi).
     assert [item["name"] for item in data["onLeave"]] == ["Phạm Thị Nghỉ"]
-
-    # Về sớm: ra lúc 15:00 trong khi ca tới 17:00; ra đúng 17:00 không tính.
-    assert [item["name"] for item in data["earlyLeave"]] == ["Hoàng Văn Sớm"]
-    assert data["earlyLeave"][0]["checkOutAt"].endswith("T15:00:00")
+    assert data["earlyLeave"] == []
 
     # Trạng thái của chính mình.
     assert data["myStatus"]["status"] == "present"
@@ -178,6 +174,13 @@ def test_admin_my_status_null_and_unauthenticated_401(client, roster):
     data = _get_today(client, "admin@hrm.local", "Admin@123")
     assert data["scope"] == "company"
     assert data["myStatus"] is None
+    # Admin vẫn thấy toàn công ty: cả 2 phòng, đủ mọi danh sách.
+    assert data["counts"] == {
+        "present": 3, "late": 2, "onLeave": 1,
+        "notCheckedIn": 2, "earlyLeave": 1,
+    }
+    assert [item["name"] for item in data["late"]] == ["Vũ Thị Trễ", "Lê Văn Muộn"]
+    assert [item["name"] for item in data["earlyLeave"]] == ["Hoàng Văn Sớm"]
 
     resp = client.get("/api/v1/stats/today")
     assert resp.status_code == 401

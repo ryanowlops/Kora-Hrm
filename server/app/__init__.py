@@ -54,7 +54,6 @@ _MODULE_BLUEPRINTS = [
     "chat",
     "stats",
     "notifications",
-    "admin",
     "holidays",
     "probation",
     "offer_letters",

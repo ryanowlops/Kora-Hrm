@@ -378,7 +378,10 @@ def reports_summary():
         "headcount": _headcount_by_department(department_ids),
         "attendance": _attendance_month(month, year, department_ids),
         "leave": _leave_month(month, year, department_ids),
-        "payroll": _payroll_month(month, year, department_ids),
+        # Quỹ lương chỉ admin/hr (khớp module Payroll chặn manager):
+        # manager nhận payroll=None, frontend ẩn thẻ/biểu đồ lương.
+        "payroll": (_payroll_month(month, year, department_ids)
+                    if user.role in ("admin", "hr") else None),
     })
 
 
@@ -487,6 +490,9 @@ def reports_export():
         "leave": _leave_export_rows,
     }
     builder = builders.get(export_type)
+    if export_type == "payroll" and user.role not in ("admin", "hr"):
+        raise ApiError(403, "FORBIDDEN",
+                       "Chỉ Admin/HR mới xuất được báo cáo lương.")
     if builder is None:
         raise ApiError(400, "INVALID_PARAMS",
                        "Tham số type phải là attendance, payroll hoặc leave.")
@@ -526,7 +532,9 @@ def overview():
 # Thống kê realtime HÔM NAY — mọi role đã đăng nhập đều xem được (kể cả
 # nhân viên), để ai cũng biết hôm nay ai muộn / ai chưa chấm / ai nghỉ.
 #   GET /stats/today
-# Phạm vi: admin/hr/employee = toàn công ty; manager = chỉ phòng ban của mình.
+# Phạm vi: admin/hr = toàn công ty; manager = phòng mình quản lý;
+# employee = chỉ phòng ban của mình (30/12/2026, trước đây employee thấy
+# chấm công toàn công ty).
 # Không thêm cột/bảng DB: earlyLeave tính lúc đọc từ giờ check-out so với
 # giờ kết thúc ca; notCheckedIn suy ra từ "đang làm việc mà chưa có bản ghi
 # hôm nay và không có đơn nghỉ đã duyệt bao hôm nay" (materialize chỉ lấp
@@ -585,15 +593,24 @@ def today_stats():
     user = load_current_user()
     today = _today()
 
-    # Phạm vi: admin/hr/employee = toàn công ty; manager = phòng của mình.
-    if user.role == "manager":
+    # Phạm vi: admin/hr = toàn công ty; manager = phòng mình quản lý;
+    # employee = phòng ban của mình (chưa gắn hồ sơ -> scope rỗng).
+    if user.role in ("admin", "hr"):
+        department_ids = None
+        scope = "company"
+    elif user.role == "manager":
         department_ids = _manager_department_ids(user)
         scope = [dept.name for dept in
                  Department.query.filter(Department.id.in_(department_ids))
                  .order_by(Department.name).all()] if department_ids else []
     else:
-        department_ids = None
-        scope = "company"
+        employee = user.employee if user is not None else None
+        department_ids = ([employee.department_id]
+                          if employee is not None
+                          and employee.department_id is not None else [])
+        scope = [dept.name for dept in
+                 Department.query.filter(Department.id.in_(department_ids))
+                 .order_by(Department.name).all()] if department_ids else []
 
     # Bản ghi chấm công hôm nay trong phạm vi.
     records_query = (Attendance.query

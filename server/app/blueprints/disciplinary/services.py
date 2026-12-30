@@ -99,7 +99,10 @@ def _check_scope(user, record) -> None:
     role = getattr(user, "role", None)
     if role == "manager":
         dept_ids = _manager_department_ids(user)
-        if record.employee.department_id not in dept_ids:
+        # Cùng scope với _scoped_query (join Employee + department_id):
+        # bản ghi hiện ở list thì mở chi tiết được, và ngược lại.
+        emp_dept = record.employee.department_id if record.employee else None
+        if emp_dept not in dept_ids:
             raise ApiError(
                 403,
                 "FORBIDDEN",

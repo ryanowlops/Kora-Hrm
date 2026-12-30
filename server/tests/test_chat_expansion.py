@@ -5,7 +5,7 @@ Quy tac: admin/hr thay toan cong ty; manager thay nhom/phong minh;
 employee chi thay cua minh (hoac tong + phong minh voi so lieu tong hop).
 Luong nguoi khac van khoa — neo hoi quy o cuoi file.
 """
-from datetime import date
+from datetime import date, timedelta
 
 from app.models import (
     Announcement,
@@ -41,13 +41,15 @@ def _setup(session):
                        email="ha@hrm.local", department_id=dept_ns.id)
     mai = make_employee(session, code="NV0005", full_name="Vũ Thị Mai",
                         email="mai@hrm.local", department_id=dept_ns.id)
-    # Lan thu viec den 15/12/2026; Hung thu viec da qua han 01/11/2026.
+    # Ngay ket thuc thu viec tuong doi tuong lai (khong ghim ngay cung):
+    # Lan con 60 ngay, Hung con 30 ngay.
+    lan_end = date.today() + timedelta(days=60)
     c_lan = Contract.query.filter_by(employee_id=lan.id).first()
     c_lan.contract_type = "Thử việc"
-    c_lan.end_date = date(2026, 12, 15)
+    c_lan.end_date = lan_end
     c_hung = Contract.query.filter_by(employee_id=hung.id).first()
     c_hung.contract_type = "Thử việc"
-    c_hung.end_date = date(2026, 11, 1)
+    c_hung.end_date = date.today() + timedelta(days=30)
     session.add(Holiday(date=date(2026, 1, 1), name="Tết Dương lịch",
                         is_national=True))
     session.add(Holiday(date=date(2026, 4, 30),
@@ -83,7 +85,7 @@ def _setup(session):
               role="employee", employee=lan)
     make_user(session, email="mai@hrm.local", password="Test@123",
               role="employee", employee=mai)
-    return {"lan": lan, "hung": hung}
+    return {"lan": lan, "hung": hung, "lan_end": lan_end}
 
 
 def _ask(client, email, password, question):
@@ -172,12 +174,12 @@ def test_probation_admin_lists_all(client, session):
 
 
 def test_probation_employee_sees_only_self(client, session):
-    _setup(session)
+    setup = _setup(session)
     data = _ask(client, "lan@hrm.local", "Test@123",
                 "Tôi có đang thử việc không?")
     assert data["mode"] == "live_data"
     assert "đang trong thời gian thử việc" in data["answer"]
-    assert "kết thúc 15/12/2026" in data["answer"]
+    assert f"kết thúc {setup['lan_end'].strftime('%d/%m/%Y')}" in data["answer"]
     assert "Đỗ Văn Hùng" not in data["answer"]
 
 

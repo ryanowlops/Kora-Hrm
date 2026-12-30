@@ -100,7 +100,11 @@ def list_types():
 @bp.get("/balance/me")
 @jwt_required()
 def my_balance():
-    _, employee = services.get_current_employee()
+    # Tài khoản thuần hệ thống (admin chưa gắn hồ sơ): trả rỗng thay vì 400
+    # để widget dashboard không hiện lỗi.
+    _, employee = services.get_current_employee_or_none()
+    if employee is None:
+        return jsonify(data=[])
     year = request.args.get("year", type=int)
     balances = services.get_my_balances(employee, year=year)
     return jsonify(

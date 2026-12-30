@@ -8,6 +8,7 @@ Covers:
 4. In-place KB update boundary: PUT /api/v1/kb/documents/<id> (HR=200, Employee=403).
 """
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 
 from app.blueprints.chat import services as chat_services
@@ -67,10 +68,15 @@ def test_llm_classifier_gate_skips_policy_and_general_queries():
 
 
 def test_quick_datetime_answer_returns_vn_date():
+    # Định dạng hiện tại: "Hôm nay là <thứ>, dd/mm/yyyy (bây giờ là HH:MM) nhé."
+    # (không còn hậu tố GMT+7) — vẫn kiểm tra ngày/giờ thật theo giờ VN.
+    before = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh"))
     ans = chat_tools._quick_datetime_answer("hôm nay thứ mấy?")
+    after = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh"))
     assert ans is not None
     assert "Hôm nay là" in ans
-    assert "GMT+7" in ans
+    assert any(d.strftime("%d/%m/%Y") in ans for d in (before, after))
+    assert any(d.strftime("%H:%M") in ans for d in (before, after))
 
 
 def test_split_chunks_prefers_vietnamese_heading_boundary():

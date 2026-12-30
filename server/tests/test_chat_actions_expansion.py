@@ -7,7 +7,7 @@ execute (POST /chat/actions/execute) moi thay doi du lieu. Phan quyen:
 - Thong bao: CHI admin/hr; employee/manager bi tu choi ro rang.
 - "Duyet don tang ca / doi ca": KHONG duoc roi vao decide_leave.
 """
-from datetime import date
+from datetime import date, timedelta
 
 from app.models import (
     Announcement,
@@ -139,27 +139,29 @@ def test_create_kudos_badge_detected(client, session):
 
 def test_create_shift_swap_detect_and_execute(client, session):
     users = _setup(session)
+    swap_day = date.today() + timedelta(days=14)
     data = _ask(client, "lan@hrm.local", "Test@123",
-                "đổi ca ngày 18/11 với Đỗ Văn Hùng")
+                f"đổi ca ngày {swap_day.strftime('%d/%m/%Y')} với Đỗ Văn Hùng")
     assert data["mode"] == "action"
     action = data["action"]
     assert action["type"] == "create_shift_swap"
     assert action["payload"]["target_id"] == users["hung"].id
-    assert action["payload"]["work_date"] == "2026-11-18"
+    assert action["payload"]["work_date"] == swap_day.isoformat()
 
     r = _execute(client, "lan@hrm.local", "Test@123", action)
     assert r.status_code == 200, r.get_json()
     assert "Đã tạo đơn đổi ca" in r.get_json()["result_text"]
     created = ShiftSwapRequest.query.filter_by(
-        requester_id=users["lan"].id, work_date=date(2026, 11, 18)).first()
+        requester_id=users["lan"].id, work_date=swap_day).first()
     assert created is not None
     assert created.status == ShiftSwapRequest.STATUS_PENDING
 
 
 def test_create_shift_swap_past_date_asks(client, session):
     _setup(session)
+    past_day = date.today() - timedelta(days=7)
     data = _ask(client, "lan@hrm.local", "Test@123",
-                "đổi ca ngày 10/11 với Đỗ Văn Hùng")
+                f"đổi ca ngày {past_day.strftime('%d/%m/%Y')} với Đỗ Văn Hùng")
     assert data.get("action") is None
     assert "đã qua rồi" in data["answer"]
 

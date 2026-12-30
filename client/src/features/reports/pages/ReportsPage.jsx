@@ -149,6 +149,7 @@ export default function ReportsPage() {
               value={leave?.totalRequests ?? 0}
               sub={`Tổng ${formatNumber(leave?.totalDays ?? 0)} ngày nghỉ trong tháng`}
             />
+            {data.payroll && (
             <StatCard
               label="Chi phí lương"
               value={formatVND(data.payroll?.totalCost ?? 0)}
@@ -156,6 +157,7 @@ export default function ReportsPage() {
                 ? `Kỳ lương ${String(data.payroll.period.month).padStart(2, '0')}/${data.payroll.period.year} · ${data.payroll.employeeCount} nhân viên`
                 : 'Chưa có kỳ lương nào'}
             />
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -174,6 +176,7 @@ export default function ReportsPage() {
               </CardBody>
             </Card>
 
+            {data.payroll && (
             <Card>
               <CardHeader
                 title="Chi phí lương theo phòng ban"
@@ -206,6 +209,7 @@ export default function ReportsPage() {
                 )}
               </CardBody>
             </Card>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -273,6 +277,7 @@ export default function ReportsPage() {
                 >
                   Tải CSV chấm công
                 </Button>
+                {data.payroll && (
                 <Button
                   variant="secondary"
                   loading={downloading === 'payroll'}
@@ -280,6 +285,7 @@ export default function ReportsPage() {
                 >
                   Tải CSV lương
                 </Button>
+                )}
                 <Button
                   variant="secondary"
                   loading={downloading === 'leave'}

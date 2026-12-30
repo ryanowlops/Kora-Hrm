@@ -70,10 +70,16 @@ def _approve_full(session, team, request):
     return leave.hr_decision(request.id, {"decision": "approved", "note": ""})
 
 
-def _balance(session, employee_id, leave_type_id, year=2026):
-    return session.query(LeaveBalance).filter_by(
-        employee_id=employee_id, leave_type_id=leave_type_id,
-        year=year).first()
+def _balance(session, employee_id, leave_type_id, year=None):
+    """Balance của năm chứa đơn nghỉ (mặc định: row năm mới nhất).
+
+    Không ghim năm cứng: đơn tương lai qua năm mới trừ vào balance năm đó.
+    """
+    query = session.query(LeaveBalance).filter_by(
+        employee_id=employee_id, leave_type_id=leave_type_id)
+    if year is not None:
+        query = query.filter_by(year=year)
+    return query.order_by(LeaveBalance.year.desc()).first()
 
 
 # ---------------------------------------------------------------------------
@@ -484,41 +490,48 @@ class TestCancelApproved:
         assert req.days_count == 5
         _approve_full(session, team, req)
         assert _balance(session, team["employee"].id,
-                        leave_type.id).used_days == 5
+                        leave_type.id, year=mon.year).used_days == 5
         assert len(_on_leave_days(session, team["employee"].id,
                                   mon, fri)) == 5
         cancelled = leave.cancel_approved_leave(req.id)
         assert cancelled.status == "cancelled"
         assert _balance(session, team["employee"].id,
-                        leave_type.id).used_days == 0
+                        leave_type.id, year=mon.year).used_days == 0
         assert _on_leave_days(session, team["employee"].id, mon, fri) == []
 
     def test_cancel_mixed_keeps_past_refunds_future(
             self, app, session, team, leave_type):
-        past_mon, _ = _past_workweek()
-        fut_mon, _ = _future_workweek()
-        from_date = past_mon + timedelta(days=3)   # Thứ 5 tuần trước
-        to_date = fut_mon + timedelta(days=2)      # Thứ 4 tuần tới
+        # 5 ngày làm việc liên tiếp quanh hôm nay: 2 ngày quá khứ +
+        # hôm nay và 2 ngày tới (tương lai theo quy ước >= hôm nay).
+        # Không dựa vào "tuần trước/tuần tới" vì khoảng đó chứa thêm
+        # ngày làm việc ở giữa và vỡ khi qua năm mới.
+        today = date.today()
+        past_days, day = [], today - timedelta(days=1)
+        while len(past_days) < 2:
+            if day.weekday() < 5:
+                past_days.append(day)
+            day -= timedelta(days=1)
+        past_days.reverse()
+        future_days, day = [], today
+        while len(future_days) < 3:
+            if day.weekday() < 5:
+                future_days.append(day)
+            day += timedelta(days=1)
+        from_date, to_date = past_days[0], future_days[-1]
         req = _create_range(session, team["employee"], leave_type,
                             from_date, to_date)
-        # Ngày làm việc: T5+T6 tuần trước (2, quá khứ)
-        # + T2+T3+T4 tuần tới (3, tương lai).
         assert req.days_count == 5
         _approve_full(session, team, req)
         assert _balance(session, team["employee"].id,
-                        leave_type.id).used_days == 5
+                        leave_type.id, year=from_date.year).used_days == 5
         cancelled = leave.cancel_approved_leave(req.id)
         assert cancelled.status == "cancelled"
         # Chỉ hoàn 3 ngày tương lai; 2 ngày quá khứ vẫn trừ phép.
         assert _balance(session, team["employee"].id,
-                        leave_type.id).used_days == 2
+                        leave_type.id, year=from_date.year).used_days == 2
         # on_leave tương lai bị xóa, on_leave quá khứ giữ nguyên.
-        past_days = _on_leave_days(session, team["employee"].id,
-                                   from_date, past_mon + timedelta(days=4))
-        future_days = _on_leave_days(session, team["employee"].id,
-                                     fut_mon, to_date)
-        assert len(past_days) == 2
-        assert future_days == []
+        assert sorted(_on_leave_days(session, team["employee"].id,
+                                     from_date, to_date)) == past_days
 
     def test_cancel_approved_requires_approved_status(
             self, app, session, team, leave_type):
@@ -564,7 +577,7 @@ def test_hr_can_cancel_approved_via_http(
     assert resp.status_code == 200, resp.get_json()
     assert resp.get_json()["status"] == "cancelled"
     assert _balance(session, team["employee"].id,
-                    leave_type.id).used_days == 0
+                    leave_type.id, year=mon.year).used_days == 0
 
 
 def test_employee_cancel_approved_via_old_route_still_blocked(

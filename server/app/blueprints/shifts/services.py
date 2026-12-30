@@ -370,8 +370,11 @@ def delete_assignment(user, assignment_id):
 
 
 def my_schedule(user, month_str):
-    """Lich ca cua chinh nhan vien trong thang YYYY-MM."""
-    employee = _require_current_employee(user)
+    """Lich ca cua chinh nhan vien trong thang YYYY-MM.
+
+    Tai khoan thuan he thong (admin chua gan ho so) -> lich rong thay vi 400.
+    """
+    employee = _current_employee(user)
     try:
         year_str, mon_str = month_str.split("-")
         first = date(int(year_str), int(mon_str), 1)
@@ -383,6 +386,8 @@ def my_schedule(user, month_str):
         last = date(first.year, 12, 31)
     else:
         last = date(first.year, first.month + 1, 1) - timedelta(days=1)
+    if employee is None:
+        return []
     items = (
         ShiftAssignment.query.filter(
             ShiftAssignment.employee_id == employee.id,

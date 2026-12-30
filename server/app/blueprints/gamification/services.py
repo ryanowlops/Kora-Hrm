@@ -343,6 +343,9 @@ def require_employee(user):
 # ---------------------------------------------------------------------------
 
 def my_points(user):
+    # Admin thuần hệ thống chưa gắn hồ sơ: điểm 0 thay vì 400.
+    if getattr(user, "employee_id", None) is None:
+        return {"balance": 0, "total_earned": 0, "total_spent": 0, "recent": []}
     employee = require_employee(user)
     sync_points(employee.id)
     db.session.commit()
