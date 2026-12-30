@@ -23,19 +23,19 @@ def _seed_analytics(session):
 
     e1 = make_employee(
         session, department_id=d_eng.id, code="NV101", email="nv101@test.local",
-        full_name="Nguyễn An", start_date=date.today() - timedelta(days=900),
+        full_name="Nguyễn An", start_date=__import__("datetime").datetime.now(__import__("zoneinfo").ZoneInfo("Asia/Ho_Chi_Minh")).date() - timedelta(days=900),
     )
     e2 = make_employee(
         session, department_id=d_eng.id, code="NV102", email="nv102@test.local",
-        full_name="Trần Bình", start_date=date.today() - timedelta(days=200),
+        full_name="Trần Bình", start_date=__import__("datetime").datetime.now(__import__("zoneinfo").ZoneInfo("Asia/Ho_Chi_Minh")).date() - timedelta(days=200),
     )
     e3 = make_employee(
         session, department_id=d_sales.id, code="NV103", email="nv103@test.local",
-        full_name="Lê Chi", start_date=date.today() - timedelta(days=100),
+        full_name="Lê Chi", start_date=__import__("datetime").datetime.now(__import__("zoneinfo").ZoneInfo("Asia/Ho_Chi_Minh")).date() - timedelta(days=100),
     )
     e_res = make_employee(
         session, department_id=d_sales.id, code="NV104", email="nv104@test.local",
-        full_name="Phạm Dũng", status="resigned", start_date=date.today() - timedelta(days=500),
+        full_name="Phạm Dũng", status="resigned", start_date=__import__("datetime").datetime.now(__import__("zoneinfo").ZoneInfo("Asia/Ho_Chi_Minh")).date() - timedelta(days=500),
     )
 
     u_admin = make_user(session, "admin_da@test.local", "Pass@123", "admin", employee=e1)
@@ -45,17 +45,17 @@ def _seed_analytics(session):
     Contract.query.filter_by(employee_id=e2.id).update({"status": "expired"})
     session.add(Contract(
         employee_id=e1.id, contract_type="chinh_thuc",
-        start_date=date.today() - timedelta(days=800), status="active",
+        start_date=__import__("datetime").datetime.now(__import__("zoneinfo").ZoneInfo("Asia/Ho_Chi_Minh")).date() - timedelta(days=800), status="active",
         base_salary=25_000_000, allowance=2_000_000,
     ))
     session.add(Contract(
         employee_id=e3.id, contract_type="thu_viec",
-        start_date=date.today() - timedelta(days=30), status="active",
+        start_date=__import__("datetime").datetime.now(__import__("zoneinfo").ZoneInfo("Asia/Ho_Chi_Minh")).date() - timedelta(days=30), status="active",
         base_salary=12_000_000, allowance=1_000_000,
     ))
 
     # Payroll periods (prev + current for MoM delta)
-    today = date.today()
+    today = __import__("datetime").datetime.now(__import__("zoneinfo").ZoneInfo("Asia/Ho_Chi_Minh")).date()
     prev_d = today.replace(day=1) - timedelta(days=1)
     p_prev = PayrollPeriod(month=prev_d.month, year=prev_d.year, standard_workdays=22, status="locked")
     p_curr = PayrollPeriod(month=today.month, year=today.year, standard_workdays=22, status="draft")

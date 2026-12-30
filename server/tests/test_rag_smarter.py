@@ -74,7 +74,9 @@ def _seed(session):
     sick = LeaveType(name="Nghỉ ốm", paid=True, annual_quota_days=5)
     session.add(sick)
     session.flush()
-    today = date.today()
+    from zoneinfo import ZoneInfo
+    from datetime import datetime
+    today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
     session.add(LeaveRequest(
         employee_id=lan.id, leave_type_id=sick.id, from_date=today,
         to_date=today, days_count=1, reason="Ốm", status="approved"))

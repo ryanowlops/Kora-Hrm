@@ -252,7 +252,8 @@ def test_tool_loop_benchmark(app, session, monkeypatch):
         assert res["agent_meta"]["mode"] == "tool_loop", (question, res)
         assert res["agent_meta"]["toolsUsed"] == [tool_name], question
         assert expect in res["answer"], (question, res["answer"])
-    assert set(provider.tools_seen) == tool_loop.TOOL_NAMES
+    assert 0 < len(provider.tools_seen) <= 20  # thu hẹp theo nhóm nghiệp vụ
+    assert set(provider.tools_seen) <= tool_loop.TOOL_NAMES
 
     # Đa vòng: 2 tool nối tiếp trong 1 câu hỏi.
     res = chat_services.ask_question(

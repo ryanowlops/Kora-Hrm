@@ -188,3 +188,18 @@ hoạch phát triển và người kèm cặp gợi ý; kèm phân tích vị tr
 hai là **hỗ trợ quyết định bằng bằng chứng** — quyết định bổ nhiệm/giữ
 chân cuối cùng thuộc con người, đúng giới hạn các hãng thương mại tự đặt.
 Benchmark: `pytest tests/test_forecast_succession.py` (10 case).
+
+## Eval agent doanh nghiệp (31/12/2026)
+
+Bộ eval hội thoại 42 case tại `server/tests/test_agent_eval_enterprise.py`:
+câu đa bước/ghép ý, mơ hồ cần hỏi lại, nối tiếp ngữ cảnh, không dấu/viết
+tắt, chính sách + số liệu, vượt quyền, dữ liệu thiếu, hành động ghi cần
+xác nhận, câu bẫy bịa số, câu ngoài phạm vi. Chấm tự động tiêu chí kiểm
+chứng được (mode, dữ kiện bắt buộc/cấm, hỏi lại, provenance, số tool phơi
+cho model ≤20). Baseline trước đợt sửa: 19/42; sau sửa routing
+policy-vs-data, cổng phạm vi, kế thừa thực thể, thu hẹp tool theo nhóm
+nghiệp vụ, verifier số liệu bằng code, tham số tool thật: 42/42.
+
+Lưu ý trung thực: provider giả lập trong pytest đo harness/routing/
+phân quyền/grounding, không đo chất lượng model thật; live eval bằng
+provider thật cần chạy riêng khi đổi model/prompt.

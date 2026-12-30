@@ -800,7 +800,7 @@ _EFFORT_BUDGETS = {
     "medium": (900, ""),
     "high": (1600, "Phân tích sâu: kết luận trước, bằng chứng, nguyên nhân khả thi ghi rõ suy luận, giới hạn dữ liệu; không quyết định nhân sự cho từng người.\n"),
 }
-_EFFORT_TEMPERATURES = {"low": 0.4, "medium": 0.65, "high": 0.75}
+_EFFORT_TEMPERATURES = {"low": 0.2, "medium": 0.35, "high": 0.5}
 
 
 def _user_context_block(user) -> str:
@@ -811,7 +811,10 @@ def _user_context_block(user) -> str:
     role_vi = {"admin": "Quản trị viên", "hr": "phòng HR",
                "manager": "Trưởng phòng", "employee": "Nhân viên"}.get(
                    getattr(user, "role", ""), getattr(user, "role", ""))
-    parts = [f"vai trò {role_vi}"]
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo as _ZI
+    _today = _dt.now(_ZI("Asia/Ho_Chi_Minh")).date()
+    parts = [f"vai trò {role_vi}", f"hôm nay {_today.isoformat()}"]
     emp = getattr(user, "employee", None)
     if emp is not None:
         if getattr(emp, "department", None) is not None:
@@ -862,7 +865,7 @@ def _ask_ai(question: str, contexts: list[dict],
         f"{tool_block}"
         "Tài liệu tham khảo:\n" + "\n\n---\n\n".join(references)
     )
-    chat_temperature = _EFFORT_TEMPERATURES.get(effort, 0.65)
+    chat_temperature = _EFFORT_TEMPERATURES.get(effort, 0.35)
     raw = None
     for attempt in range(2):
         try:
@@ -885,6 +888,8 @@ def _ask_ai(question: str, contexts: list[dict],
     if not raw or not str(raw).strip():
         return None, None
     text = str(raw).strip()
+    _evidence = "\n".join(r["text"] for r in contexts) + "\n" + (tool_data or "")
+    text = chat_trust.strip_unsupported_number_sentences(text, _evidence)
     # Một số provider bị ép trả JSON (response_format) -> bóc trường answer nếu có.
     if text.startswith("{"):
         try:
@@ -923,7 +928,7 @@ def _ask_conversational(
         history_block = f"Hội thoại gần đây:\n{turns}\n\n"
     user_prompt = (f"{effort_hint}{_user_context_block(user)}{memory_block}"
                    f"{history_block}Tin nhắn hiện tại: {question}")
-    chat_temperature = _EFFORT_TEMPERATURES.get(effort, 0.65)
+    chat_temperature = _EFFORT_TEMPERATURES.get(effort, 0.35)
     try:
         raw = provider.chat_completion(
             CONVERSATIONAL_SYSTEM_PROMPT, user_prompt,
@@ -967,12 +972,14 @@ def _extractive_answer(contexts: list[dict], question: str = "") -> str:
             key=lambda x: -sum(1 for k in keywords if k in _fold_accents(x)))
         picked = [x for x in scored[:3]
                   if not keywords or any(k in _fold_accents(x) for k in keywords)]
-        excerpt = " ".join(picked) if picked else text[:400]
+        excerpt = "\n".join(picked) if picked else text[:400]
+        excerpt = _clean_excerpt(excerpt)
         if len(excerpt) > 600:
             excerpt = excerpt[:600].rstrip() + "…"
         page = f", trang {ctx['page_no']}" if ctx.get("page_no") else ""
+        quoted = "\n> ".join(excerpt.split("\n"))
         lines.append(
-            f"\n**Trích từ tài liệu {ctx['document_title']}**{page}:\n\n> {excerpt}")
+            f"\n**Trích từ tài liệu {ctx['document_title']}**{page}:\n\n> {quoted}")
     lines.append(
         "\n(Trích nguyên văn phần liên quan nhất — hỏi lại sau ít phút để "
         "Kora diễn giải đầy đủ, hoặc liên hệ HR.)")
@@ -1426,6 +1433,25 @@ def _ask_question_impl(
             "model_used": model_used,
         }
 
+    # Câu lạc đề rõ ràng: từ chối lịch sự + gợi ý đúng khả năng.
+    if not attachment and chat_trust.is_out_of_scope(question):
+        elapsed_ms = max(1, round((time.perf_counter() - t_start) * 1000))
+        answer = chat_trust.OUT_OF_SCOPE_ANSWER
+        agent_meta = chat_agent.build_single_step_meta(
+            user, tool_label="Ngoài phạm vi nhân sự", tool_key="out_of_scope",
+            mode="live_data", duration_ms=elapsed_ms,
+            detail="Không tra dữ liệu/quy chế cho câu lạc đề",
+            routing={"used_llm": False, "reason": "out_of_scope",
+                     "label": "Phạm vi (0 LLM)"},
+            model_used="Fast-Path (0 LLM)")
+        log = ChatLog(user_id=user.id, question=question, answer=answer,
+                      sources=[{"_meta": {"mode": "live_data"}},
+                               {"_agent": agent_meta}])
+        db.session.add(log); db.session.commit()
+        return {"answer": answer, "sources": [], "mode": "live_data",
+                "retrieval_mode": None, "action": None,
+                "agent_meta": agent_meta, "model_used": "Fast-Path (0 LLM)"}
+
     # Hỏi lại khi thiếu thực thể bắt buộc (đại từ không có tiền lệ, tra
     # hồ sơ/lương/nghỉ của "ai" chưa rõ) — không đoán, không gọi tool.
     if not attachment:
@@ -1581,7 +1607,13 @@ def _ask_question_impl(
     _folded_q = _fold_accents(question or "")
     _policy_only = (any(k in _folded_q for k in _POLICY_CUES)
                     and not any(k in _folded_q for k in _DATA_CUES))
-    if detected is None and mode_sel != "fast_path" and not _policy_only:
+    if _policy_only:
+        # Câu thuần quy chế: keyword tool không được giành quyền của RAG.
+        detected = None
+    _compound = bool(detected) and any(
+        k in _folded_q for k in (" va ", " dong thoi ", " kem ", " + "))
+    if (detected is None or _compound) and mode_sel != "fast_path" \
+            and not _policy_only:
         loop_res = chat_tool_loop.try_tool_loop(
             user, question, history=_recent_history(user.id),
             memory_block=memory_block, effort=effort_sel,
@@ -1614,7 +1646,19 @@ def _ask_question_impl(
                     "agent_meta": agent_meta, "model_used": model_used}
 
     # 2) Single-pass Tool layer (giữ tối ưu số câu SQL cho PostgreSQL)
-    live_res = chat_tools.try_answer_rich(user, question)
+    # Kế thừa thực thể lượt trước cho câu nối tiếp (phòng/người/mã NV).
+    _hist = _recent_history(user.id)
+    _ent = chat_trust.history_entities(_hist)
+    _q_for_tool = question
+    _fq = _fold_accents(question or "")
+    if any(k in _fq for k in ("phong nay", "phong do", "phong ban do")) \
+            and _ent.get("department"):
+        _q_for_tool = question + f" (phòng {_ent['department']})"
+    if any(k in _fq for k in ("nguoi do", "nguoi nay", "ban ay", "anh ay",
+                              "chi ay")) and (_ent.get("code") or _ent.get("name")):
+        _q_for_tool = question + f" ({_ent.get('code') or _ent.get('name')})"
+    live_res = None if _policy_only else chat_tools.try_answer_rich(
+        user, _q_for_tool)
     if live_res is not None:
         live_answer = live_res["answer"]
         widget = live_res.get("widget")
@@ -1646,11 +1690,13 @@ def _ask_question_impl(
                         "luận). Không tự chấm điểm/xếp hạng/đề xuất quyết định nhân sự cho từng người; chỉ trình bày dữ kiện để con người tự quyết. Kiến thức quản trị chung "
                         "được dùng nhưng tách rõ khỏi số liệu công ty.",
                         f"{effort_hint}{memory_block}{hist_block}Câu hỏi: {question}\n\nSố liệu thật từ DB:\n{live_answer}",
-                        temperature=_EFFORT_TEMPERATURES.get(effort_sel, 0.65),
+                        temperature=_EFFORT_TEMPERATURES.get(effort_sel, 0.35),
                         json_mode=False, max_tokens=effort_max_tok,
                     )
                     if synth and synth.strip():
-                        live_answer = f"{synth.strip()}\n\n---\n\n**Số liệu chi tiết:**\n\n{live_answer}"
+                        synth = chat_trust.strip_unsupported_number_sentences(
+                            synth.strip(), live_answer)
+                        live_answer = f"{synth}\n\n---\n\n**Số liệu chi tiết:**\n\n{live_answer}"
                         model_used = getattr(provider, "last_used_model", None) or getattr(provider, "model", None) or explicit_llm or configured_model
                         routing = {
                             "used_llm": True,

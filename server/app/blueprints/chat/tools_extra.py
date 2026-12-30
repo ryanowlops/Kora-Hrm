@@ -217,10 +217,13 @@ def tool_expiring_contracts(user, **_args) -> tuple[str, dict | None]:
 # 3. Tra cứu hồ sơ nhân viên (Employee Lookup — RBAC nghiêm ngặt)
 # ---------------------------------------------------------------------------
 
-def tool_employee_lookup(user, question: str = "", **_args) -> tuple[str, dict | None]:
+def tool_employee_lookup(user, question: str = "", query: str = "",
+                         **_args) -> tuple[str, dict | None]:
     base = _helpers()
     role = getattr(user, "role", "employee")
     me = base._employee_of(user)
+    if query:
+        question = f"{question} {query}".strip()
     folded = base._fold(question)
     q_low = (question or "").lower()
 
@@ -271,8 +274,19 @@ def tool_employee_lookup(user, question: str = "", **_args) -> tuple[str, dict |
     for emp in pool:
         code = (emp.code or "").strip().lower()
         full = base._fold(emp.full_name or "")
-        if (code and code in q_low) or (full and full in folded):
+        given = full.split()[-1] if full.split() else ""
+        if (code and code in q_low) or (full and full in folded) \
+                or (given and len(given) >= 3
+                    and f" {given}" in f" {folded}"):
             matches.append(emp)
+    # Tên ngắn trùng nhiều người: chỉ giữ khi duy nhất, còn lại để
+    # tầng trên hỏi lại thay vì đoán.
+    if len(matches) > 1 and not any(
+            base._fold(m.full_name or "") in folded
+            or (m.code or "").lower() in q_low for m in matches):
+        names = ", ".join(f"{m.full_name} ({m.code})" for m in matches[:5])
+        return (f"Có {len(matches)} nhân viên khớp tên gọi tắt: {names}. "
+                "Bạn nêu rõ họ tên đầy đủ hoặc mã NV nhé.", None)
 
     # Nếu không khớp họ tên đầy đủ, thử khớp phòng ban được nhắc trong câu hỏi
     if not matches:
@@ -926,13 +940,15 @@ def _dept_stats(dept, since):
             "leave_days60": leave_days, "pending": pending}
 
 
-def tool_department_compare(user, question: str = "", **_args) -> tuple[str, dict | None]:
+def tool_department_compare(user, question: str = "",
+                            department_a: str = "", department_b: str = "",
+                            **_args) -> tuple[str, dict | None]:
     """So sánh 2 phòng ban được nhắc tên: sĩ số, đi muộn, phép, đơn chờ (60 ngày)."""
     base = _helpers()
     role = getattr(user, "role", "employee")
     if role not in ("admin", "hr", "manager"):
         return ("So sánh phòng ban chỉ dành cho Trưởng phòng, HR và Quản trị viên.", None)
-    folded = base._fold(question)
+    folded = base._fold(f"{question} {department_a} {department_b}")
     named = [d for d in Department.query.all()
              if d.name and base._fold(d.name) in folded]
     if len(named) < 2:
@@ -964,11 +980,14 @@ def tool_department_compare(user, question: str = "", **_args) -> tuple[str, dic
     return text, widget
 
 
-def tool_employee_leave_history(user, question: str = "", **_args) -> tuple[str, dict | None]:
+def tool_employee_leave_history(user, question: str = "", query: str = "",
+                                **_args) -> tuple[str, dict | None]:
     """Lịch sử đơn nghỉ của 1 nhân viên (tên/mã trong câu hỏi), ép RBAC."""
     base = _helpers()
     role = getattr(user, "role", "employee")
     me = base._employee_of(user)
+    if query:
+        question = f"{question} {query}".strip()
     folded = base._fold(question)
     q_low = (question or "").lower()
     if role == "employee":
@@ -1032,9 +1051,10 @@ def tool_top_performers(user, question: str = "", limit: int = 10,
         emp_q = emp_q.filter(Employee.id.in_(sorted(ids) or [-1]))
     employees = emp_q.all()
     if department:
-        dept_folded = department.strip().lower()
+        dept_folded = base._fold(department.strip())
         employees = [e for e in employees
-                     if e.department and dept_folded in e.department.name.lower()]
+                     if e.department
+                     and dept_folded in base._fold(e.department.name)]
     if not employees:
         return "Chưa có nhân viên nào trong phạm vi của bạn để trình bày dữ kiện hiệu suất.", None
     ids = [e.id for e in employees]

@@ -538,10 +538,17 @@ def tool_team_overview(user, **_args) -> str:
             f"{total} nhân viên đang làm việc, {on_leave_today} người đang nghỉ phép."
         )
     total_departments = Department.query.count()
+    breakdown = "; ".join(
+        f"{name} {n} người" for _id, name, n in (
+            db.session.query(Department.id, Department.name,
+                             func.count(Employee.id))
+            .join(Employee, Employee.department_id == Department.id)
+            .filter(Employee.status != Employee.STATUS_RESIGNED)
+            .group_by(Department.id, Department.name).all()))
     return (
         f"Tổng quan công ty hôm nay ({_fmt_date(today)}): {total} nhân viên "
-        f"đang làm việc thuộc {total_departments} phòng ban, "
-        f"{on_leave_today} người đang nghỉ phép."
+        f"đang làm việc thuộc {total_departments} phòng ban "
+        f"({breakdown}), {on_leave_today} người đang nghỉ phép."
     )
 
 
@@ -1527,8 +1534,18 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
             or "phong nao dong" in folded or "si so cac phong" in folded):
         return "department_headcount", {}
 
+    if any(k in folded for k in ("phep cua toi con", "phep con lai cua toi",
+                                  "con may ngay phep", "so ngay phep con")):
+        return "leave_balance", {}
+
+    if "ho so" in folded and any(
+            f" {k}" in f" {folded}" for k in ("anh ", "chi ", "ban ")):
+        return "employee_lookup", {}
+
     if ("si so" in folded or "bao nhieu nhan vien" in folded
-            or "tong nhan vien" in folded or "nhan su phong" in folded):
+            or "tong nhan vien" in folded or "nhan su phong" in folded
+            or ("phong" in folded and "bao nhieu nguoi" in folded)
+            or ("cong ty" in folded and "bao nhieu nguoi" in folded)):
         return "team_overview", {}
 
     return None

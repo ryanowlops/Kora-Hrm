@@ -147,7 +147,7 @@ TOOL_LABELS = {
     "agent_capabilities": "Liệt kê năng lực Kora AI",
     "department_compare": "So sánh hai phòng ban",
     "employee_leave_history": "Lịch sử nghỉ của nhân viên",
-    "top_performers": "Xếp hạng nhân viên hiệu suất tốt",
+    "top_performers": "Dữ kiện hiệu suất nhân sự",
     "who_on_leave": "Ai đang nghỉ phép",
     "probation_overview": "Tổng quan thử việc",
     "disciplinary_records": "Biên bản kỷ luật",
@@ -329,6 +329,15 @@ def _detect_multi_intents(question: str) -> list[tuple[str, dict]]:
         )
         add("export_file", {"dataset": ds, "fmt": fmt, "month": month, "year": year})
 
+    # Câu ghép 2 ý tự nhiên: tách mệnh đề theo dấu nối, detect từng ý.
+    if len(plan) < 2:
+        clauses = re.split(r"\s+(?:và|rồi|đồng thời|kèm)\s+|,", question or "")
+        for clause in clauses:
+            if len(clause.strip()) < 8:
+                continue
+            det = chat_tools.detect_intent(clause)
+            if det:
+                add(det[0], det[1] or {})
     # Chỉ dùng multi-step khi thật sự có >= 2 bước độc lập
     return plan if len(plan) >= 2 else []
 
@@ -655,10 +664,13 @@ def try_run_multi_step(user, question: str, model_override: str | None = None,
                     "chung được dùng nhưng phải tách rõ khỏi số liệu công ty.",
                     f"{memory_block}{history_block}Câu hỏi: {question}\n\n"
                     f"Dữ liệu thật từ hệ thống:\n{answer}",
-                    temperature=0.65, json_mode=False,
+                    temperature=0.35, json_mode=False,
                     max_tokens=1600 if effort == "high" else 1000)
                 if synth and synth.strip():
-                    answer = synth.strip() + "\n\n---\n\n**Số liệu chi tiết:**\n\n" + answer
+                    from app.blueprints.chat import trust as _trust
+                    synth = _trust.strip_unsupported_number_sentences(
+                        synth.strip(), answer)
+                    answer = synth + "\n\n---\n\n**Số liệu chi tiết:**\n\n" + answer
                     model_used = (getattr(provider, "last_used_model", None)
                                   or getattr(provider, "model", None) or model_used)
                     routing = {"used_llm": True, "reason": "llm_reasoning_synthesis",

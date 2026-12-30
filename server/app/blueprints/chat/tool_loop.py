@@ -35,13 +35,14 @@ _QUERY = {"type": "string",
 _DEPT = {"type": "string", "description": "Tên phòng ban nếu câu hỏi nhắc tới"}
 
 
-def _spec(name, description, props=None):
+def _spec(name, description, props=None, required=None):
     return {
         "name": name,
         "description": description,
         "parameters": {
             "type": "object",
             "properties": props or {},
+            "required": required or [],
             "additionalProperties": False,
         },
     }
@@ -51,8 +52,8 @@ def _spec(name, description, props=None):
 # ý vắng mặt: xuất file + liệt kê năng lực đi đường deterministic riêng.
 TOOL_SPECS = [
     _spec("leave_balance", "Số ngày phép còn lại của chính người hỏi"),
-    _spec("payslip", "Phiếu lương/bảng lương (của mình; manager/hr/admin xem theo phạm vi)",
-          {"month": _MONTH, "year": _YEAR}),
+    _spec("payslip", "Phiếu lương/bảng lương (của mình; manager/hr/admin xem theo phạm vi). Không dùng cho quỹ lương phòng ban — dùng payroll_deep_analytics.",
+          {"month": _MONTH, "year": _YEAR, "query": _QUERY}),
     _spec("attendance", "Tổng hợp chấm công của chính người hỏi theo tháng",
           {"month": _MONTH, "year": _YEAR}),
     _spec("who_on_leave", "Ai đang nghỉ phép vào một ngày cụ thể",
@@ -72,17 +73,18 @@ TOOL_SPECS = [
           {"month": _MONTH, "year": _YEAR}),
     _spec("attrition_risk", "Dữ kiện tổng hợp liên quan biến động nhân sự (không xếp hạng cá nhân)"),
     _spec("expiring_contracts", "Hợp đồng sắp hết hạn hoặc hợp đồng của mình"),
-    _spec("employee_lookup", "Tra cứu hồ sơ 1 nhân viên theo tên/mã NV/phòng ban",
-          {"query": _QUERY}),
+    _spec("employee_lookup", "Tra cứu hồ sơ 1 nhân viên theo tên/mã NV. Không dùng cho danh sách phòng ban.",
+          {"query": _QUERY}, required=["query"]),
     _spec("assets_overview", "Tài sản/thiết bị được cấp phát, kho tài sản"),
     _spec("training_overview", "Khoá học/đào tạo, tiến độ học"),
     _spec("performance_overview", "OKR/KPI/đánh giá hiệu suất"),
     _spec("rewards_leaderboard", "Điểm thưởng của người hỏi và quà đổi thưởng"),
     _spec("birthdays_milestones", "Sinh nhật, nhân viên mới trong tháng"),
     _spec("my_schedule", "Lịch ca làm việc tuần này của chính người hỏi"),
-    _spec("department_compare", "So sánh hai phòng ban: sĩ số, đi muộn, phép, đơn chờ"),
+    _spec("department_compare", "So sánh hai phòng ban: sĩ số, đi muộn, phép, đơn chờ. Truyền đủ 2 tên phòng.",
+          {"department_a": _DEPT, "department_b": _DEPT}),
     _spec("employee_leave_history", "Lịch sử đơn nghỉ của 1 nhân viên theo tên/mã",
-          {"query": _QUERY}),
+          {"query": _QUERY}, required=["query"]),
     _spec("top_performers", "Dữ kiện hiệu suất/OKR/kudos trong phạm vi quyền (không xếp hạng cá nhân)",
           {"limit": {"type": "integer", "description": "Số người lấy, mặc định 10"},
            "department": _DEPT}),
@@ -156,12 +158,60 @@ TOOL_SPECS = [
           {"query": _QUERY}),
 ]
 
+
+_TOOL_GROUPS = [
+    (("luong", "phieu luong", "quy luong", "chi phi nhan su"),
+     ["payslip", "payroll_deep_analytics", "payroll_cost_compare", "employee_lookup"]),
+    (("nghi", "phep", "cham cong", "di muon", "tang ca", "ca lam"),
+     ["who_on_leave", "leave_balance", "employee_leave_history", "attendance",
+      "attendance_report", "attendance_deep_analytics", "overtime_summary",
+      "shift_overview", "my_schedule", "holidays", "upcoming_events"]),
+    (("tuyen", "ung vien", "phong van", "offer"),
+     ["recruitment_stats", "top_candidates", "interview_sessions",
+      "offer_letters", "onboarding_progress"]),
+    (("hieu suat", "okr", "kpi", "ke nhiem", "ky nang", "dao tao"),
+     ["performance_overview", "top_performers", "succession_candidates",
+      "employee_skills", "skill_gap_analysis", "training_overview",
+      "recognition_feed", "rewards_leaderboard"]),
+    (("phong", "si so", "co cau", "to chuc", "du bao", "suc khoe to chuc"),
+     ["department_headcount", "department_compare", "team_overview",
+      "org_chart", "org_health_report", "workforce_forecast",
+      "workforce_deep_analytics", "executive_report", "attrition_risk"]),
+    (("hop dong", "thu viec", "tai lieu", "ho so", "ky luat", "tai san"),
+     ["expiring_contracts", "probation_overview", "document_search",
+      "employee_lookup", "disciplinary_records", "assets_overview",
+      "offboarding_progress"]),
+]
+_CORE_TOOLS = ["team_overview", "who_on_leave", "pending_approvals",
+               "employee_lookup", "department_headcount", "announcements",
+               "my_notifications", "upcoming_events"]
+
+
+def select_tool_specs(question: str, limit: int = 16):
+    """Thu hẹp tool phơi cho model theo nhóm nghiệp vụ của câu hỏi
+    (51 tool cùng lúc làm model chọn sai; giữ tối đa `limit`)."""
+    from app.blueprints.chat import trust as _trust
+    folded = _trust.fold(question or "")
+    picked: list[str] = []
+    for cues, names in _TOOL_GROUPS:
+        if any(c in folded for c in cues):
+            for n in names:
+                if n not in picked:
+                    picked.append(n)
+    for n in _CORE_TOOLS:
+        if n not in picked:
+            picked.append(n)
+    picked = picked[:limit]
+    by_name = {t["name"]: t for t in TOOL_SPECS}
+    return [by_name[n] for n in picked if n in by_name]
+
 TOOL_NAMES = {s["name"] for s in TOOL_SPECS}
 
 
-def openai_tools() -> list[dict]:
-    """Schema function-calling chuẩn OpenAI cho toàn bộ whitelist."""
-    return [{"type": "function", "function": s} for s in TOOL_SPECS]
+def openai_tools(question: str = "") -> list[dict]:
+    """Schema function-calling; có question thì thu hẹp theo nhóm nghiệp vụ."""
+    specs = select_tool_specs(question) if question else TOOL_SPECS
+    return [{"type": "function", "function": s} for s in specs]
 
 
 def _sanitize_args(name: str, raw_args) -> dict:
@@ -260,8 +310,12 @@ def try_tool_loop(user, question: str, *, history=None, memory_block: str = "",
     from app.blueprints.chat import agent as chat_agent
 
     role = getattr(user, "role", "employee")
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo as _ZI
+    _today = _dt.now(_ZI("Asia/Ho_Chi_Minh")).date().isoformat()
     messages = [{"role": "system",
-                 "content": _LOOP_SYSTEM + f"\nVai trò người hỏi: {role} "
+                 "content": _LOOP_SYSTEM + f"\nHôm nay: {_today} (Asia/Ho_Chi_Minh). "
+                            f"Vai trò người hỏi: {role} "
                             f"({chat_agent._scope_of(user)})."}]
     if memory_block:
         messages.append({"role": "system", "content": memory_block})
@@ -270,9 +324,9 @@ def try_tool_loop(user, question: str, *, history=None, memory_block: str = "",
         messages.append({"role": "assistant", "content": (a or "")[:800]})
     messages.append({"role": "user", "content": question})
 
-    tools = openai_tools()
+    tools = openai_tools(question)
     max_tokens = {"low": 700, "high": 1800}.get(effort, 1200)
-    temperature = {"low": 0.4, "high": 0.75}.get(effort, 0.65)
+    temperature = {"low": 0.2, "high": 0.5}.get(effort, 0.35)
     t0 = time.perf_counter()
     trace: list[dict] = []
     tools_used: list[str] = []
@@ -341,7 +395,9 @@ def try_tool_loop(user, question: str, *, history=None, memory_block: str = "",
             messages.append({
                 "role": "tool",
                 "tool_call_id": call["id"],
-                "content": str(text)[:RESULT_CHAR_LIMIT],
+                "content": (str(text)[:RESULT_CHAR_LIMIT]
+                            + ("\n…[kết quả đã rút gọn, không coi là toàn bộ]"
+                               if len(str(text)) > RESULT_CHAR_LIMIT else "")),
             })
     else:
         # Hết vòng mà model vẫn muốn gọi tiếp: xin tổng hợp không tool.
@@ -359,6 +415,9 @@ def try_tool_loop(user, question: str, *, history=None, memory_block: str = "",
         # Model không gọi tool nào -> câu quy chế/xã giao, nhường RAG cũ.
         return None
     answer = final_text or "\n\n---\n\n".join(tool_texts)
+    if final_text and tool_texts:
+        answer = chat_trust.strip_unsupported_number_sentences(
+            final_text, "\n".join(tool_texts))
     model_used = (getattr(provider, "last_used_model", None)
                   or getattr(provider, "model", None) or "LLM")
     total_ms = max(1, round((time.perf_counter() - t0) * 1000))

@@ -87,6 +87,10 @@ def clarification_needed(question: str, history=None) -> str | None:
         if re.search(r"\b[A-ZÀ-Ỹ][a-zà-ỹ]+(?:\s+[A-ZÀ-Ỹ][a-zà-ỹ]+){1,3}\b",
                      question or ""):
             return None
+        # Tên gọi tắt có xưng hô: "hồ sơ anh Bảo", "lương chị Lan".
+        if re.search(r"(?i)\b(anh|chị|chi|bạn|ban|em)\s+[A-ZÀ-Ỹ][a-zà-ỹ]+\b",
+                     question or ""):
+            return None
         if any(k in folded for k in ("cua toi", "cua minh", "cua em")):
             return None
         return ("Bạn muốn tra của nhân viên nào? Cho mình tên hoặc mã NV "
@@ -159,3 +163,72 @@ def retry_read(fn, *, attempts: int = 2, base_delay: float = 0.2,
             if i + 1 < attempts:
                 sleep(base_delay * (2 ** i))
     raise last
+
+
+# --- Phạm vi + kiểm chứng số liệu (eval doanh nghiệp 31/12) ---
+_OUT_OF_SCOPE = (
+    "thoi tiet", "nau an", "cong thuc nau", "pho bo", "bong da",
+    "ti so tran", "gia vang", "gia bitcoin", "chung khoan hom nay",
+    "tu vi", "boi toan", "viet code", "sua code", "dich bai nay",
+    "ke chuyen cuoi", "lam tho", "dat ve may bay", "khach san",
+)
+_HR_SIGNALS = (
+    "nhan vien", "phong", "luong", "nghi", "phep", "cham cong",
+    "hop dong", "tuyen dung", "hieu suat", "dao tao", "quy che",
+    "chinh sach", "cong ty", "bhxh", "tang ca", "onboarding",
+    "khen thuong", "ky luat", "phong ban", "don ", "duyet",
+)
+
+
+def is_out_of_scope(question: str) -> bool:
+    """Câu lạc đề rõ ràng (thời tiết/nấu ăn/bóng đá...) và không có tín
+    hiệu HR nào -> từ chối lịch sự, gợi ý đúng khả năng thay vì tra RAG."""
+    folded = fold(question)
+    if any(k in folded for k in _HR_SIGNALS):
+        return False
+    return any(k in folded for k in _OUT_OF_SCOPE)
+
+
+OUT_OF_SCOPE_ANSWER = (
+    "Câu này nằm ngoài phạm vi hỗ trợ của mình — mình là trợ lý nhân sự "
+    "nội bộ, chỉ hỗ trợ dữ liệu/quy chế của công ty (nhân sự, chấm công, "
+    "nghỉ phép, lương, tuyển dụng, đào tạo, quy chế...). Bạn hỏi mình "
+    "một câu về nhân sự của công ty nhé.")
+
+
+def _numbers(text: str) -> set[str]:
+    out = set()
+    for raw in re.findall(r"\d+(?:[.,]\d+)?", text or ""):
+        out.add(raw.replace(",", ".").rstrip("0").rstrip(".") or "0")
+        out.add(raw)
+    return out
+
+
+def strip_unsupported_number_sentences(answer: str, evidence: str) -> str:
+    """Verifier bằng code: câu chứa con số không xuất hiện trong bằng
+    chứng (tool/RAG) bị loại — chống LLM bịa số khi tổng hợp. Số nhỏ
+    (≤3, thứ tự/liệt kê) và năm được bỏ qua."""
+    if not answer or not evidence:
+        return answer
+    allowed = _numbers(evidence)
+    kept = []
+    for sent in re.split(r"(?<=[.!?])\s+|\n", answer):
+        nums = [n for n in _numbers(sent)
+                if not (n.isdigit() and (int(n) <= 3 or 2020 <= int(n) <= 2030))]
+        if nums and not any(n in allowed for n in nums) \
+                and all(n not in allowed for n in nums):
+            continue
+        kept.append(sent)
+    cleaned = "\n".join(s for s in kept if s.strip()).strip()
+    return cleaned or answer
+
+
+def history_entities(history) -> dict:
+    """Thực thể gần nhất từ hội thoại: mã NV, tên phòng, tên người viết hoa."""
+    text = _history_text(history)
+    codes = re.findall(r"\bNV\d{3,}\b", text, flags=re.IGNORECASE)
+    depts = re.findall(r"[Pp]hòng\s+([A-ZÀ-Ỹ][\wÀ-ỹ]*(?:\s+[A-ZÀ-Ỹ][\wÀ-ỹ]*)?)", text)
+    names = re.findall(r"\b[A-ZÀ-Ỹ][a-zà-ỹ]+(?:\s+[A-ZÀ-Ỹ][a-zà-ỹ]+){1,3}\b", text)
+    return {"code": codes[-1].upper() if codes else None,
+            "department": depts[-1].strip() if depts else None,
+            "name": names[-1] if names else None}
