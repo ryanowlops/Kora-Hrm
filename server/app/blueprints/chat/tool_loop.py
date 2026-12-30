@@ -21,6 +21,8 @@ from datetime import date
 
 from flask import current_app
 
+from app.blueprints.chat import trust as chat_trust
+
 MAX_ROUNDS = 4
 MAX_TOTAL_CALLS = 8
 RESULT_CHAR_LIMIT = 3500
@@ -68,20 +70,20 @@ TOOL_SPECS = [
     _spec("recruitment_stats", "Thống kê tuyển dụng, vị trí đang mở, phễu ứng viên"),
     _spec("attendance_report", "Báo cáo chấm công/chuyên cần theo phạm vi",
           {"month": _MONTH, "year": _YEAR}),
-    _spec("attrition_risk", "Phân tích rủi ro/nguy cơ nghỉ việc"),
+    _spec("attrition_risk", "Dữ kiện tổng hợp liên quan biến động nhân sự (không xếp hạng cá nhân)"),
     _spec("expiring_contracts", "Hợp đồng sắp hết hạn hoặc hợp đồng của mình"),
     _spec("employee_lookup", "Tra cứu hồ sơ 1 nhân viên theo tên/mã NV/phòng ban",
           {"query": _QUERY}),
     _spec("assets_overview", "Tài sản/thiết bị được cấp phát, kho tài sản"),
     _spec("training_overview", "Khoá học/đào tạo, tiến độ học"),
     _spec("performance_overview", "OKR/KPI/đánh giá hiệu suất"),
-    _spec("rewards_leaderboard", "Điểm thưởng, bảng xếp hạng vinh danh, đổi quà"),
+    _spec("rewards_leaderboard", "Điểm thưởng của người hỏi và quà đổi thưởng"),
     _spec("birthdays_milestones", "Sinh nhật, nhân viên mới trong tháng"),
     _spec("my_schedule", "Lịch ca làm việc tuần này của chính người hỏi"),
     _spec("department_compare", "So sánh hai phòng ban: sĩ số, đi muộn, phép, đơn chờ"),
     _spec("employee_leave_history", "Lịch sử đơn nghỉ của 1 nhân viên theo tên/mã",
           {"query": _QUERY}),
-    _spec("top_performers", "Xếp hạng nhân viên hiệu suất tốt/xuất sắc",
+    _spec("top_performers", "Dữ kiện hiệu suất/OKR/kudos trong phạm vi quyền (không xếp hạng cá nhân)",
           {"limit": {"type": "integer", "description": "Số người lấy, mặc định 10"},
            "department": _DEPT}),
     _spec("payroll_deep_analytics",
@@ -133,7 +135,7 @@ TOOL_SPECS = [
           "Khoảng trống kỹ năng: kỹ năng phụ thuộc đơn, còn nông, thiếu hồ sơ",
           {"department": _DEPT}),
     _spec("succession_candidates",
-          "Ứng viên kế nhiệm nội bộ theo hiệu suất, kỹ năng, thâm niên (quản trị)",
+          "Dữ kiện kỹ năng/thâm niên/hiệu suất phục vụ trao đổi kế nhiệm (quản trị, không xếp hạng)",
           {"department": _DEPT}),
     _spec("workforce_forecast",
           "Dự báo biến động nhân sự: xu hướng vắng mặt/turnover, ước tính quý tới"),
@@ -147,7 +149,7 @@ TOOL_SPECS = [
           {"days": {"type": "integer", "description": "Số ngày tới, mặc định 14"}}),
     _spec("engagement_surveys", "Khảo sát gắn kết/eNPS gần đây, số phản hồi"),
     _spec("top_candidates",
-          "Ứng viên nổi bật xếp theo điểm khớp CV (tuyển dụng nội bộ)",
+          "Danh sách ứng viên và trạng thái tuyển dụng (không xếp hạng)",
           {"query": _QUERY}),
     _spec("audit_activity",
           "Nhật ký kiểm toán hành động nhạy cảm và hành động qua agent (Admin/HR)",
@@ -231,7 +233,7 @@ _LOOP_SYSTEM = (
     "liệu hệ thống: KHÔNG gọi công cụ, trả lời ngắn gọn (hệ thống sẽ tra "
     "tài liệu quy chế ở luồng khác).\n"
     "4. Khi đã đủ dữ liệu: trả lời thẳng — kết luận trước, bằng chứng số "
-    "liệu từ công cụ, nhận định/đề xuất nếu câu hỏi yêu cầu. Kiến thức "
+    "liệu từ công cụ. Không tự chấm điểm/xếp hạng/đề xuất quyết định nhân sự cho từng người; chỉ trình bày dữ kiện để con người tự quyết. Kiến thức "
     "quản trị chung phải tách rõ khỏi số liệu công ty."
 )
 
@@ -283,13 +285,14 @@ def try_tool_loop(user, question: str, *, history=None, memory_block: str = "",
         if time.perf_counter() - t0 > TOTAL_TIMEOUT_S:
             break
         try:
-            resp = provider.chat_with_tools(
-                messages, tools, temperature=temperature,
-                max_tokens=max_tokens)
+            resp = chat_trust.retry_read(
+                lambda: provider.chat_with_tools(
+                    messages, tools, temperature=temperature,
+                    max_tokens=max_tokens), attempts=2)
         except Exception:
             current_app.logger.warning(
-                "Tool loop: provider lỗi/không hỗ trợ tool calling, fallback.",
-                exc_info=True)
+                "Tool loop: provider lỗi/không hỗ trợ tool calling, fallback. ref=%s",
+                chat_trust.reference_id())
             return None
         calls = resp.get("tool_calls") or []
         if not calls:
@@ -313,11 +316,12 @@ def try_tool_loop(user, question: str, *, history=None, memory_block: str = "",
                 text, widget, status = "Đã đạt giới hạn số lần gọi công cụ.", None, "skipped"
             else:
                 try:
-                    text, widget = run_tool(user, name, args, question)
+                    text, widget = chat_trust.retry_read(
+                        lambda: run_tool(user, name, args, question), attempts=2)
                     status = "ok"
                 except Exception:
                     current_app.logger.warning(
-                        "Tool loop: tool %s lỗi.", name, exc_info=True)
+                        "Tool loop: tool %s lỗi.", name)
                     text, widget, status = (
                         "Công cụ truy vấn gặp lỗi, không có dữ liệu.", None, "error")
             ms = max(1, round((time.perf_counter() - st) * 1000))

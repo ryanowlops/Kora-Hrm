@@ -59,6 +59,9 @@ import {
   formatChatTime as formatTime,
   formatChatDateTime as formatDateTime,
   RETRIEVAL_MODE_LABELS,
+  resolveRetryQuestion,
+  isActionExpired,
+  getActionExpiry,
 } from '../useKoraChat.js';
 import {
   Alert,
@@ -86,6 +89,10 @@ import {
   AgentThinkingSteps,
   RevealBotText,
   CitationList,
+  ChatRetryButton,
+  ProvenanceFooter,
+  ActionConsequence,
+  useNowTick,
 } from '../components/ChatMessageVisuals.jsx';
 
 
@@ -119,6 +126,7 @@ export default function ChatbotPage() {
     selectedEffort,
     setSelectedEffort,
     sendQuestion: sendChatQuestion,
+    retryMessage,
     confirmAction: handleActionConfirm,
     cancelAction: handleActionCancel,
   } = useKoraChat({ enabled: true });
@@ -205,6 +213,12 @@ export default function ChatbotPage() {
   const [kbDeleteTarget, setKbDeleteTarget] = useState(null);
   const [kbView, setKbView] = useState(null);
   const [kbEdit, setKbEdit] = useState(null);
+
+  // Cập nhật trạng thái hết hạn của thẻ xác nhận khi trang đang mở.
+  const hasPendingExpiry = messages.some(
+    (m) => m.action && m.actionState === 'pending' && getActionExpiry(m.action),
+  );
+  const nowMs = useNowTick(hasPendingExpiry);
 
   const scrollRef = useRef(null);
   const bottomRef = useRef(null);
@@ -522,7 +536,7 @@ export default function ChatbotPage() {
                 Kora AI
               </h1>
               {sending && (
-                <span className="text-xs font-medium text-teal-700">Đang trả lời…</span>
+                <span aria-hidden="true" className="text-xs font-medium text-teal-700">Đang trả lời…</span>
               )}
             </div>
 
@@ -557,7 +571,6 @@ export default function ChatbotPage() {
           <div
             ref={scrollRef}
             onScroll={handleScroll}
-            aria-live="polite"
             className="nice-scroll relative flex-1 overflow-y-auto bg-[#F8F8F6] px-4 py-6 sm:px-6"
           >
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
@@ -628,7 +641,7 @@ export default function ChatbotPage() {
               )}
 
               {/* Luồng tin nhắn */}
-              {messages.map((m) =>
+              {messages.map((m, msgIndex) =>
                 m.role === 'user' ? (
                   <motion.div
                     key={m.id}
@@ -673,7 +686,7 @@ export default function ChatbotPage() {
                         }`}
                       >
                         {m.typing ? (
-                          <AgentThinkingSteps />
+                          <AgentThinkingSteps startedAt={m.createdAt} />
                         ) : m.widget ? (
                           <p className="text-[13.5px] font-medium text-zinc-700">
                             Dưới đây là báo cáo thống kê trực tiếp từ cơ sở dữ liệu theo đúng phạm vi phân quyền của bạn:
@@ -682,6 +695,19 @@ export default function ChatbotPage() {
                           <RevealBotText text={m.text} isFresh={m.isFresh} />
                         )}
                         {!m.typing && <CitationList sources={m.sources} />}
+                        {!m.typing && m.error && (
+                          <ChatRetryButton
+                            question={resolveRetryQuestion(messages, msgIndex, m)}
+                            disabled={sending}
+                            onRetry={() =>
+                              retryMessage({
+                                ...m,
+                                retryQuestion: resolveRetryQuestion(messages, msgIndex, m),
+                              })
+                            }
+                          />
+                        )}
+                        {!m.typing && !m.error && <ProvenanceFooter message={m} />}
                       </div>
 
                       {!m.typing && m.widget && <AgentReportCard widget={m.widget} />}
@@ -707,6 +733,10 @@ export default function ChatbotPage() {
                               </motion.span>
                             )}
                             {m.actionState === 'cancelled' && <Badge tone="slate">Đã huỷ</Badge>}
+                            {(m.actionState === 'expired' ||
+                              (m.actionState === 'pending' && isActionExpired(m.action, nowMs))) && (
+                              <Badge tone="red">Đã hết hạn</Badge>
+                            )}
                             {m.actionState === 'history' && <Badge tone="slate">Từ lịch sử</Badge>}
                           </div>
                           {m.action.summary && (
@@ -722,6 +752,11 @@ export default function ChatbotPage() {
                               ))}
                             </dl>
                           )}
+                          <ActionConsequence
+                            action={m.action}
+                            actionState={m.actionState}
+                            nowMs={nowMs}
+                          />
                           {m.actionError && (
                             <Alert tone="error" className="mt-3">
                               {m.actionError}
@@ -733,9 +768,12 @@ export default function ChatbotPage() {
                                 type="button"
                                 variant="primary"
                                 loading={m.actionState === 'executing'}
+                                disabled={isActionExpired(m.action, nowMs)}
                                 onClick={() => handleActionConfirm(m)}
                               >
-                                Xác nhận thực hiện
+                                {isActionExpired(m.action, nowMs)
+                                  ? 'Đã hết hạn xác nhận'
+                                  : 'Xác nhận thực hiện'}
                               </Button>
                               <Button
                                 type="button"

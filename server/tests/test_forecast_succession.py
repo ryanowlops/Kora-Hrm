@@ -2,8 +2,8 @@
 
 Dự báo: khoảng tin cậy + backtest MAE/MAPE, tháng dở dang/bất thường bị gắn
 cờ loại khỏi mô hình, lịch sử ngắn báo độ tin cậy thấp, cảnh báo sớm.
-Kế nhiệm: rubric 6 tiêu chí từng điểm, phân loại sẵn sàng + kế hoạch phát
-triển, vị trí then chốt thiếu người thay, employee bị chặn, số khớp DB.
+Kế nhiệm: chỉ dữ kiện gốc từng tiêu chí (không điểm tổng hợp/xếp hạng/
+mức sẵn sàng/kế hoạch/mentor), dữ kiện cơ cấu, employee bị chặn.
 """
 from datetime import date, timedelta
 
@@ -11,11 +11,7 @@ import pytest
 
 from app.blueprints.chat import analytics
 from app.blueprints.chat.tools import _today
-from app.blueprints.chat.tools_enterprise import (
-    SUCCESSION_RUBRIC,
-    ENTERPRISE_TOOLS,
-    _month_starts,
-)
+from app.blueprints.chat.tools_enterprise import ENTERPRISE_TOOLS, _month_starts
 from app.models import (
     Attendance,
     DisciplinaryRecord,
@@ -154,7 +150,7 @@ def test_forecast_numbers_match_db(app, session, org):
     assert any(row[4] == 2 for row in rows), rows
 
 
-# --- Kế nhiệm rubric --------------------------------------------------------
+# --- Dữ kiện kế nhiệm (không chấm điểm/xếp hạng) ----------------------------
 
 def _seed_succession(session, org):
     cycle = PerformanceCycle(name="Q4/2026", start_date=date(2026, 10, 1),
@@ -197,34 +193,40 @@ def _seed_succession(session, org):
     return star, weak
 
 
-def test_succession_rubric_criteria_and_plan(app, session, org):
+def test_succession_facts_no_scoring_ranking_or_plan(app, session, org):
     star, weak = _seed_succession(session, org)
     text, widget = ENTERPRISE_TOOLS["succession_candidates"](org["admin"])
-    assert "rubric công khai" in text
-    for label, weight in SUCCESSION_RUBRIC.values():
-        assert f"{weight}%" in text
-    assert "Nhân Viên 2" in text  # star đứng đầu
-    assert "Hiệu suất" in text and "review 95/100" in text
-    assert "Kỹ năng khớp" in text and "khớp 2/2" in text
-    assert "độ phủ dữ liệu" in text
-    assert "Kế hoạch phát triển" in text
-    assert "quyết định bổ nhiệm" in text and "con người" in text
-    assert widget is not None
+    # Dữ kiện gốc từng tiêu chí vẫn trình bày đầy đủ.
+    assert "Nhân Viên 2" in text and "review 95/100" in text
+    assert "khớp 2/2" in text
+    assert "Thiếu dữ liệu" in text
+    assert "không xếp hạng" in text and "tự quyết định bổ nhiệm" in text
+    # Thứ tự trung tính theo họ tên, không theo điểm.
+    assert text.index("Nhân Viên 10") < text.index("Nhân Viên 2")
+    # Không điểm tổng hợp/rubric/mức sẵn sàng/kế hoạch/mentor gợi ý.
+    for banned in ("rubric", "Sẵn sàng ngay", "Sẵn sàng trong",
+                   "Kế hoạch phát triển", "người kèm cặp gợi ý",
+                   "độ phủ dữ liệu", "Cần phát triển dài hạn"):
+        assert banned not in text, banned
+    assert widget is not None and widget["kind"] == "analytics"
+    columns = widget["table"]["columns"]
+    assert "Điểm" not in columns and "Mức sẵn sàng" not in columns
 
 
-def test_succession_readiness_bands(app, session, org):
+def test_succession_no_readiness_bands(app, session, org):
     _seed_succession(session, org)
     text, _ = ENTERPRISE_TOOLS["succession_candidates"](org["admin"])
-    assert ("Sẵn sàng ngay" in text
-            or "Sẵn sàng trong 6–12 tháng" in text)
-    assert "Rủi ro vị trí then chốt" in text
+    assert "Sẵn sàng" not in text
+    assert "Dữ kiện cơ cấu cần lưu ý" in text
 
 
-def test_succession_key_role_risk_and_employee_blocked(app, session, org):
-    # Không ai có dữ liệu mạnh: phòng có trưởng phòng nhưng thiếu người thay.
+def test_succession_structure_facts_and_employee_blocked(app, session, org):
+    # Chỉ dữ kiện cơ cấu: sĩ số + trưởng phòng ghi nhận, không đánh giá
+    # ai thay thế được ai.
     text, _ = ENTERPRISE_TOOLS["succession_candidates"](org["admin"])
-    assert "Rủi ro vị trí then chốt" in text
-    assert "Kỹ thuật" in text
+    assert "Dữ kiện cơ cấu cần lưu ý" in text
+    assert "Kỹ thuật" in text and "trưởng phòng ghi nhận: Trần Văn Sếp" in text
+    assert "ứng viên sẵn sàng" not in text
     blocked, _ = ENTERPRISE_TOOLS["succession_candidates"](org["employee"])
     assert "không có quyền" in blocked
     assert "Trần Văn Sếp" not in blocked

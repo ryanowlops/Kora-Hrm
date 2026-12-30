@@ -185,8 +185,10 @@ def test_learn_gate_and_failure_safe(app, session):
 
 
 def test_benchmark_9_top_performers_ranked_names(app, session, monkeypatch):
-    """Case thật 30/12: 'báo cáo nhân viên hiệu suất tốt' phải ra danh sách
-    xếp hạng có tên, không card trống — cả khi có điểm lẫn khi thiếu điểm."""
+    """Case thật 30/12: 'báo cáo nhân viên hiệu suất tốt' phải ra dữ kiện
+    hiệu suất có tên, không card trống — cả khi có điểm lẫn khi thiếu điểm.
+    Ranh giới nhân sự nhạy cảm: sắp xếp trung tính theo họ tên, không điểm
+    tổng hợp/xếp hạng/đề xuất cho từng người."""
     from app.models import (KeyResult, Kudo, Objective, PerformanceCycle,
                             PerformanceReview)
 
@@ -218,14 +220,19 @@ def test_benchmark_9_top_performers_ranked_names(app, session, monkeypatch):
         user, "Tìm kiếm làm báo cáo tổng hợp các nhân viên có hiệu suất tốt")
     ans = res["answer"]
     assert "Nguyễn Top Một" in ans and "Trần Giữa Hai" in ans
-    assert ans.index("Nguyễn Top Một") < ans.index("Trần Giữa Hai") < ans.index("Lê Cuối Ba")
-    assert "95" in ans or "93" in ans  # điểm thật, không "—"
+    # Thứ tự trung tính theo họ tên, không theo điểm review/OKR.
+    assert ans.index("Lê Cuối Ba") < ans.index("Nguyễn Top Một") < ans.index("Trần Giữa Hai")
+    assert "95" in ans  # điểm review gốc thật, không "—"
+    assert "không xếp hạng" in ans
+    for banned in ("điểm tổng hợp ·", "dẫn đầu", "Nhận định"):
+        assert banned not in ans, banned
     widget = res.get("widget") or {}
     rows = (widget.get("table") or {}).get("rows") or []
-    assert rows and rows[0][1] == "Nguyễn Top Một"
+    assert rows and rows[0][0] == "Lê Cuối Ba"
+    assert "Điểm TH" not in (widget.get("table") or {}).get("columns", [])
 
-    # Thiếu điểm review (production hiện tại): xếp theo OKR/kudos/chuyên cần,
-    # nói rõ tín hiệu, vẫn có tên.
+    # Thiếu điểm review (production hiện tại): nói rõ thiếu dữ liệu, vẫn có
+    # tên + dữ kiện gốc còn lại, không dùng tín hiệu thay thế để xếp hạng.
     PerformanceReview.query.delete()
     session.commit()
     res2 = chat_services.ask_question(

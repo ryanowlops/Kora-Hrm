@@ -1,6 +1,21 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { BookOpen, Check, Copy, FileText, Loader2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  BookOpen,
+  Check,
+  Clock,
+  Copy,
+  FileText,
+  Loader2,
+  RefreshCw,
+} from 'lucide-react';
+import {
+  formatChatDateTime,
+  getActionExpiry,
+  getMessageProvenance,
+  parseIsoDate,
+} from '../useKoraChat.js';
 
 function renderInlineTokens(text) {
   const parts = String(text || '').split(/(\*\*[^*]+\*\*|\[[^\]]{3,80}\])/g);
@@ -192,59 +207,70 @@ export function AgentMascot({ size = 'md', mood = 'idle' }) {
   );
 }
 
-const AGENT_STEPS = [
-  'Phân tích ý định & phạm vi phân quyền RBAC',
-  'Truy vấn PostgreSQL / Kho tri thức RAG Cache',
-  'Tổng hợp số liệu & đối chiếu nguồn trích dẫn',
+/* ============================================================================
+   Tiến trình chờ: pha theo THỜI GIAN CHỜ THẬT kể từ lúc gửi (startedAt),
+   không nhảy bước cố định 350/950ms như trước. Nhãn pha là vùng aria-live
+   để trình đọc màn hình nghe được chuyển pha; đồng hồ giây là aria-hidden
+   để không đọc spam mỗi 0.1s.
+   ============================================================================ */
+
+const WAIT_PHASES = [
+  { untilSec: 2.5, label: 'Đang hiểu câu hỏi', step: 'Hiểu câu hỏi & phạm vi phân quyền của bạn' },
+  { untilSec: 9, label: 'Đang tra cứu dữ liệu', step: 'Tra cứu cơ sở dữ liệu / kho tri thức' },
+  { untilSec: Infinity, label: 'Đang tổng hợp câu trả lời', step: 'Tổng hợp & đối chiếu nguồn trích dẫn' },
 ];
 
-export function AgentThinkingSteps() {
+export function waitPhaseFor(elapsedSec) {
+  const idx = WAIT_PHASES.findIndex((p) => elapsedSec < p.untilSec);
+  return idx === -1 ? WAIT_PHASES.length - 1 : idx;
+}
+
+export function AgentThinkingSteps({ startedAt, compact = false }) {
   const reduce = useReducedMotion();
-  const [step, setStep] = useState(0);
-  const [elapsed, setElapsed] = useState(0.1);
+  const [elapsed, setElapsed] = useState(() => {
+    const start = parseIsoDate(startedAt);
+    return start ? Math.max(0, (Date.now() - start.getTime()) / 1000) : 0;
+  });
 
   useEffect(() => {
-    const t1 = setTimeout(() => setStep(1), 350);
-    const t2 = setTimeout(() => setStep(2), 950);
-    const timer = setInterval(() => setElapsed((e) => Number((e + 0.1).toFixed(1))), 100);
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-      clearInterval(timer);
-    };
-  }, []);
+    const start = parseIsoDate(startedAt);
+    const base = start ? start.getTime() : Date.now();
+    const tick = () => setElapsed(Math.max(0, (Date.now() - base) / 1000));
+    tick();
+    const timer = setInterval(tick, 250);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+
+  const step = waitPhaseFor(elapsed);
+  const phase = WAIT_PHASES[step];
+  const longWait = elapsed >= 25;
 
   return (
-    <div className="min-w-[270px] space-y-2.5 py-0.5" role="status" aria-label="Kora đang xử lý">
+    <div className={`${compact ? 'min-w-[220px]' : 'min-w-[270px]'} space-y-2.5 py-0.5`}>
       <div className="flex items-center justify-between gap-4">
         <span className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-900">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-700" />
-          <AnimatePresence mode="wait">
-            <motion.span
-              key={step}
-              initial={reduce ? false : { opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={reduce ? undefined : { opacity: 0, y: -4 }}
-              transition={{ duration: 0.18 }}
-            >
-              {step === 0 ? 'Đang hiểu câu hỏi...' : step === 1 ? 'Đang truy vấn dữ liệu...' : 'Đang tổng hợp phản hồi...'}
-            </motion.span>
-          </AnimatePresence>
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-700" aria-hidden="true" />
+          {/* Chỉ nhãn pha vào live region: đổi pha mới đọc, không đọc từng giây. */}
+          <span role="status" aria-live="polite" aria-atomic="true">
+            {phase.label}…
+          </span>
         </span>
-        <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-zinc-500">
+        <span
+          aria-hidden="true"
+          className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-zinc-500"
+        >
           {elapsed.toFixed(1)}s
         </span>
       </div>
-      <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-zinc-100">
+      <div aria-hidden="true" className="relative h-1.5 w-full overflow-hidden rounded-full bg-zinc-100">
         <motion.div
           className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-zinc-900 via-teal-700 to-teal-500"
           initial={{ width: '14%' }}
-          animate={{ width: step === 0 ? '36%' : step === 1 ? '74%' : '94%' }}
+          animate={{ width: step === 0 ? '30%' : step === 1 ? '68%' : '92%' }}
           transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
         >
           {!reduce && (
             <motion.span
-              aria-hidden="true"
               className="absolute inset-y-0 w-16 bg-gradient-to-r from-transparent via-white/45 to-transparent"
               animate={{ x: [-64, 300] }}
               transition={{ duration: 1.15, repeat: Infinity, ease: 'linear' }}
@@ -252,66 +278,204 @@ export function AgentThinkingSteps() {
           )}
         </motion.div>
       </div>
-      <div className="space-y-1.5">
-        {AGENT_STEPS.map((label, idx) => {
-          const done = idx < step;
-          const active = idx === step;
-          return (
-            <motion.div
-              key={label}
-              initial={reduce ? false : { opacity: 0, x: -6 }}
-              animate={{ opacity: idx <= step ? 1 : 0.38, x: 0 }}
-              transition={{ duration: 0.22, delay: idx * 0.04 }}
-              className="flex items-center gap-2 text-[11.5px]"
-            >
-              <span
-                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors duration-200 ${
-                  done
-                    ? 'bg-teal-700 text-white'
-                    : active
-                      ? 'bg-zinc-900 text-white'
-                      : 'bg-zinc-200 text-zinc-400'
-                }`}
+      {!compact && (
+        <ol className="space-y-1.5">
+          {WAIT_PHASES.map((p, idx) => {
+            const done = idx < step;
+            const active = idx === step;
+            return (
+              <li
+                key={p.label}
+                aria-current={active ? 'step' : undefined}
+                className="flex items-center gap-2 text-[11.5px]"
               >
-                <AnimatePresence mode="wait">
+                <span
+                  aria-hidden="true"
+                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors duration-200 ${
+                    done
+                      ? 'bg-teal-700 text-white'
+                      : active
+                        ? 'bg-zinc-900 text-white'
+                        : 'bg-zinc-200 text-zinc-400'
+                  }`}
+                >
                   {done ? (
-                    <motion.span
-                      key="check"
-                      initial={{ scale: 0, rotate: -45 }}
-                      animate={{ scale: 1, rotate: 0 }}
-                      exit={{ scale: 0 }}
-                      transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-                    >
-                      <Check className="h-2.5 w-2.5" />
-                    </motion.span>
+                    <Check className="h-2.5 w-2.5" />
                   ) : (
-                    <motion.span
-                      key="dot"
-                      initial={{ scale: 0 }}
-                      animate={{ scale: 1 }}
-                      exit={{ scale: 0 }}
-                      className={`h-1.5 w-1.5 rounded-full bg-current ${
-                        active ? 'animate-pulse' : ''
-                      }`}
-                    />
+                    <span className={`h-1.5 w-1.5 rounded-full bg-current ${active ? 'animate-pulse' : ''}`} />
                   )}
-                </AnimatePresence>
-              </span>
-              <span
-                className={
-                  done
-                    ? 'text-zinc-400 line-through'
-                    : active
-                      ? 'font-medium text-zinc-900'
-                      : 'text-zinc-400'
-                }
-              >
-                {label}
-              </span>
-            </motion.div>
-          );
-        })}
-      </div>
+                </span>
+                <span
+                  className={
+                    done
+                      ? 'text-zinc-400 line-through'
+                      : active
+                        ? 'font-medium text-zinc-900'
+                        : 'text-zinc-400'
+                  }
+                >
+                  {p.step}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {longWait && (
+        <p className="text-[11.5px] leading-relaxed text-zinc-500">
+          Vẫn đang xử lý — câu hỏi phức tạp có thể lâu hơn bình thường. Vui lòng chờ thêm,
+          đừng gửi lại để tránh trùng yêu cầu.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/* ============================================================================
+   Nút Thử lại cho tin nhắn lỗi: gửi lại đúng câu hỏi gốc, khoá khi đang chạy.
+   ============================================================================ */
+
+export function ChatRetryButton({ question, disabled = false, onRetry, compact = false }) {
+  if (!question) {
+    return (
+      <p className={`${compact ? 'text-[11px]' : 'text-xs'} mt-2 text-[#B42318]/80`}>
+        Không còn câu hỏi gốc để gửi lại tự động — vui lòng nhập lại câu hỏi ở ô bên dưới.
+      </p>
+    );
+  }
+  return (
+    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onRetry}
+        aria-label={`Thử lại: gửi lại câu hỏi “${question}”`}
+        className={`inline-flex items-center gap-1.5 rounded-lg bg-[#B42318] font-semibold text-white shadow-card transition-colors hover:bg-[#912018] disabled:cursor-not-allowed disabled:opacity-50 ${
+          compact ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs'
+        }`}
+      >
+        <RefreshCw className={`${compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} ${disabled ? 'animate-spin' : ''}`} aria-hidden="true" />
+        {disabled ? 'Đang gửi…' : 'Thử lại'}
+      </button>
+      <span className={`${compact ? 'text-[10.5px]' : 'text-[11px]'} text-[#B42318]/80`}>
+        Gửi lại đúng câu hỏi trên
+      </span>
+    </div>
+  );
+}
+
+/* ============================================================================
+   Footer provenance: nguồn / thời điểm / phạm vi / giới hạn.
+   Đọc từ m.provenance hoặc agent_meta.provenance; thiếu field nào ẩn field
+   đó, thiếu hẳn thì không render (tương thích backend cũ).
+   ============================================================================ */
+
+function provenanceItems(prov) {
+  if (!prov) return [];
+  const asText = (v) =>
+    Array.isArray(v) ? v.filter(Boolean).join('; ') : v != null && String(v).trim() ? String(v).trim() : '';
+  const asOfRaw = prov.asOf || prov.as_of || prov.generatedAt || prov.generated_at || prov.timestamp;
+  const asOf = asText(prov.asOfLabel || prov.as_of_label) || formatChatDateTime(asOfRaw);
+  return [
+    ['Nguồn', asText(prov.source || prov.sourceLabel || prov.source_label)],
+    ['Thời điểm', asOf],
+    ['Phạm vi', asText(prov.scope || prov.scopeLabel || prov.scope_label)],
+    ['Giới hạn', asText(prov.limitations || prov.limitation || prov.limit || prov.caveat)],
+  ].filter(([, value]) => value);
+}
+
+export function ProvenanceFooter({ message, compact = false }) {
+  const items = provenanceItems(getMessageProvenance(message));
+  if (items.length === 0) return null;
+  return (
+    <footer
+      aria-label="Nguồn và phạm vi của câu trả lời"
+      className={`mt-3 border-t border-zinc-100 pt-2.5 ${compact ? 'text-[10.5px]' : 'text-[11px]'} leading-relaxed text-zinc-500`}
+    >
+      <dl className="flex flex-wrap gap-x-3 gap-y-0.5">
+        {items.map(([label, value]) => (
+          <div key={label} className="flex min-w-0 gap-1">
+            <dt className="shrink-0 font-semibold text-zinc-600">{label}:</dt>
+            <dd className="min-w-0 break-words">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </footer>
+  );
+}
+
+/* ============================================================================
+   Hệ quả + thời hạn của thẻ xác nhận hành động.
+   Hệ quả: ưu tiên action.consequence/effect/impact/warning nếu backend trả,
+   không có thì suy ra từ title/summary + nguyên tắc chưa xác nhận = chưa
+   thay đổi dữ liệu. Thời hạn: chỉ hiện khi có expires_at/expiresAt.
+   ============================================================================ */
+
+/** Tick mỗi 30s khi active (để trạng thái hết hạn tự cập nhật khi đang mở). */
+export function useNowTick(active) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return undefined;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
+function remainingLabel(expiry, nowMs) {
+  const diffSec = Math.round((expiry.getTime() - nowMs) / 1000);
+  if (diffSec <= 0) return 'đã hết hạn';
+  if (diffSec < 60) return `còn ${diffSec} giây`;
+  const mins = Math.round(diffSec / 60);
+  if (mins < 60) return `còn khoảng ${mins} phút`;
+  const hours = Math.floor(mins / 60);
+  const rest = mins % 60;
+  return `còn khoảng ${hours} giờ${rest ? ` ${rest} phút` : ''}`;
+}
+
+export function ActionConsequence({ action, actionState, nowMs, compact = false }) {
+  if (!action) return null;
+  const expiry = getActionExpiry(action);
+  const now = nowMs ?? Date.now();
+  const expired = Boolean(expiry && expiry.getTime() <= now);
+  const pending = actionState === 'pending' || actionState === 'executing';
+  const stated =
+    action.consequence || action.effect || action.impact || action.warning || '';
+  const consequence =
+    String(stated || '').trim() ||
+    (pending || expired
+      ? `Khi bạn bấm “Xác nhận thực hiện”, hệ thống sẽ thực hiện ngay: ${action.title || 'hành động này'}${
+          action.summary ? ` — ${action.summary}` : ''
+        }. Chưa xác nhận (hoặc bấm Huỷ) thì chưa có dữ liệu nào bị thay đổi.`
+      : '');
+
+  if (!consequence && !expiry) return null;
+  const textSize = compact ? 'text-[11px]' : 'text-xs';
+  return (
+    <div className={`mt-3 space-y-1.5 rounded-xl bg-amber-50/80 p-3 ring-1 ring-inset ring-amber-200/70 ${textSize} leading-relaxed text-amber-950`}>
+      {consequence && (
+        <p className="flex items-start gap-1.5">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+          <span>
+            <span className="font-semibold">Hệ quả: </span>
+            {consequence}
+          </span>
+        </p>
+      )}
+      {expiry && (pending || expired || actionState === 'expired') && (
+        <p
+          role={expired ? 'alert' : undefined}
+          className={`flex items-start gap-1.5 ${expired ? 'font-semibold text-[#B42318]' : 'text-amber-900'}`}
+        >
+          <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            {expired
+              ? `Thẻ xác nhận đã hết hạn lúc ${formatChatDateTime(expiry.toISOString())} — hãy hỏi lại để Kora tạo thẻ mới.`
+              : `Hạn xác nhận: ${formatChatDateTime(expiry.toISOString())} (${remainingLabel(expiry, now)}). Quá hạn, thẻ không còn thực hiện được.`}
+          </span>
+        </p>
+      )}
     </div>
   );
 }

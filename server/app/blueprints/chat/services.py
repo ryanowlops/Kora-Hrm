@@ -53,6 +53,7 @@ from app.blueprints.chat import agent as chat_agent
 from app.blueprints.chat import memory as chat_memory
 from app.blueprints.chat import tool_loop as chat_tool_loop
 from app.blueprints.chat import tools as chat_tools
+from app.blueprints.chat import trust as chat_trust
 from app.blueprints.kb import services as kb_services
 from app.extensions import db
 from app.models import ChatLog, KbChunk, KbDocument
@@ -91,7 +92,7 @@ SYSTEM_PROMPT = (
     "của người hỏi (vai trò/phòng ban được cho biết) và nói rõ hệ quả với họ. Trích dẫn nguồn gọn "
     "ở cuối đoạn chứa ý đó, không liệt kê nguồn thành danh sách dài. Diễn đạt lại bằng tiếng Việt có dấu đầy đủ "
     "kể cả khi tài liệu gốc không dấu; tuyệt đối không sao chép nguyên khối văn bản tài liệu. "
-    "Văn bản thuần, không JSON."
+    "Không tự chấm điểm/xếp hạng/đề xuất thăng chức, sa thải, thưởng hay quyết định nhân sự cho từng người; chỉ trình bày dữ kiện được phép kèm tiêu chí và giới hạn để con người tự quyết. Văn bản thuần, không JSON."
 )
 
 CONVERSATIONAL_SYSTEM_PROMPT = (
@@ -512,7 +513,7 @@ def _rerank_with_llm(question: str, contexts: list[dict]) -> list[dict] | None:
         raw = provider.chat_completion(RERANK_SYSTEM_PROMPT, user_prompt, max_tokens=128)
     except Exception:  # AIError và mọi lỗi mạng/provider khác
         current_app.logger.warning(
-            "Chatbot: rerank bằng AI thất bại, giữ thứ tự điểm lai.", exc_info=True)
+            "Chatbot: rerank bằng AI thất bại, giữ thứ tự điểm lai.")
         return None
     order = _parse_rerank_order(raw, len(contexts))
     if not order:
@@ -797,7 +798,7 @@ def extract_attachment_text(file_storage) -> dict:
 _EFFORT_BUDGETS = {
     "low": (350, "Trả lời thật ngắn gọn trong 2-3 câu.\n"),
     "medium": (900, ""),
-    "high": (1600, "Phân tích sâu: kết luận trước, bằng chứng, nguyên nhân, rủi ro và đề xuất hành động cụ thể theo thứ tự ưu tiên.\n"),
+    "high": (1600, "Phân tích sâu: kết luận trước, bằng chứng, nguyên nhân khả thi ghi rõ suy luận, giới hạn dữ liệu; không quyết định nhân sự cho từng người.\n"),
 }
 _EFFORT_TEMPERATURES = {"low": 0.4, "medium": 0.65, "high": 0.75}
 
@@ -867,8 +868,7 @@ def _ask_ai(question: str, contexts: list[dict],
             SYSTEM_PROMPT, user_prompt,
             temperature=chat_temperature, json_mode=False, max_tokens=max_tok)
     except Exception:  # AIError và mọi lỗi mạng/provider khác
-        current_app.logger.warning("Chatbot: gọi AI thất bại, dùng trích đoạn thay thế.",
-                                   exc_info=True)
+        current_app.logger.warning("Chatbot: gọi AI thất bại, dùng trích đoạn thay thế.")
         return None, None
     effective_model = getattr(provider, "last_used_model", None) or effective_model
     if not raw or not str(raw).strip():
@@ -919,7 +919,7 @@ def _ask_conversational(
             temperature=chat_temperature, json_mode=False, max_tokens=max_tok,
         )
     except Exception:
-        current_app.logger.warning("Chatbot: hội thoại AI tự do thất bại.", exc_info=True)
+        current_app.logger.warning("Chatbot: hội thoại AI tự do thất bại.")
         return None, None
     text = (str(raw) if raw else "").strip()
     return (text or None), (getattr(provider, "last_used_model", None) or effective_model)
@@ -1126,7 +1126,7 @@ def _try_refine_followup(user, question: str) -> dict | None:
                          + ":\n\n")
                 return {"answer": intro + text.strip(), "widget": widget}
         except Exception:
-            current_app.logger.warning("Refine top_performers lỗi.", exc_info=True)
+            current_app.logger.warning("Refine top_performers lỗi.")
 
     # Mở rộng danh sách thường: chạy lại tool gốc để lấy thêm dữ liệu thật
     # thay vì cắt danh sách cũ vốn đã thiếu dòng.
@@ -1139,8 +1139,7 @@ def _try_refine_followup(user, question: str) -> dict | None:
                                   + text.strip(),
                         "widget": widget}
         except Exception:
-            current_app.logger.warning("Refine expand %s lỗi.", origin_tool,
-                                       exc_info=True)
+            current_app.logger.warning("Refine expand %s lỗi.", origin_tool)
 
     # Chung: cắt danh sách dòng đánh số/gạch đầu dòng của câu trả lời trước.
     prev_lines = [ln.rstrip() for ln in (prev.answer or "").splitlines()]
@@ -1203,7 +1202,7 @@ def _try_policy_plus_data(user, question, *, history, memory_block,
                 user, detected[0], detected[1], question)
             tool_name = detected[0]
         except Exception:
-            current_app.logger.warning("Policy+data tool lỗi.", exc_info=True)
+            current_app.logger.warning("Policy+data tool lỗi.")
     if not tool_text:
         loop_res = chat_tool_loop.try_tool_loop(
             user, question, history=history, memory_block=memory_block,
@@ -1331,7 +1330,7 @@ def _ask_question_impl(
         chat_memory.extract_auto_memories(user.id, question)
         memory_block = chat_memory.format_memory_prompt(user.id, question=question)
     except Exception:
-        current_app.logger.warning("Agent memory hook skipped on error.", exc_info=True)
+        current_app.logger.warning("Agent memory hook skipped on error.")
         memory_block = ""
 
     # Nhánh hỏi đáp trực tiếp trên tệp đính kèm trong khung chat
@@ -1405,6 +1404,31 @@ def _ask_question_impl(
             "agent_meta": agent_meta,
             "model_used": model_used,
         }
+
+    # Hỏi lại khi thiếu thực thể bắt buộc (đại từ không có tiền lệ, tra
+    # hồ sơ/lương/nghỉ của "ai" chưa rõ) — không đoán, không gọi tool.
+    if not attachment:
+        clarify = chat_trust.clarification_needed(
+            question, history=_recent_history(user.id))
+        if clarify:
+            elapsed_ms = max(1, round((time.perf_counter() - t_start) * 1000))
+            agent_meta = chat_agent.build_single_step_meta(
+                user, tool_label="Hỏi lại để xác định đúng đối tượng",
+                tool_key="clarification", mode="live_data",
+                duration_ms=elapsed_ms, detail="Thiếu thông tin bắt buộc",
+                routing={"used_llm": False, "reason": "clarification",
+                         "label": "Hỏi lại (0 LLM)"},
+                model_used="Fast-Path (0 LLM)")
+            log = ChatLog(user_id=user.id, question=question, answer=clarify,
+                          sources=[{"_meta": {"mode": "live_data"}},
+                                   {"_agent": agent_meta}])
+            db.session.add(log)
+            db.session.commit()
+            return {"answer": clarify, "sources": [], "mode": "live_data",
+                    "retrieval_mode": None, "action": None,
+                    "needs_clarification": True,
+                    "agent_meta": agent_meta,
+                    "model_used": "Fast-Path (0 LLM)"}
 
     # Câu nối tiếp rút gọn kế thừa lượt trước (trước mọi routing khác).
     if not attachment:
@@ -1598,7 +1622,7 @@ def _ask_question_impl(
                         "Bạn là Kora — đồng nghiệp HR sắc sảo, tự nhiên. Mọi con số/tên riêng của "
                         "công ty chỉ lấy từ số liệu dưới đây, không bịa. Trả lời thẳng câu hỏi: "
                         "kết luận trước, bằng chứng số liệu, nguyên nhân khả thi (ghi rõ là suy "
-                        "luận), đề xuất hành động cụ thể nếu được hỏi. Kiến thức quản trị chung "
+                        "luận). Không tự chấm điểm/xếp hạng/đề xuất quyết định nhân sự cho từng người; chỉ trình bày dữ kiện để con người tự quyết. Kiến thức quản trị chung "
                         "được dùng nhưng tách rõ khỏi số liệu công ty.",
                         f"{effort_hint}{memory_block}{hist_block}Câu hỏi: {question}\n\nSố liệu thật từ DB:\n{live_answer}",
                         temperature=_EFFORT_TEMPERATURES.get(effort_sel, 0.65),
@@ -1625,7 +1649,7 @@ def _ask_question_impl(
                         "label": "Fast-Path (0 LLM)",
                     }
             except Exception:
-                current_app.logger.warning("LLM synthesis skipped on error.", exc_info=True)
+                current_app.logger.warning("LLM synthesis skipped on error.")
                 routing = {
                     "used_llm": False,
                     "reason": "deterministic_fast_path",
@@ -1746,13 +1770,21 @@ def _ask_question_impl(
 def ask_question(user, question: str, model_override: str | None = None,
                  attachment: dict | None = None, effort: str = "medium") -> dict:
     """Trả lời + tự học bộ nhớ dài hạn ở nền (không chặn câu trả lời)."""
-    result = _ask_question_impl(user, question, model_override=model_override,
-                                attachment=attachment, effort=effort)
+    result = _ask_question_impl(
+        user, chat_trust.normalize_question(question),
+        model_override=model_override, attachment=attachment, effort=effort)
+    meta = result.get("agent_meta") or {}
+    steps = meta.get("steps") or []
+    source = (", ".join(s.get("label") or s.get("tool") or ""
+                         for s in steps if isinstance(s, dict))
+              or ("Kho tri thức nội bộ (RAG)" if result.get("mode") == "rag"
+                  else "Dữ liệu hệ thống theo quyền người hỏi"))
+    result = chat_trust.attach_provenance(result, user=user, source=source)
     try:
         if not attachment:
             chat_memory.schedule_learn(user.id, question, result.get("answer", ""))
     except Exception:
-        current_app.logger.warning("Memory schedule skipped.", exc_info=True)
+        current_app.logger.warning("Memory schedule skipped.")
     return result
 
 

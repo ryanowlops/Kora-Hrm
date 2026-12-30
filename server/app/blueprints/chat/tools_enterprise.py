@@ -3,7 +3,7 @@
 Bổ sung lớp phân tích/tra cứu cấp doanh nghiệp theo mẫu Workday Illuminate /
 SAP Joule / BambooHR AI: sơ đồ tổ chức, khoảng trống kỹ năng, kế nhiệm
 nội bộ, dự báo biến động, chi phí lương theo phòng, sức khoẻ tổ chức,
-sự kiện sắp tới, khảo sát gắn kết, ứng viên nổi bật, nhật ký kiểm toán.
+sự kiện sắp tới, khảo sát gắn kết, hồ sơ ứng viên, nhật ký kiểm toán.
 Hành động ghi KHÔNG nằm ở đây — đi qua actions.py (xác nhận 2 bước + audit).
 Dữ liệu trống nói rõ trống, số dự báo luôn gắn nhãn ước tính.
 """
@@ -192,19 +192,9 @@ def tool_skill_gap_analysis(user, department=None, question="", **_args):
 
 
 # ---------------------------------------------------------------------------
-# 3. Kế nhiệm nội bộ — rubric minh bạch 6 tiêu chí + rủi ro vị trí then chốt
+# 3. Dữ kiện kế nhiệm nội bộ — chỉ trình bày dữ kiện gốc theo từng tiêu chí,
+#    KHÔNG chấm điểm tổng hợp/xếp hạng/mức sẵn sàng/kế hoạch/mentor gợi ý.
 # ---------------------------------------------------------------------------
-
-# Trọng số công khai trong kết quả (tổng 100).
-SUCCESSION_RUBRIC = {
-    "performance": ("Hiệu suất (review 70% + OKR 30%)", 30),
-    "skills": ("Kỹ năng khớp vị trí đích", 25),
-    "conduct": ("Chuyên cần & kỷ luật", 15),
-    "tenure": ("Thâm niên/kinh nghiệm", 10),
-    "recognition": ("Kudos/ghi nhận", 10),
-    "leadership": ("Tín hiệu lãnh đạo", 10),
-}
-
 
 def _okr_progress(emp_ids):
     """Tiến độ OKR trung bình (%) theo nhân viên từ key results."""
@@ -223,18 +213,24 @@ def _okr_progress(emp_ids):
 
 
 def tool_succession_candidates(user, query=None, department=None, question="", **_args):
+    """Dữ kiện gốc phục vụ xét kế nhiệm, sắp xếp theo họ tên (trung tính).
+
+    Kora không tự chấm điểm tổng hợp, không xếp hạng, không phân loại mức
+    sẵn sàng, không gợi ý kế hoạch phát triển hay người kèm cặp cho từng
+    người — HR/quản lý tự đánh giá (gồm nguyện vọng cá nhân) và quyết định.
+    (Tên tool giữ nguyên để tương thích định tuyến/widget.)
+    """
     if _role(user) == "employee":
         return ("Kế hoạch kế nhiệm là thông tin quản trị — bạn không có quyền xem. "
                 "Hãy liên hệ HR/quản lý trực tiếp nếu cần trao đổi lộ trình.", None)
     ids = _visible_ids(user)
-    all_emps = _active_employees(ids)
-    emps = all_emps
+    emps = _active_employees(ids)
     if department:
         folded = _base()._fold(department)
         emps = [e for e in emps
                 if e.department and folded in _base()._fold(e.department.name)]
     if not emps:
-        return "Chưa có nhân sự trong phạm vi để đề xuất kế nhiệm.", None
+        return "Chưa có nhân sự trong phạm vi để trình bày dữ kiện kế nhiệm.", None
     emp_ids = [e.id for e in emps]
     today = _today()
     since = today - timedelta(days=180)
@@ -254,8 +250,9 @@ def tool_succession_candidates(user, query=None, department=None, question="", *
     skills_of: dict[int, dict[str, int]] = {}
     for link in skill_links:
         skills_of.setdefault(link.employee_id, {})[link.skill.name] = link.level
-    # Kỹ năng đích: kỹ năng của trưởng phòng/quản lý trong phạm vi (chuẩn vị trí
-    # kế nhiệm); không có quản lý thì lấy kỹ năng phổ biến cấp cao trong phòng.
+    # Kỹ năng đích dùng làm MỐC ĐỐI CHIẾU dữ kiện: kỹ năng của trưởng
+    # phòng/quản lý trong phạm vi; không có quản lý thì kỹ năng phổ biến
+    # cấp cao trong phạm vi. Chỉ liệt kê khớp/thiếu, không quy thành điểm.
     manager_ids = {e.id for e in emps if e.managed_departments or e.subordinates}
     target_skills: dict[str, int] = {}
     for mid in manager_ids:
@@ -278,13 +275,11 @@ def tool_succession_candidates(user, query=None, department=None, question="", *
     for eid, status, cnt in att_rows:
         att.setdefault(eid, {})[status] = cnt
     discipline: dict[int, int] = {}
-    sev_weight = {"low": 8, "medium": 18, "high": 35}
     for rec in (DisciplinaryRecord.query
                 .filter(DisciplinaryRecord.employee_id.in_(emp_ids),
                         DisciplinaryRecord.status == DisciplinaryRecord.STATUS_ACTIVE)
                 .all()):
-        discipline[rec.employee_id] = (discipline.get(rec.employee_id, 0)
-                                       + sev_weight.get(rec.severity, 10))
+        discipline[rec.employee_id] = discipline.get(rec.employee_id, 0) + 1
     kudos: dict[int, int] = {}
     leadership_kudos: dict[int, int] = {}
     for kudo in (Kudo.query.filter(Kudo.to_employee_id.in_(emp_ids),
@@ -294,168 +289,107 @@ def tool_succession_candidates(user, query=None, department=None, question="", *
             leadership_kudos[kudo.to_employee_id] = \
                 leadership_kudos.get(kudo.to_employee_id, 0) + 1
 
-    def assess(e):
-        criteria: dict[str, tuple[float | None, str]] = {}
-        review = latest_score.get(e.id)
-        okr_pct = okr.get(e.id)
-        if review is not None and okr_pct is not None:
-            perf = review * 0.7 + min(okr_pct, 100) * 0.3
-            perf_note = f"review {review:.0f}/100, OKR {okr_pct:.0f}%"
-        elif review is not None:
-            perf, perf_note = review, f"review {review:.0f}/100, chưa có OKR"
-        elif okr_pct is not None:
-            perf, perf_note = min(okr_pct, 100), f"chưa có review, OKR {okr_pct:.0f}%"
-        else:
-            perf, perf_note = None, "chưa có review/OKR"
-        criteria["performance"] = (perf, perf_note)
-
-        owned = skills_of.get(e.id, {})
-        if target_skills:
-            matched = {n: owned[n] for n in target_skills if n in owned}
-            coverage = len(matched) / len(target_skills)
-            depth = (sum(min(owned[n] / max(target_skills[n], 1), 1)
-                         for n in matched) / len(matched)) if matched else 0
-            skill_score = coverage * 60 + depth * 40
-            missing = [n for n in target_skills if n not in owned]
-            skill_note = (f"khớp {len(matched)}/{len(target_skills)} kỹ năng đích"
-                          + (f", thiếu: {', '.join(missing[:3])}" if missing else ""))
-        elif owned:
-            skill_score = min(len(owned), 8) / 8 * 50 + \
-                (sum(owned.values()) / len(owned)) / 5 * 50
-            skill_note = f"{len(owned)} kỹ năng, TB cấp {sum(owned.values())/len(owned):.1f}/5"
-            missing = []
-        else:
-            skill_score, skill_note, missing = None, "chưa có hồ sơ kỹ năng", []
-        criteria["skills"] = (skill_score, skill_note)
-
-        counts = att.get(e.id, {})
-        total_att = sum(counts.values())
-        if total_att >= 10:
-            bad_rate = (counts.get("absent", 0) + counts.get("late", 0) * 0.5) \
-                / total_att * 100
-            conduct = max(0.0, 100 - bad_rate * 4 - discipline.get(e.id, 0))
-            conduct_note = (f"vắng {counts.get('absent', 0)}, muộn {counts.get('late', 0)}"
-                            f"/{total_att} ngày"
-                            + (", có kỷ luật đang hiệu lực"
-                               if discipline.get(e.id) else ""))
-        elif discipline.get(e.id):
-            conduct = max(0.0, 70 - discipline[e.id])
-            conduct_note = "có kỷ luật đang hiệu lực, ít dữ liệu chấm công"
-        else:
-            conduct, conduct_note = None, "chưa đủ dữ liệu chấm công"
-        criteria["conduct"] = (conduct, conduct_note)
-
-        tenure_y = ((today - e.start_date).days / 365.25) if e.start_date else 0
-        criteria["tenure"] = (min(tenure_y / 4, 1) * 100,
-                              f"thâm niên {tenure_y:.1f} năm")
-        kudo_cnt = kudos.get(e.id, 0)
-        criteria["recognition"] = (min(kudo_cnt, 5) / 5 * 100,
-                                   f"{kudo_cnt} kudos/6 tháng")
-        lead = (40 if e.subordinates else 0) + (30 if e.managed_departments else 0) \
-            + min(leadership_kudos.get(e.id, 0), 3) * 10
-        criteria["leadership"] = (min(lead, 100),
-                                  f"{len(e.subordinates or [])} cấp dưới trực tiếp, "
-                                  f"{leadership_kudos.get(e.id, 0)} kudos lãnh đạo")
-        # Chuẩn hoá theo tiêu chí có dữ liệu; báo độ phủ dữ liệu riêng.
-        weighted = covered_weight = 0.0
-        for key, (_label, weight) in SUCCESSION_RUBRIC.items():
-            value = criteria[key][0]
-            if value is not None:
-                weighted += value * weight
-                covered_weight += weight
-        total = weighted / covered_weight if covered_weight else 0
-        coverage_pct = covered_weight  # tổng trọng số = 100
-        return total, criteria, coverage_pct, missing, tenure_y
-
-    scored = []
-    for e in emps:
-        total, criteria, coverage_pct, missing, tenure_y = assess(e)
-        scored.append({"emp": e, "total": total, "criteria": criteria,
-                       "coverage": coverage_pct, "missing": missing,
-                       "tenure": tenure_y})
-    scored.sort(key=lambda s: -s["total"])
-
-    def band_of(s):
-        if s["total"] >= 78 and s["coverage"] >= 80:
-            return "Sẵn sàng ngay"
-        if s["total"] >= 65:
-            return "Sẵn sàng trong 6–12 tháng"
-        if s["total"] >= 50:
-            return "Sẵn sàng trong 1–2 năm"
-        return "Cần phát triển dài hạn"
-
     scope = f"phòng {department}" if department else _scope_label(user)
-    rubric_txt = " · ".join(f"{label} {weight}%"
-                            for label, weight in SUCCESSION_RUBRIC.values())
-    lines = [f"**Đánh giá kế nhiệm nội bộ** ({scope}) — rubric công khai: {rubric_txt}.",
-             "Điểm chuẩn hoá theo tiêu chí có dữ liệu; độ phủ dữ liệu ghi kèm từng người."]
+    emps_sorted = sorted(emps, key=lambda e: (e.full_name or "").casefold())
+    shown = emps_sorted[:10]
+    no_review = sum(1 for e in emps if latest_score.get(e.id) is None)
+    no_skills = sum(1 for e in emps if not skills_of.get(e.id))
+    lines = [
+        f"**Dữ kiện kế nhiệm nội bộ** ({scope}) — sắp xếp theo họ tên (thứ tự "
+        f"trung tính), hiển thị {len(shown)}/{len(emps)} người:",
+        "- **Tiêu chí dữ kiện gốc:** điểm review quản lý gần nhất, tiến độ OKR, "
+        "kỹ năng ghi nhận so với mốc kỹ năng đích, chấm công/kỷ luật 6 tháng, "
+        "thâm niên, kudos, số cấp dưới trực tiếp. Kora không chấm điểm tổng "
+        "hợp, không xếp hạng, không phân loại mức sẵn sàng, không gợi ý kế "
+        "hoạch phát triển hay người kèm cặp; HR/quản lý tự đánh giá năng lực "
+        "thực tế, nguyện vọng cá nhân và tự quyết định bổ nhiệm.",
+        f"- **Thiếu dữ liệu trong phạm vi:** {no_review}/{len(emps)} người chưa "
+        f"có điểm review quản lý; {no_skills}/{len(emps)} người chưa có hồ sơ kỹ năng.",
+    ]
     if target_skills:
-        lines.append("Kỹ năng đích (chuẩn từ quản lý hiện tại): "
+        lines.append("- **Mốc kỹ năng đích để đối chiếu** (từ quản lý hiện tại "
+                     "trong phạm vi): "
                      + ", ".join(f"{n} cấp {lv}" for n, lv in
                                  list(target_skills.items())[:8]) + ".")
+    else:
+        lines.append("- Chưa có mốc kỹ năng đích (chưa có dữ liệu kỹ năng của "
+                     "quản lý trong phạm vi) nên chỉ liệt kê kỹ năng đã ghi nhận.")
+
     rows = []
+    for e in shown:
+        review = latest_score.get(e.id)
+        okr_pct = okr.get(e.id)
+        owned = skills_of.get(e.id, {})
+        missing_data = []
+        if review is None:
+            missing_data.append("review")
+        if okr_pct is None:
+            missing_data.append("OKR")
+        if not owned:
+            missing_data.append("hồ sơ kỹ năng")
+        counts = att.get(e.id, {})
+        total_att = sum(counts.values())
+        if not total_att:
+            missing_data.append("chấm công 6 tháng")
+        if target_skills:
+            matched = [n for n in target_skills if n in owned]
+            missing_skills = [n for n in target_skills if n not in owned]
+            skill_txt = (f"khớp {len(matched)}/{len(target_skills)} kỹ năng đích"
+                         + (f" ({', '.join(matched)})" if matched else "")
+                         + (f"; thiếu: {', '.join(missing_skills[:4])}"
+                            if missing_skills else ""))
+            skill_cell = f"{len(matched)}/{len(target_skills)}"
+        elif owned:
+            skill_txt = ("kỹ năng ghi nhận: "
+                         + ", ".join(f"{n} cấp {lv}" for n, lv in
+                                     sorted(owned.items())[:6]))
+            skill_cell = f"{len(owned)} kỹ năng"
+        else:
+            skill_txt = "chưa có hồ sơ kỹ năng"
+            skill_cell = "chưa có"
+        tenure_y = ((today - e.start_date).days / 365.25) if e.start_date else None
+        facts = [
+            f"review {review:.0f}/100" if review is not None
+            else "review: chưa có điểm",
+            f"OKR {okr_pct:.0f}%" if okr_pct is not None else "OKR: chưa có dữ liệu",
+            skill_txt,
+            (f"vắng {counts.get('absent', 0)}, muộn {counts.get('late', 0)}"
+             f"/{total_att} ngày chấm công 6 tháng" if total_att
+             else "chưa có dữ liệu chấm công 6 tháng"),
+            f"kỷ luật đang hiệu lực: {discipline.get(e.id, 0)}",
+            f"thâm niên {tenure_y:.1f} năm" if tenure_y is not None
+            else "thâm niên: chưa có ngày vào làm",
+            f"{kudos.get(e.id, 0)} kudos/6 tháng "
+            f"({leadership_kudos.get(e.id, 0)} kudos lãnh đạo)",
+            f"{len(e.subordinates or [])} cấp dưới trực tiếp",
+        ]
+        if missing_data:
+            facts.append("thiếu dữ liệu: " + ", ".join(missing_data))
+        lines.append(f"- **{_emp_label(e)}** — " + "; ".join(facts) + ".")
+        rows.append([e.full_name,
+                     e.department.name if e.department else "—",
+                     f"{review:.0f}" if review is not None else "chưa có",
+                     f"{okr_pct:.0f}%" if okr_pct is not None else "chưa có",
+                     skill_cell,
+                     ", ".join(missing_data) if missing_data else "—"])
+
+    # Dữ kiện cơ cấu (không đánh giá ai thay thế được ai): trưởng phòng ghi
+    # nhận, kỹ năng/chức danh chỉ 1 người nắm trong phạm vi.
+    lines.append("**Dữ kiện cơ cấu cần lưu ý** (không phải đánh giá người thay thế):")
     dept_manager = {}
     for dept in Department.query.all():
         if dept.manager:
             dept_manager[dept.name] = dept.manager
-    for i, s in enumerate(scored[:6], 1):
-        e = s["emp"]
-        band = band_of(s)
-        detail = "; ".join(
-            f"{SUCCESSION_RUBRIC[k][0].split(' (')[0]} "
-            + (f"{v[0]:.0f} ({v[1]})" if v[0] is not None else f"thiếu dữ liệu ({v[1]})")
-            for k, v in s["criteria"].items())
-        lines.append(f"{i}. **{_emp_label(e)}** — **{s['total']:.0f}/100, {band}** "
-                     f"(độ phủ dữ liệu {s['coverage']:.0f}%). {detail}.")
-        # Điều kiện còn thiếu + kế hoạch phát triển từ tiêu chí yếu nhất.
-        weak = sorted(((v[0], k) for k, v in s["criteria"].items()
-                       if v[0] is not None))[:2]
-        actions = []
-        for value, key in weak:
-            if value >= 75:
-                continue
-            if key == "skills" and s["missing"]:
-                actions.append("bổ sung kỹ năng " + ", ".join(s["missing"][:3])
-                               + " (đào tạo/dự án thực tế)")
-            elif key == "performance":
-                actions.append("đặt mục tiêu OKR thử thách + review giữa kỳ")
-            elif key == "leadership":
-                actions.append("giao dẫn dắt nhóm nhỏ/dự án liên phòng")
-            elif key == "conduct":
-                actions.append("cải thiện chuyên cần, theo dõi 1 quý")
-            elif key == "tenure":
-                actions.append("tích luỹ thêm kinh nghiệm qua nhiệm vụ trọng điểm")
-            elif key == "recognition":
-                actions.append("tăng hiện diện qua chia sẻ chuyên môn/mentor đồng nghiệp")
-        mentor = dept_manager.get(e.department.name) if e.department else None
-        if mentor and mentor.id != e.id:
-            actions.append(f"người kèm cặp gợi ý: {mentor.full_name}")
-        if actions:
-            lines.append("   Kế hoạch phát triển: " + "; ".join(actions) + ".")
-        rows.append([e.full_name, e.department.name if e.department else "—",
-                     round(s["total"]), band, f"{s['coverage']:.0f}%"])
-
-    # Rủi ro vị trí then chốt: trưởng phòng không có người sẵn sàng thay,
-    # kỹ năng chỉ 1 người nắm, chức danh chỉ 1 người giữ.
-    lines.append("**Rủi ro vị trí then chốt:**")
-    ready_by_dept: dict[str, int] = {}
-    for s in scored:
-        if band_of(s) in ("Sẵn sàng ngay", "Sẵn sàng trong 6–12 tháng"):
-            name = s["emp"].department.name if s["emp"].department else "—"
-            ready_by_dept[name] = ready_by_dept.get(name, 0) + 1
-    risk_lines = []
-    dept_names = {e.department.name for e in emps if e.department}
-    for name in sorted(dept_names):
+    headcount_by_dept: dict[str, int] = {}
+    for e in emps:
+        name = e.department.name if e.department else "Chưa xếp phòng"
+        headcount_by_dept[name] = headcount_by_dept.get(name, 0) + 1
+    for name in sorted(headcount_by_dept):
         manager = dept_manager.get(name)
-        cover = ready_by_dept.get(name, 0)
-        if manager and cover == 0:
-            risk_lines.append(f"🔴 {name}: trưởng phòng {manager.full_name} chưa có "
-                              "ứng viên sẵn sàng trong 12 tháng (điểm đơn lẻ).")
-        elif manager:
-            risk_lines.append(f"🟢 {name}: {cover} ứng viên sẵn sàng ≤12 tháng "
-                              f"dự phòng cho {manager.full_name}.")
-        else:
-            risk_lines.append(f"🟠 {name}: chưa có trưởng phòng chính thức.")
+        lines.append(
+            f"- {name}: {headcount_by_dept[name]} nhân sự trong phạm vi; "
+            + (f"trưởng phòng ghi nhận: {manager.full_name}."
+               if manager else "chưa có trưởng phòng chính thức ghi nhận."))
     skill_holders: dict[str, list] = {}
     for eid, owned in skills_of.items():
         for name in owned:
@@ -464,7 +398,7 @@ def tool_succession_candidates(user, query=None, department=None, question="", *
     singles = [(name, holders[0]) for name, holders in skill_holders.items()
                if len(holders) == 1]
     if singles:
-        risk_lines.append("🔴 Kỹ năng chỉ 1 người nắm: " + "; ".join(
+        lines.append("- Kỹ năng chỉ 1 người nắm trong phạm vi: " + "; ".join(
             f"{name} ({emp_by_id[eid].full_name})"
             for name, eid in singles[:6] if eid in emp_by_id) + ".")
     title_holders: dict[str, list] = {}
@@ -473,17 +407,15 @@ def tool_succession_candidates(user, query=None, department=None, question="", *
             title_holders.setdefault(e.position.title, []).append(e)
     solo_titles = [(t, hs[0]) for t, hs in title_holders.items() if len(hs) == 1]
     if solo_titles:
-        risk_lines.append("🟠 Chức danh chỉ 1 người giữ: " + "; ".join(
+        lines.append("- Chức danh chỉ 1 người giữ trong phạm vi: " + "; ".join(
             f"{t} ({e.full_name})" for t, e in solo_titles[:6]) + ".")
-    lines.extend(f"- {r}" for r in risk_lines)
-    lines.append("Hỗ trợ quyết định bằng bằng chứng từng tiêu chí — quyết định bổ nhiệm "
-                 "cuối cùng thuộc về con người (HR/quản lý xét thêm năng lực lãnh đạo "
-                 "thực tế và nguyện vọng cá nhân).")
-    widget = _widget("Kế nhiệm nội bộ", scope,
-                     [{"label": "Ứng viên", "value": min(len(scored), 6)},
-                      {"label": "Sẵn sàng ngay",
-                       "value": sum(1 for s in scored if band_of(s) == "Sẵn sàng ngay")}],
-                     ["Nhân viên", "Phòng ban", "Điểm", "Mức sẵn sàng", "Độ phủ DL"],
+    widget = _widget("Dữ kiện kế nhiệm nội bộ", scope,
+                     [{"label": "Nhân sự trong phạm vi", "value": len(emps)},
+                      {"label": "Hiển thị", "value": len(shown)},
+                      {"label": "Chưa có review", "value": no_review},
+                      {"label": "Chưa có hồ sơ kỹ năng", "value": no_skills}],
+                     ["Nhân viên", "Phòng ban", "Review gần nhất", "OKR",
+                      "Kỹ năng khớp mốc đích", "Thiếu dữ liệu"],
                      rows)
     return "\n".join(lines), widget
 
@@ -935,10 +867,18 @@ def tool_engagement_surveys(user, question="", **_args):
 
 
 # ---------------------------------------------------------------------------
-# 9. Ứng viên nổi bật theo điểm phân tích CV
+# 9. Hồ sơ ứng viên — dữ kiện gốc, sắp xếp theo thời gian tạo hồ sơ.
+#    KHÔNG hiển thị điểm khớp CV/xếp hạng/đề xuất phỏng vấn-tuyển dụng.
 # ---------------------------------------------------------------------------
 
 def tool_top_candidates(user, query=None, question="", **_args):
+    """Danh sách hồ sơ ứng viên theo thời gian tạo (mới nhất trước).
+
+    Chỉ trình bày dữ kiện gốc (vị trí, trạng thái, kỹ năng ghi nhận/còn
+    thiếu và kinh nghiệm ước tính từ bản phân tích CV gần nhất nếu có).
+    Không điểm khớp CV, không xếp hạng, không đề xuất — HR/quản lý chuyên
+    môn tự đánh giá CV và quyết định. (Tên tool giữ nguyên.)
+    """
     if _role(user) == "employee":
         return ("Danh sách ứng viên là dữ liệu tuyển dụng nội bộ — bạn không có quyền xem.",
                 None)
@@ -948,31 +888,88 @@ def tool_top_candidates(user, query=None, question="", **_args):
     term = (query or "").strip()
     if term:
         like = f"%{term}%"
+        q = q.outerjoin(JobPosting, Candidate.job_id == JobPosting.id)
         q = q.filter((Candidate.full_name.ilike(like))
                      | (JobPosting.title.ilike(like)))
-        q = q.outerjoin(JobPosting, Candidate.job_id == JobPosting.id)
-    rows_data = q.all()
-    if not rows_data:
+    # Mỗi ứng viên 1 dòng: giữ bản phân tích CV gần nhất (nếu có).
+    by_candidate: dict[int, tuple] = {}
+    for cand, analysis in q.all():
+        current = by_candidate.get(cand.id)
+        if current is None:
+            by_candidate[cand.id] = (cand, analysis)
+            continue
+        cur_analysis = current[1]
+        new_key = (analysis.created_at, analysis.id) if analysis else None
+        cur_key = ((cur_analysis.created_at, cur_analysis.id)
+                   if cur_analysis else None)
+        if new_key and (cur_key is None or new_key > cur_key):
+            by_candidate[cand.id] = (cand, analysis)
+    pairs = sorted(
+        by_candidate.values(),
+        key=lambda pair: (-(pair[0].created_at.timestamp()
+                            if pair[0].created_at else 0),
+                          (pair[0].full_name or "").casefold()))
+    if not pairs:
         return ("Chưa có ứng viên nào" + (f" khớp “{term}”" if term else "")
                 + " trong hệ thống.", None)
-    def _score(pair):
-        return float(pair[1].match_score) if pair[1] and pair[1].match_score is not None else -1
-    rows_data.sort(key=_score, reverse=True)
-    top = rows_data[:10]
-    lines = ["**Ứng viên nổi bật** (xếp theo điểm khớp CV do AI phân tích):"]
+    shown = pairs[:10]
+    no_analysis = sum(1 for _c, a in pairs if a is None)
+
+    def _list_text(value):
+        if isinstance(value, (list, tuple)):
+            items = [str(v).strip() for v in value if str(v).strip()]
+            return ", ".join(items) if items else None
+        text = str(value).strip() if value else ""
+        return text or None
+
+    lines = [f"**Hồ sơ ứng viên** — sắp xếp theo thời gian tạo hồ sơ, mới nhất "
+             f"trước (thứ tự trung tính), hiển thị {len(shown)}/{len(pairs)} hồ sơ:"]
+    lines.append(
+        "- **Dữ kiện gốc:** vị trí ứng tuyển, trạng thái hồ sơ, kỹ năng ghi "
+        "nhận/còn thiếu và kinh nghiệm ước tính từ bản phân tích CV gần nhất "
+        "(nếu có; chưa được kiểm chứng độc lập). Kora không hiển thị điểm "
+        "khớp CV, không xếp hạng và không đề xuất phỏng vấn/tuyển dụng; HR và "
+        "quản lý chuyên môn tự đánh giá CV và quyết định.")
+    if no_analysis:
+        lines.append(f"- **Thiếu dữ liệu:** {no_analysis}/{len(pairs)} hồ sơ "
+                     "chưa có phân tích CV.")
     rows = []
-    for i, (cand, analysis) in enumerate(top, 1):
-        score = (f"{float(analysis.match_score):.0f}/100"
-                 if analysis and analysis.match_score is not None else "chưa phân tích CV")
+    for cand, analysis in shown:
         job = cand.job.title if getattr(cand, "job", None) else "—"
-        lines.append(f"{i}. **{cand.full_name}** — {job}, trạng thái {cand.status}, "
-                     f"điểm khớp {score}.")
-        rows.append([cand.full_name, job, cand.status, score])
-    lines.append("Điểm khớp chỉ là gợi ý sàng lọc — quyết định phỏng vấn/tuyển dụng "
-                 "do HR và quản lý chuyên môn đánh giá.")
-    widget = _widget("Ứng viên nổi bật", None,
-                     [{"label": "Ứng viên", "value": len(rows_data)}],
-                     ["Ứng viên", "Vị trí", "Trạng thái", "Điểm khớp"], rows)
+        created = (cand.created_at.strftime("%d/%m/%Y")
+                   if cand.created_at else "—")
+        if analysis is None:
+            detail = "chưa có phân tích CV"
+            matched_cell = "chưa có phân tích CV"
+            missing_cell = "—"
+        else:
+            matched = _list_text(analysis.matched_skills)
+            missing = _list_text(analysis.missing_skills)
+            parts = [
+                f"kỹ năng ghi nhận: {matched}" if matched
+                else "kỹ năng ghi nhận: chưa ghi nhận",
+                f"kỹ năng còn thiếu theo phân tích CV: {missing}" if missing
+                else "kỹ năng còn thiếu theo phân tích CV: không ghi nhận",
+            ]
+            if analysis.experience_years_estimate is not None:
+                parts.append("kinh nghiệm ước tính: "
+                             f"{float(analysis.experience_years_estimate):g} năm")
+            if analysis.education_summary:
+                parts.append(f"học vấn ghi nhận: {analysis.education_summary}")
+            detail = "; ".join(parts)
+            matched_cell = matched or "chưa ghi nhận"
+            missing_cell = missing or "không ghi nhận"
+        lines.append(f"- **{cand.full_name}** — {job}, trạng thái {cand.status}, "
+                     f"tạo hồ sơ {created}; {detail}.")
+        rows.append([cand.full_name, job, cand.status, created,
+                     matched_cell, missing_cell])
+    widget = _widget("Hồ sơ ứng viên", "Mới nhất trước · không xếp hạng",
+                     [{"label": "Hồ sơ ứng viên", "value": len(pairs)},
+                      {"label": "Hiển thị", "value": len(shown)},
+                      {"label": "Chưa có phân tích CV", "value": no_analysis}],
+                     ["Ứng viên", "Vị trí", "Trạng thái", "Ngày tạo hồ sơ",
+                      "Kỹ năng ghi nhận", "Kỹ năng còn thiếu"],
+                     rows)
     return "\n".join(lines), widget
 
 

@@ -109,6 +109,9 @@ export async function askChatbot(question, { model, effort, file } = {}) {
     action: payload.action || null,
     widget: payload.widget || null,
     agentMeta: payload.agent_meta || null,
+    // Provenance (nguồn/thời điểm/phạm vi/giới hạn) nếu backend trả —
+    // ở cấp payload hoặc trong agent_meta; thiếu thì null, UI tự ẩn footer.
+    provenance: payload.provenance || payload.agent_meta?.provenance || null,
     modelUsed: payload.model_used || payload.agent_meta?.modelUsed || null,
   };
 }

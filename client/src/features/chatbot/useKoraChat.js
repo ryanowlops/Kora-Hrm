@@ -91,6 +91,66 @@ export function formatChatDateTime(iso) {
     : '';
 }
 
+/* ---------------- Provenance / expiry / retry (tương thích khi thiếu) -- */
+
+/**
+ * Provenance có thể nằm ở m.provenance, m.agentMeta.provenance hoặc
+ * m.agent_meta.provenance tuỳ backend trả trực tiếp hay qua agent_meta.
+ * Thiếu hẳn -> null (UI không render footer, không lỗi).
+ */
+export function getMessageProvenance(m) {
+  const prov =
+    m?.provenance || m?.agentMeta?.provenance || m?.agent_meta?.provenance || null;
+  if (!prov) return null;
+  if (typeof prov === 'string') return prov.trim() ? { source: prov.trim() } : null;
+  return typeof prov === 'object' ? prov : null;
+}
+
+/**
+ * Backend có thể đã chèn footer provenance dạng text vào cuối answer
+ * ("\n\n---\n_Nguồn: … · Phạm vi: … · Thời điểm: …_"). Khi UI render footer
+ * có cấu trúc từ provenance thì cắt đoạn text đó để không hiện trùng 2 lần.
+ * Chỉ cắt khi có provenance VÀ đuôi khớp mẫu footer — không đụng nội dung khác.
+ */
+export function stripProvenanceFooter(text, provenance) {
+  const full = String(text || '');
+  if (!provenance) return full;
+  const match = full.match(/\n\s*-{3,}\s*\n_?Nguồn:[\s\S]*$/);
+  if (!match) return full;
+  const tail = match[0];
+  if (!tail.includes('Phạm vi:') && !tail.includes('Thời điểm:')) return full;
+  return full.slice(0, match.index).trimEnd();
+}
+
+/** Thời hạn của thẻ xác nhận: action.expires_at | action.expiresAt (nếu có). */
+export function getActionExpiry(action) {
+  const raw = action?.expires_at || action?.expiresAt || null;
+  return raw ? parseIsoDate(raw) : null;
+}
+
+export function isActionExpired(action, nowMs = Date.now()) {
+  const expiry = getActionExpiry(action);
+  return Boolean(expiry && expiry.getTime() <= nowMs);
+}
+
+/**
+ * Câu hỏi gốc để "Thử lại": ưu tiên retryQuestion lưu lúc gửi lỗi (đúng
+ * nguyên văn, kể cả khi có tệp đính kèm). Fallback: tin nhắn user ngay
+ * trước đó, trừ khi đó là bản hiển thị "[Đính kèm: …]" (không còn tệp gốc
+ * để gửi lại đúng, thà không cho retry còn hơn gửi thiếu).
+ */
+export function resolveRetryQuestion(messages, index, msg) {
+  if (msg?.retryQuestion) return msg.retryQuestion;
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const prev = messages[i];
+    if (prev?.role !== 'user') continue;
+    const text = String(prev.text || '').trim();
+    if (!text || text.startsWith('[Đính kèm:')) return '';
+    return text;
+  }
+  return '';
+}
+
 function flattenHistory(items) {
   const pairs = [...(Array.isArray(items) ? items : [])].sort(
     (a, b) =>
@@ -106,15 +166,21 @@ function flattenHistory(items) {
       text: log.question || '',
       createdAt: stamp,
     });
+    const agentMeta = log.agent_meta || log.agentMeta || null;
+    const provenance = getMessageProvenance({
+      provenance: log.provenance,
+      agentMeta,
+    });
     flat.push({
       id: `h-${log.id ?? i}-a`,
       role: 'bot',
-      text: log.answer || '',
+      text: stripProvenanceFooter(log.answer || '', provenance),
       sources: Array.isArray(log.sources) ? log.sources.map(normalizeSource) : [],
       mode: log.mode || null,
       action: log.action || null,
       widget: log.widget || null,
-      agentMeta: log.agent_meta || log.agentMeta || null,
+      agentMeta,
+      provenance,
       actionState: log.action ? 'history' : undefined,
       createdAt: stamp,
     });
@@ -269,42 +335,35 @@ export function useKoraChat({ enabled = true } = {}) {
     [queryClient, userKey],
   );
 
-  const sendQuestion = useCallback(
-    async (questionRaw, { file } = {}) => {
-      const rawText = String(questionRaw || '').trim();
-      const question = rawText || (file ? 'Tóm tắt và phân tích nội dung chính của tài liệu đính kèm.' : '');
-      if (!question || sendingUsers.has(userKey)) return false;
-
-      const stamp = new Date().toISOString();
-      const displayQuestion = file ? `[Đính kèm: ${file.name}]\n${question}` : question;
-      const userMsg = { id: `u-${Date.now()}`, role: 'user', text: displayQuestion, createdAt: stamp };
-      const typingId = `t-${Date.now()}`;
-
-      updateMessages((prev) => [
-        ...prev,
-        userMsg,
-        { id: typingId, role: 'bot', typing: true, createdAt: stamp },
-      ]);
-      setUserSending(userKey, true);
+  // Chạy 1 lượt hỏi vào đúng bong bóng typingId (dùng chung cho gửi mới + Thử lại).
+  // Caller phải giữ cờ sendingUsers trước khi gọi để chống gửi trùng.
+  const runAsk = useCallback(
+    async (typingId, question, file) => {
       const startedAt = performance.now();
-
       try {
-        const { answer, sources, mode, retrievalMode, action, widget, agentMeta, modelUsed } =
+        const { answer, sources, mode, retrievalMode, action, widget, agentMeta, modelUsed, provenance } =
           await askChatbot(question, { model: sharedModel, effort: sharedEffort, file });
         const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
+        const prov = getMessageProvenance({ provenance, agentMeta });
         updateMessages((prev) =>
           prev.map((m) =>
             m.id === typingId
               ? {
                   ...m,
                   typing: false,
-                  text: answer || 'Kora chưa nhận được nội dung, vui lòng thử lại.',
+                  error: false,
+                  retryQuestion: undefined,
+                  retryFile: undefined,
+                  text:
+                    stripProvenanceFooter(answer || '', prov) ||
+                    'Kora chưa nhận được nội dung, vui lòng thử lại.',
                   sources: sources.map(normalizeSource),
                   mode: mode || null,
                   retrievalMode: retrievalMode || null,
                   action: action || null,
                   widget: widget || null,
                   agentMeta: agentMeta || null,
+                  provenance: prov,
                   modelUsed: modelUsed || agentMeta?.modelUsed || null,
                   actionState: action ? 'pending' : undefined,
                   actionError: '',
@@ -323,6 +382,9 @@ export function useKoraChat({ enabled = true } = {}) {
                   ...m,
                   typing: false,
                   error: true,
+                  // Giữ đúng câu hỏi (+ tệp) gốc để nút Thử lại gửi lại nguyên văn.
+                  retryQuestion: question,
+                  retryFile: file || undefined,
                   text: friendlyError(err, 'Không gửi được câu hỏi, vui lòng thử lại.'),
                 }
               : m,
@@ -336,9 +398,69 @@ export function useKoraChat({ enabled = true } = {}) {
     [updateMessages, userKey],
   );
 
+  const sendQuestion = useCallback(
+    async (questionRaw, { file } = {}) => {
+      const rawText = String(questionRaw || '').trim();
+      const question = rawText || (file ? 'Tóm tắt và phân tích nội dung chính của tài liệu đính kèm.' : '');
+      if (!question || sendingUsers.has(userKey)) return false;
+
+      const stamp = new Date().toISOString();
+      const displayQuestion = file ? `[Đính kèm: ${file.name}]\n${question}` : question;
+      const userMsg = { id: `u-${Date.now()}`, role: 'user', text: displayQuestion, createdAt: stamp };
+      const typingId = `t-${Date.now()}`;
+
+      // Đặt cờ TRƯỚC mọi await: bấm gửi/Thử lại lần 2 trong lúc đang chạy bị chặn ngay.
+      setUserSending(userKey, true);
+      updateMessages((prev) => [
+        ...prev,
+        userMsg,
+        { id: typingId, role: 'bot', typing: true, createdAt: stamp },
+      ]);
+      return runAsk(typingId, question, file);
+    },
+    [runAsk, updateMessages, userKey],
+  );
+
+  /**
+   * Thử lại 1 tin nhắn lỗi: gửi lại ĐÚNG câu hỏi gốc (kèm tệp nếu có) vào
+   * chính bong bóng lỗi đó — không thêm tin nhắn user trùng. Đang có lượt
+   * gửi khác chạy thì bỏ qua (chống gửi trùng khi bấm liên tục).
+   */
+  const retryMessage = useCallback(
+    async (msg) => {
+      const question = String(msg?.retryQuestion || '').trim();
+      if (!msg?.id || !question || sendingUsers.has(userKey)) return false;
+      setUserSending(userKey, true);
+      updateMessages((prev) =>
+        prev.map((m) =>
+          m.id === msg.id
+            ? { ...m, typing: true, error: false, text: '', createdAt: new Date().toISOString() }
+            : m,
+        ),
+      );
+      return runAsk(msg.id, question, msg.retryFile || undefined);
+    },
+    [runAsk, updateMessages, userKey],
+  );
+
   const confirmAction = useCallback(
     async (msg) => {
       if (!msg?.action || msg.actionState === 'executing' || msg.actionState === 'done') return;
+      // Thẻ đã quá hạn xác nhận thì không thực thi nữa, dù nút chưa kịp khoá.
+      if (isActionExpired(msg.action)) {
+        updateMessages((prev) =>
+          prev.map((m) =>
+            m.id === msg.id
+              ? {
+                  ...m,
+                  actionState: 'expired',
+                  actionError: 'Thẻ xác nhận đã hết hạn — hãy hỏi lại để Kora tạo thẻ mới.',
+                }
+              : m,
+          ),
+        );
+        return;
+      }
       updateMessages((prev) =>
         prev.map((m) =>
           m.id === msg.id ? { ...m, actionState: 'executing', actionError: '' } : m,
@@ -399,6 +521,7 @@ export function useKoraChat({ enabled = true } = {}) {
     selectedEffort,
     setSelectedEffort,
     sendQuestion,
+    retryMessage,
     confirmAction,
     cancelAction,
     refreshHistory,

@@ -1254,6 +1254,8 @@ def _stamp_action(result):
         if isinstance(payload, dict):
             payload.setdefault("_idem", uuid.uuid4().hex)
             payload.setdefault("_issued_at", int(time.time()))
+            result["action"].setdefault("expires_at", payload["_issued_at"] + _CONFIRM_TTL_S)
+            result["action"].setdefault("consequence", "Chỉ thực thi khi bạn bấm xác nhận; hệ thống kiểm tra lại quyền và trạng thái, ghi nhật ký kiểm toán.")
     return result
 
 
@@ -1264,14 +1266,18 @@ def _audit_agent_action(user, action_type, payload, result=None, error=None):
         detail = {
             "via": "kora_agent",
             "idem": payload.get("_idem"),
-            "payload": {k: v for k, v in payload.items()
+            "payload": {k: ("[REDACTED]" if any(s in k.lower() for s in
+                            ("salary", "luong", "cccd", "token", "secret",
+                             "password", "content"))
+                            else v)
+                        for k, v in payload.items()
                         if not k.startswith("_")},
         }
         if result is not None:
             detail["result"] = {k: v for k, v in result.items()
                                 if k != "result_text"}
         if error is not None:
-            detail["error"] = str(error)
+            detail["error"] = str(error)[:300]
         entity_id = (payload.get("request_id") or payload.get("employee_id")
                      or (result or {}).get("plan_id"))
         db.session.add(AuditLog(
@@ -1284,8 +1290,7 @@ def _audit_agent_action(user, action_type, payload, result=None, error=None):
         db.session.commit()
     except Exception:
         db.session.rollback()
-        current_app.logger.warning("Ghi AuditLog cho agent action lỗi.",
-                                   exc_info=True)
+        current_app.logger.warning("Ghi AuditLog cho agent action lỗi.")
 
 
 def _find_executed(user, action_type, idem):

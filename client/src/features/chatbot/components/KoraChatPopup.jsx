@@ -16,7 +16,21 @@ import {
   X,
 } from 'lucide-react';
 import { Alert, Badge, Button, Skeleton } from '../../../components/ui';
-import { formatChatTime, ROLE_QUICK_CHIPS, useKoraChat } from '../useKoraChat.js';
+import {
+  formatChatTime,
+  ROLE_QUICK_CHIPS,
+  useKoraChat,
+  resolveRetryQuestion,
+  isActionExpired,
+  getActionExpiry,
+} from '../useKoraChat.js';
+import {
+  AgentThinkingSteps,
+  ChatRetryButton,
+  ProvenanceFooter,
+  ActionConsequence,
+  useNowTick,
+} from './ChatMessageVisuals.jsx';
 
 function renderInline(text) {
   const parts = String(text || '').split(/(\*\*[^*]+\*\*|\[[^\]]{3,80}\])/g);
@@ -145,6 +159,7 @@ export default function KoraChatPopup({ open, onClose }) {
     selectedEffort,
     setSelectedEffort,
     sendQuestion,
+    retryMessage,
     confirmAction,
     cancelAction,
   } = useKoraChat({ enabled: open });
@@ -155,6 +170,11 @@ export default function KoraChatPopup({ open, onClose }) {
   const activeModelObj = models.find((m) => m.id === selectedModel);
   const effortSuffix = selectedEffort === 'high' ? ' · Cao' : selectedEffort === 'low' ? ' · Thấp' : '';
   const activeModelLabel = `${activeModelObj ? activeModelObj.label : (configuredModel || 'Auto')}${effortSuffix}`;
+
+  const hasPendingExpiry = messages.some(
+    (m) => m.action && m.actionState === 'pending' && getActionExpiry(m.action),
+  );
+  const nowMs = useNowTick(hasPendingExpiry);
 
   const [input, setInput] = useState('');
   const scrollRef = useRef(null);
@@ -313,7 +333,7 @@ export default function KoraChatPopup({ open, onClose }) {
                 </p>
               </div>
             ) : (
-              messages.map((m) =>
+              messages.map((m, msgIndex) =>
                 m.role === 'user' ? (
                   <motion.div
                     key={m.id}
@@ -354,10 +374,7 @@ export default function KoraChatPopup({ open, onClose }) {
                         }`}
                       >
                         {m.typing ? (
-                          <div className="flex items-center gap-2 py-0.5 text-xs text-zinc-600">
-                            <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-700" />
-                            <span>Kora đang truy vấn...</span>
-                          </div>
+                          <AgentThinkingSteps startedAt={m.createdAt} compact />
                         ) : m.widget ? (
                           <p className="text-xs font-medium text-zinc-600">
                             Báo cáo trực tiếp từ DB theo quyền của bạn:
@@ -379,6 +396,20 @@ export default function KoraChatPopup({ open, onClose }) {
                             ))}
                           </div>
                         )}
+                        {!m.typing && m.error && (
+                          <ChatRetryButton
+                            compact
+                            question={resolveRetryQuestion(messages, msgIndex, m)}
+                            disabled={sending}
+                            onRetry={() =>
+                              retryMessage({
+                                ...m,
+                                retryQuestion: resolveRetryQuestion(messages, msgIndex, m),
+                              })
+                            }
+                          />
+                        )}
+                        {!m.typing && !m.error && <ProvenanceFooter message={m} compact />}
                       </div>
 
                       {!m.typing && m.widget && (
@@ -397,11 +428,21 @@ export default function KoraChatPopup({ open, onClose }) {
                               </Badge>
                             )}
                             {m.actionState === 'cancelled' && <Badge tone="slate">Đã huỷ</Badge>}
+                            {(m.actionState === 'expired' ||
+                              (m.actionState === 'pending' && isActionExpired(m.action, nowMs))) && (
+                              <Badge tone="red">Đã hết hạn</Badge>
+                            )}
                             {m.actionState === 'history' && <Badge tone="slate">Lịch sử</Badge>}
                           </div>
                           {m.action.summary && (
                             <p className="mt-1 text-[11.5px] text-zinc-600">{m.action.summary}</p>
                           )}
+                          <ActionConsequence
+                            action={m.action}
+                            actionState={m.actionState}
+                            nowMs={nowMs}
+                            compact
+                          />
                           {m.actionError && (
                             <Alert tone="error" className="mt-2">
                               {m.actionError}
@@ -414,9 +455,10 @@ export default function KoraChatPopup({ open, onClose }) {
                                 size="sm"
                                 variant="primary"
                                 loading={m.actionState === 'executing'}
+                                disabled={isActionExpired(m.action, nowMs)}
                                 onClick={() => confirmAction(m)}
                               >
-                                Xác nhận
+                                {isActionExpired(m.action, nowMs) ? 'Đã hết hạn' : 'Xác nhận'}
                               </Button>
                               <Button
                                 type="button"

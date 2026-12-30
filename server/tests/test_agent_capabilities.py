@@ -106,12 +106,16 @@ def test_attrition_risk_rbac_and_widget(client, session):
     assert "chỉ dành cho" in emp_res["answer"]
     assert emp_res.get("widget") is None
 
-    # HR gets full analytics widget
+    # HR gets aggregate-only analytics widget: no individual names/scores
     hr_res = _ask(client, "hr@hrm.local", "Phân tích rủi ro nghỉ việc toàn công ty")
     assert hr_res["mode"] == "live_data"
     assert hr_res.get("widget") is not None
     assert hr_res["widget"]["kind"] == "analytics"
     assert hr_res["widget"]["link"]["to"] == "/attrition-risk"
+    assert "tổng hợp" in hr_res["answer"]
+    assert "không hiển thị tên hay điểm rủi ro của từng người" in hr_res["answer"]
+    assert "Nhân sự cần lưu ý" not in hr_res["answer"]
+    assert not (hr_res["widget"].get("table") or {}).get("rows")
 
 
 def test_expiring_contracts_and_employee_lookup_rbac(client, session):
@@ -146,6 +150,13 @@ def test_assets_training_rewards_birthdays_capabilities(client, session):
 
     b_res = _ask(client, "lan@hrm.local", "Sinh nhật tháng này gồm những ai?")
     assert "Phạm Thị Lan" in b_res["answer"]
+
+    # Điểm thưởng: chỉ dữ kiện của chính mình, không BXH người khác
+    r_res = _ask(client, "lan@hrm.local", "Điểm thưởng và bảng xếp hạng của tôi")
+    assert "Điểm thưởng của bạn" in r_res["answer"]
+    assert "không hiển thị bảng xếp hạng hay điểm của người khác" in r_res["answer"]
+    assert "Top 5" not in r_res["answer"]
+    assert not ((r_res.get("widget") or {}).get("table") or {}).get("rows")
 
     c_res = _ask(client, "hr@hrm.local", "Bạn làm được gì?")
     assert "Kora AI" in c_res["answer"]

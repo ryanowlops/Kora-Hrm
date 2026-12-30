@@ -1,7 +1,7 @@
 """Mở rộng tầng tool tra cứu dữ liệu thật cho Kora AI (chỉ ĐỌC, tuyệt đối không xoá).
 
 Mọi hàm nhận (user, **kwargs) và tự ép phạm vi RBAC theo role:
-- employee: chỉ dữ liệu cá nhân (và dữ liệu công khai toàn công ty như sinh nhật, BXH).
+- employee: chỉ dữ liệu cá nhân (và dữ liệu công khai toàn công ty như sinh nhật).
 - manager: nhân sự trong phòng ban/nhóm mình quản lý + chính mình.
 - hr / admin: toàn công ty.
 """
@@ -42,80 +42,76 @@ def _helpers():
 
 
 # ---------------------------------------------------------------------------
-# 1. Rủi ro nghỉ việc (Attrition Risk — gọi thẳng people_ai.services)
+# 1. Tín hiệu nghỉ việc tổng hợp (không tên/điểm rủi ro cá nhân)
 # ---------------------------------------------------------------------------
 
+
 def tool_attrition_risk(user, **_args) -> tuple[str, dict | None]:
-    base = _helpers()
+    """Chỉ trình bày phân bổ TỔNG HỢP tín hiệu nghỉ việc trong phạm vi RBAC.
+
+    Không hiển thị tên/điểm rủi ro của từng người, không đề xuất hành động
+    với cá nhân nào — HR/quản lý tự xem xét bối cảnh và tự quyết định.
+    """
     role = getattr(user, "role", "employee")
     if role not in ("admin", "hr", "manager"):
         return (
-            "Phân tích rủi ro nghỉ việc chỉ dành cho Trưởng phòng, phòng HR và Quản trị viên. "
-            "Bạn có thể hỏi về phép năm, chấm công, khóa học hoặc điểm thưởng của mình nhé.",
+            "Dữ kiện tổng hợp về tín hiệu nghỉ việc chỉ dành cho Trưởng phòng, "
+            "phòng HR và Quản trị viên. Bạn có thể hỏi về phép năm, chấm công, "
+            "khóa học hoặc điểm thưởng của mình nhé.",
             None,
         )
     from app.blueprints.people_ai import services as people_ai_services
 
     result = people_ai_services.get_attrition_risk(user)
     summary = result.get("summary") or {}
-    items = result.get("items") or []
     high = summary.get("high", 0)
     medium = summary.get("medium", 0)
     low = summary.get("low", 0)
     total = high + medium + low
+    window = result.get("window_days", 60)
     scope_label = "phòng ban quản lý" if role == "manager" else "toàn công ty"
 
     lines = [
-        f"**Phân tích rủi ro nghỉ việc ({scope_label}) — cửa sổ {result.get('window_days', 60)} ngày**",
-        f"- **Nguy cơ cao:** {high} nhân sự · **Trung bình:** {medium} · **Thấp:** {low} (tổng {total} người)",
+        f"**Tín hiệu nghỉ việc — dữ kiện tổng hợp ({scope_label}) — cửa sổ {window} ngày**",
+        f"- **Phân bổ tổng hợp theo ngưỡng hệ thống đã cấu hình:** nhóm tín hiệu "
+        f"mạnh {high} người · nhóm tín hiệu trung bình {medium} người · "
+        f"nhóm ít tín hiệu {low} người (tổng {total} người trong phạm vi).",
+        "- **Tiêu chí gốc hệ thống dùng để tổng hợp:** đi muộn/vắng không phép "
+        "trong cửa sổ, ngày phép tăng so với kỳ trước, điểm hiệu suất giảm "
+        "hoặc thấp, thâm niên. Đây là tín hiệu đo được, không phải kết luận "
+        "một người cụ thể sẽ nghỉ việc.",
     ]
-    top_risk = [it for it in items if it.get("level") in ("high", "medium")][:5]
-    if top_risk:
-        lines.append("- **Nhân sự cần lưu ý:**")
-        for it in top_risk:
-            emp = it.get("employee") or {}
-            name = emp.get("full_name") or "—"
-            dept = emp.get("department_name") or "—"
-            score = it.get("score", 0)
-            level_vi = "Cao" if it.get("level") == "high" else "Trung bình"
-            factor = (it.get("factors") or ["Tín hiệu tổng hợp"])[0]
-            lines.append(f"  - {name} ({dept}) — **{score} điểm ({level_vi})**: {factor}")
-    else:
-        lines.append("- Không ghi nhận nhân sự nào ở mức nguy cơ trung bình/cao.")
-
+    if total == 0:
+        lines.append("- Chưa có nhân sự/dữ liệu trong phạm vi để tổng hợp.")
+    lines.append(
+        "- Kora không hiển thị tên hay điểm rủi ro của từng người trong chat "
+        "và không đề xuất hành động với cá nhân nào; HR/quản lý tự xem xét "
+        "bối cảnh thực tế và tự quyết định.")
     bars = [
-        {"label": "Nguy cơ cao", "value": f"{high} NV", "pct": round(high * 100 / total) if total else 0},
-        {"label": "Trung bình", "value": f"{medium} NV", "pct": round(medium * 100 / total) if total else 0},
-        {"label": "Thấp / Ổn định", "value": f"{low} NV", "pct": round(low * 100 / total) if total else 0},
-    ]
-    table_rows = [
-        [
-            (it.get("employee") or {}).get("code") or "—",
-            (it.get("employee") or {}).get("full_name") or "—",
-            f"{it.get('score', 0)}/100",
-            "Cao" if it.get("level") == "high" else "Trung bình",
-        ]
-        for it in top_risk
+        {"label": "Nhóm tín hiệu mạnh", "value": f"{high} NV",
+         "pct": round(high * 100 / total) if total else 0},
+        {"label": "Nhóm tín hiệu trung bình", "value": f"{medium} NV",
+         "pct": round(medium * 100 / total) if total else 0},
+        {"label": "Nhóm ít tín hiệu", "value": f"{low} NV",
+         "pct": round(low * 100 / total) if total else 0},
     ]
     widget = {
         "kind": "analytics",
-        "title": f"Rủi ro nghỉ việc ({scope_label})",
-        "subtitle": f"Phân tích {result.get('window_days', 60)} ngày gần nhất",
+        "title": f"Tín hiệu nghỉ việc tổng hợp ({scope_label})",
+        "subtitle": f"Tổng hợp {window} ngày gần nhất · không hiển thị cá nhân",
         "metrics": [
-            {"label": "Nguy cơ cao", "value": str(high), "sub": "Cần HR/Manager trao đổi"},
-            {"label": "Trung bình", "value": str(medium), "sub": "Cần theo dõi thêm"},
-            {"label": "Ổn định (Thấp)", "value": str(low), "sub": f"Trên tổng {total} nhân sự"},
-            {"label": "Tỷ lệ an toàn", "value": f"{round(low * 100 / total) if total else 0}%", "sub": "Mức rủi ro thấp"},
+            {"label": "Nhóm tín hiệu mạnh", "value": str(high),
+             "sub": "Số người trong nhóm (tổng hợp)"},
+            {"label": "Nhóm tín hiệu trung bình", "value": str(medium),
+             "sub": "Số người trong nhóm (tổng hợp)"},
+            {"label": "Nhóm ít tín hiệu", "value": str(low),
+             "sub": f"Trên tổng {total} nhân sự"},
+            {"label": "Nhân sự trong phạm vi", "value": str(total),
+             "sub": scope_label},
         ],
-        "barsTitle": "Phân bổ mức độ rủi ro",
+        "barsTitle": "Phân bổ tổng hợp theo nhóm tín hiệu",
         "bars": bars,
-        "tableTitle": "Top nhân sự cần chú ý" if table_rows else None,
-        "table": {
-            "columns": ["Mã NV", "Nhân viên", "Điểm rủi ro", "Mức"],
-            "rows": table_rows,
-        } if table_rows else None,
         "link": {"label": "Mở trang Rủi ro nghỉ việc", "to": "/attrition-risk"},
-        "export": {"dataset": "attrition", "defaultFormat": "excel"},
     }
     return "\n".join(lines), widget
 
@@ -585,10 +581,16 @@ def tool_performance_overview(user, **_args) -> tuple[str, dict | None]:
 
 
 # ---------------------------------------------------------------------------
-# 7. Điểm thưởng & Bảng xếp hạng (Rewards & Leaderboard — mọi role)
+# 7. Điểm thưởng cá nhân (mọi role — không bảng xếp hạng người khác)
 # ---------------------------------------------------------------------------
 
+
 def tool_rewards_leaderboard(user, **_args) -> tuple[str, dict | None]:
+    """Chỉ trình bày điểm thưởng CỦA CHÍNH người hỏi + số quà đang mở.
+
+    Không hiển thị bảng xếp hạng hay điểm của người khác trong chat.
+    (Tên tool giữ nguyên để tương thích định tuyến/widget.)
+    """
     base = _helpers()
     from app.blueprints.gamification import services as gam_services
 
@@ -599,36 +601,33 @@ def tool_rewards_leaderboard(user, **_args) -> tuple[str, dict | None]:
             my_pts = gam_services.my_points(user)
         except Exception:
             my_pts = None
-    leaders = gam_services.leaderboard(limit=5)
     active_rewards = Reward.query.filter_by(is_active=True).count()
 
-    lines = ["**Điểm thưởng & Bảng xếp hạng Kora**"]
+    lines = ["**Điểm thưởng của bạn**"]
     if my_pts is not None:
         lines.append(
             f"- **Điểm của bạn:** hiện có **{my_pts.get('balance', 0)} điểm** "
-            f"(tổng tích lũy {my_pts.get('total_earned', 0)} điểm)"
-        )
+            f"(tổng tích lũy {my_pts.get('total_earned', 0)} điểm)")
+    else:
+        lines.append("- Tài khoản của bạn chưa gắn hồ sơ nhân viên nên chưa "
+                     "có dữ kiện điểm thưởng cá nhân.")
     lines.append(f"- **Quà đổi thưởng đang mở:** {active_rewards} phần quà")
-    if leaders:
-        lines.append("- **Top 5 bảng xếp hạng:**")
-        for idx, row in enumerate(leaders, 1):
-            lines.append(f"  {idx}. {row.get('full_name', '—')} — **{row.get('total_earned', 0)} điểm**")
-
-    table_rows = [
-        [f"#{idx}", row.get("full_name", "—"), row.get("department_name") or "—", f"{row.get('total_earned', 0)} đ"]
-        for idx, row in enumerate(leaders, 1)
-    ]
+    lines.append("- Kora không hiển thị bảng xếp hạng hay điểm của người "
+                 "khác trong chat; phần trên chỉ là dữ kiện điểm của chính "
+                 "bạn và số quà đang mở.")
     metrics = [
-        {"label": "Điểm hiện có", "value": str(my_pts.get("balance", 0)) if my_pts else "—", "sub": f"Tích lũy {my_pts.get('total_earned', 0)}" if my_pts else "Chưa gắn hồ sơ"},
-        {"label": "Quà đổi thưởng", "value": str(active_rewards), "sub": "Đang sẵn sàng đổi"},
+        {"label": "Điểm hiện có",
+         "value": str(my_pts.get("balance", 0)) if my_pts else "—",
+         "sub": f"Tích lũy {my_pts.get('total_earned', 0)}" if my_pts
+                else "Chưa gắn hồ sơ"},
+        {"label": "Quà đổi thưởng", "value": str(active_rewards),
+         "sub": "Đang sẵn sàng đổi"},
     ]
     widget = {
         "kind": "analytics",
-        "title": "Điểm thưởng & Bảng xếp hạng",
-        "subtitle": "Cập nhật trực tiếp từ hệ thống gamification",
+        "title": "Điểm thưởng của bạn",
+        "subtitle": "Chỉ dữ kiện cá nhân · không bảng xếp hạng người khác",
         "metrics": metrics,
-        "tableTitle": "Top 5 dẫn đầu" if table_rows else None,
-        "table": {"columns": ["Hạng", "Nhân viên", "Phòng ban", "Tích lũy"], "rows": table_rows} if table_rows else None,
         "link": {"label": "Mở Cửa hàng điểm thưởng", "to": "/rewards"},
     }
     return "\n".join(lines), widget
@@ -745,8 +744,8 @@ def tool_my_schedule(user, **_args) -> tuple[str, dict | None]:
 def tool_agent_capabilities(user, **_args) -> tuple[str, dict | None]:
     role = getattr(user, "role", "employee")
     common_read = [
-        "**Tra cứu cá nhân:** số phép còn lại, phiếu lương, chấm công tháng, lịch ca tuần, tài sản đang giữ, khóa học, OKR, điểm thưởng & BXH, ngày lễ, sinh nhật tháng, kỷ luật của mình, tài liệu hồ sơ, kỹ năng, thông báo chưa đọc, kudos gần đây.",
-        "**Agent doanh nghiệp (51 công cụ):** cứ hỏi tự nhiên — sơ đồ tổ chức, khoảng trống kỹ năng, kế nhiệm nội bộ, dự báo biến động, chi phí lương theo phòng, sức khoẻ tổ chức, sự kiện sắp tới, khảo sát gắn kết, ứng viên nổi bật, kỷ luật, onboarding/offboarding, phỏng vấn, đổi ca, offer... Kora tự gọi đúng công cụ tra dữ liệu thật theo quyền của bạn, tối đa 4 vòng đào sâu.",
+        "**Tra cứu cá nhân:** số phép còn lại, phiếu lương, chấm công tháng, lịch ca tuần, tài sản đang giữ, khóa học, OKR, điểm thưởng của mình, ngày lễ, sinh nhật tháng, kỷ luật của mình, tài liệu hồ sơ, kỹ năng, thông báo chưa đọc, kudos gần đây.",
+        "**Agent doanh nghiệp (51 công cụ):** cứ hỏi tự nhiên — sơ đồ tổ chức, khoảng trống kỹ năng, dữ kiện kế nhiệm nội bộ, dự báo biến động, chi phí lương theo phòng, sức khoẻ tổ chức, sự kiện sắp tới, khảo sát gắn kết, hồ sơ ứng viên, kỷ luật, onboarding/offboarding, phỏng vấn, đổi ca, offer... Kora tự gọi đúng công cụ tra dữ liệu thật theo quyền của bạn, tối đa 4 vòng đào sâu.",
         "**Hỏi quy chế (RAG):** tra cứu tài liệu nội bộ kèm trích dẫn nguyên văn.",
     ]
     common_actions = [
@@ -1014,8 +1013,9 @@ def tool_employee_leave_history(user, question: str = "", **_args) -> tuple[str,
 
 def tool_top_performers(user, question: str = "", limit: int = 10,
                         department: str | None = None, **_args) -> tuple[str, dict | None]:
-    """Xếp hạng nhân viên hiệu suất tốt: điểm review -> tiến độ OKR ->
-    kudos/chuyên cần khi kỳ chưa có điểm. Không bao giờ trả card trống."""
+    """Trình bày dữ kiện hiệu suất gốc theo phạm vi RBAC, sắp xếp theo
+    họ tên (trung tính). Không điểm tổng hợp/xếp hạng/đề xuất cho từng
+    người — quản lý/HR tự đánh giá và quyết định. (Tên tool giữ nguyên.)"""
     base = _helpers()
     role = getattr(user, "role", "employee")
     me = base._employee_of(user)
@@ -1036,7 +1036,7 @@ def tool_top_performers(user, question: str = "", limit: int = 10,
         employees = [e for e in employees
                      if e.department and dept_folded in e.department.name.lower()]
     if not employees:
-        return "Chưa có nhân viên nào trong phạm vi của bạn để xếp hạng.", None
+        return "Chưa có nhân viên nào trong phạm vi của bạn để trình bày dữ kiện hiệu suất.", None
     ids = [e.id for e in employees]
     since = date.today() - timedelta(days=60)
 
@@ -1087,54 +1087,52 @@ def tool_top_performers(user, question: str = "", limit: int = 10,
         late[eid] = cnt
 
     has_reviews = bool(review_score)
-    ranked = []
-    for e in employees:
+    # Thứ tự trung tính theo họ tên — không sắp theo bất kỳ điểm nào.
+    employees.sort(key=lambda e: (e.full_name or "").casefold())
+    shown = employees[:max(1, min(int(limit or 10), 50))]
+    no_review = sum(1 for e in employees if review_score.get(e.id) is None)
+    no_okr = sum(1 for e in employees if okr_progress.get(e.id) is None)
+
+    lines = [f"**Dữ kiện hiệu suất nhân sự ({scope_label})** — sắp xếp theo "
+             f"họ tên (thứ tự trung tính), hiển thị {len(shown)}/{len(employees)} người:"]
+    lines.append(
+        "- **Dữ kiện gốc:** điểm review kỳ gần nhất có điểm (nếu có), tiến độ "
+        "OKR ghi nhận, kudos 60 ngày, lượt đi muộn 60 ngày. Kora không tính "
+        "điểm tổng hợp, không xếp hạng và không đề xuất ghi nhận/giao việc; "
+        "quản lý/HR tự đánh giá bối cảnh và quyết định.")
+    if not has_reviews:
+        lines.append("- Kỳ hiện tại chưa có điểm đánh giá cho phạm vi này "
+                     "(chưa có điểm đánh giá) — các cột còn lại là dữ kiện "
+                     "gốc, không phải điểm thay thế để xếp hạng.")
+    else:
+        lines.append(f"- **Thiếu dữ liệu:** {no_review}/{len(employees)} người "
+                     f"chưa có điểm đánh giá kỳ gần nhất; "
+                     f"{no_okr}/{len(employees)} người chưa có OKR đo được.")
+    rows = []
+    for e in shown:
         rev = review_score.get(e.id)
         okr = okr_progress.get(e.id)
         kd, lt = kudos.get(e.id, 0), late.get(e.id, 0)
-        if has_reviews and rev is not None:
-            composite = rev * 0.7 + (okr or 0) * 0.3
-        else:
-            # Thiếu điểm review: tín hiệu thay thế minh bạch.
-            composite = (okr or 0) * 0.6 + min(kd, 10) * 2 + max(0, 20 - lt * 4)
-        ranked.append((composite, e, rev, okr, kd, lt))
-    ranked.sort(key=lambda x: x[0], reverse=True)
-    top = ranked[:max(1, min(int(limit or 10), 50))]
-
-    signal = ("điểm đánh giá kỳ gần nhất (70%) + tiến độ OKR (30%)"
-              if has_reviews else
-              "kỳ hiện tại chưa có điểm đánh giá — xếp theo tiến độ OKR (60%) "
-              "+ kudos 60 ngày + chuyên cần (trừ điểm đi muộn)")
-    lines = [f"**Nhân viên hiệu suất tốt nhất ({scope_label})** — xếp theo {signal}:"]
-    rows = []
-    for rank, (comp, e, rev, okr, kd, lt) in enumerate(top, start=1):
         dept = e.department.name if e.department else "Chưa phân bổ"
-        detail = []
-        if rev is not None:
-            detail.append(f"điểm {rev:.0f}/100")
-        if okr is not None:
-            detail.append(f"OKR {okr:.0f}%")
-        if kd:
-            detail.append(f"{kd} kudos")
-        detail.append(f"đi muộn {lt} lần/60 ngày")
-        lines.append(f"{rank}. **{e.full_name}** ({dept}) — {comp:.0f} điểm tổng hợp · "
-                     + " · ".join(detail))
-        rows.append([rank, e.full_name, dept, f"{comp:.0f}",
-                     f"{rev:.0f}" if rev is not None else "chưa chấm",
-                     f"{okr:.0f}%" if okr is not None else "chưa có OKR", kd])
-    if top:
-        best = top[0][1]
-        lines.append(f"\n**Nhận định:** {best.full_name} đang dẫn đầu theo tín hiệu trên. "
-                     "Nên ghi nhận/cân nhắc giao việc trọng điểm, đồng thời rà soát "
-                     "nhóm cuối bảng để hỗ trợ kịp thời.")
-    widget = {"kind": "analytics", "title": "Top nhân viên hiệu suất tốt",
-              "subtitle": signal,
-              "table": {"columns": ["#", "Họ tên", "Phòng ban", "Điểm TH",
-                                    "Điểm review", "OKR", "Kudos"],
+        detail = [
+            f"review {rev:.0f}/100" if rev is not None
+            else "review: chưa có điểm đánh giá",
+            f"OKR {okr:.0f}%" if okr is not None else "OKR: chưa có dữ liệu",
+            f"{kd} kudos/60 ngày",
+            f"đi muộn {lt} lần/60 ngày",
+        ]
+        lines.append(f"- **{e.full_name}** ({dept}) — " + " · ".join(detail))
+        rows.append([e.full_name, dept,
+                     f"{rev:.0f}" if rev is not None else "chưa có",
+                     f"{okr:.0f}%" if okr is not None else "chưa có",
+                     kd, lt])
+    widget = {"kind": "analytics", "title": "Dữ kiện hiệu suất nhân sự",
+              "subtitle": "Sắp xếp theo họ tên · không xếp hạng",
+              "table": {"columns": ["Họ tên", "Phòng ban", "Điểm review",
+                                    "OKR", "Kudos 60 ngày", "Đi muộn 60 ngày"],
                         "rows": rows},
               "link": {"label": "Mở trang KPI & OKR", "to": "/performance"}}
     return "\n".join(lines), widget
-
 
 
 EXTRA_RICH_TOOLS = {

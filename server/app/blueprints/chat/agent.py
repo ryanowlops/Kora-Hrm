@@ -85,7 +85,7 @@ _LLM_PLANNER_SYSTEM_PROMPT = (
     "- department_compare: so sánh 2 phòng ban (sĩ số, đi muộn, phép)\n"
     "- employee_leave_history: lịch sử đơn nghỉ của 1 nhân viên theo tên/mã\n"
     "- department_headcount: sĩ số từng phòng ban\n"
-    "- top_performers: xếp hạng nhân viên hiệu suất tốt/top/xuất sắc\n"
+    "- top_performers: dữ kiện hiệu suất/OKR/kudos (không xếp hạng cá nhân)\n"
     "- who_on_leave: ai đang nghỉ phép hôm nay/ngày cụ thể\n"
     "- probation_overview: nhân viên đang thử việc, sắp hết hạn thử việc\n"
     "- employee_lookup: tra cứu hồ sơ 1 nhân viên theo tên/mã\n"
@@ -107,7 +107,7 @@ _LLM_PLANNER_SYSTEM_PROMPT = (
     "- org_health_report: báo cáo sức khoẻ tổ chức tổng hợp\n"
     "- upcoming_events: sự kiện sắp tới (lễ, nghỉ, onboarding, hạn tuyển dụng)\n"
     "- engagement_surveys: khảo sát gắn kết/eNPS\n"
-    "- top_candidates: ứng viên nổi bật theo điểm khớp CV\n"
+    "- top_candidates: danh sách ứng viên theo thời gian tạo hồ sơ\n"
     "- audit_activity: nhật ký kiểm toán (Admin/HR)\n"
     "- export_file: xuất file báo cáo (kèm dataset: employees|attendance|payroll|leave|contracts|recruitment|attrition|assets|training và fmt: excel|csv|word|pdf|json)\n"
     "Quy tắc:\n"
@@ -391,7 +391,7 @@ def _plan_with_llm(user, question: str, model_override: str | None = None) -> tu
             max_tokens=220,
         )
     except Exception:
-        current_app.logger.warning("Agent LLM planner failed, falling back.", exc_info=True)
+        current_app.logger.warning("Agent LLM planner failed, falling back.")
         return [], 0, None
     planner_ms = max(1, round((time.perf_counter() - t0) * 1000))
 
@@ -601,7 +601,7 @@ def try_run_multi_step(user, question: str, model_override: str | None = None,
             })
         except Exception as exc:
             ms = max(1, round((time.perf_counter() - st) * 1000))
-            current_app.logger.warning("Agent step %s failed: %s", name, exc, exc_info=True)
+            current_app.logger.warning("Agent step %s failed: %s", name, type(exc).__name__)
             trace.append({
                 "step": idx,
                 "tool": name,
@@ -667,7 +667,7 @@ def try_run_multi_step(user, question: str, model_override: str | None = None,
                                   "label": "LLM phân tích & đề xuất", "status": "ok",
                                   "durationMs": 1, "detail": model_used})
         except Exception:
-            current_app.logger.warning("Multi-step LLM synthesis skipped.", exc_info=True)
+            current_app.logger.warning("Multi-step LLM synthesis skipped.")
 
     total_ms = max(1, round((time.perf_counter() - t0) * 1000))
     return {

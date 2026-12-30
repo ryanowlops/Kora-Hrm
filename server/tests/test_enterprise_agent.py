@@ -15,6 +15,9 @@ from app.blueprints.chat.tools_enterprise import ENTERPRISE_TOOLS
 from app.errors import ApiError
 from app.models import (
     AuditLog,
+    Candidate,
+    CvAnalysis,
+    JobPosting,
     EmployeeSkill,
     Holiday,
     Notification,
@@ -77,8 +80,13 @@ def test_succession_and_employee_blocked(app, session, org):
     session.add(PerformanceReview(cycle_id=cycle.id, employee_id=org["star"].id,
                                   review_type="manager", score=95, status="submitted"))
     session.commit()
-    text, _ = ENTERPRISE_TOOLS["succession_candidates"](org["admin"])
+    text, widget = ENTERPRISE_TOOLS["succession_candidates"](org["admin"])
     assert "Phạm Thị Sao" in text and "kế nhiệm" in text.lower()
+    assert "review 95/100" in text  # dữ kiện gốc
+    assert "không xếp hạng" in text
+    for banned in ("Sẵn sàng", "Kế hoạch phát triển", "người kèm cặp gợi ý"):
+        assert banned not in text, banned
+    assert widget["kind"] == "analytics"
     blocked, _ = ENTERPRISE_TOOLS["succession_candidates"](org["employee"])
     assert "không có quyền" in blocked
 
@@ -202,3 +210,34 @@ def test_mark_notifications_read_action(app, session, org):
     assert result["updated"] == 1
     assert Notification.query.filter_by(
         user_id=org["employee"].id, is_read=False).count() == 0
+
+
+def test_top_candidates_facts_no_match_score_or_ranking(app, session, org):
+    job = JobPosting(title="Backend Developer", department_id=org["dept"].id,
+                     status="open")
+    session.add(job)
+    session.commit()
+    older = Candidate(job_id=job.id, full_name="Ứng Viên Cũ",
+                      email="cu@hrm.local", status="reviewing")
+    newer = Candidate(job_id=job.id, full_name="Ứng Viên Mới",
+                      email="moi@hrm.local", status="new")
+    session.add_all([older, newer])
+    session.commit()
+    # Điểm khớp cố ý ngược thứ tự thời gian: kết quả vẫn theo thời gian tạo
+    # hồ sơ và không hiển thị điểm khớp.
+    session.add(CvAnalysis(candidate_id=older.id, match_score=97,
+                           matched_skills=["Python"], missing_skills=[],
+                           experience_years_estimate=5, status="done"))
+    session.add(CvAnalysis(candidate_id=newer.id, match_score=31,
+                           matched_skills=["SQL"], missing_skills=["Docker"],
+                           experience_years_estimate=2, status="done"))
+    session.commit()
+    text, widget = ENTERPRISE_TOOLS["top_candidates"](org["admin"])
+    assert text.index("Ứng Viên Mới") < text.index("Ứng Viên Cũ")
+    assert "Python" in text and "Docker" in text  # dữ kiện kỹ năng gốc
+    assert "97" not in text and "31/100" not in text
+    assert "không xếp hạng" in text and "tự đánh giá CV" in text
+    assert widget["kind"] == "analytics"
+    assert "Điểm khớp" not in widget["table"]["columns"]
+    blocked, _ = ENTERPRISE_TOOLS["top_candidates"](org["employee"])
+    assert "không có quyền" in blocked

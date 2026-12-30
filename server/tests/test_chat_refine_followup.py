@@ -78,16 +78,16 @@ def test_refine_followup_keeps_context(app, session, monkeypatch):
     res2 = chat_services.ask_question(user, "lấy 3 nhân viên thôi")
     ans = res2["answer"]
     assert res2["mode"] == "live_data"
-    assert "Nguyễn Một" in ans and "Trần Hai" in ans and "Lê Ba" in ans
-    assert "Phạm Bốn" not in ans and "Hoàng Năm" not in ans
-    assert ans.index("Nguyễn Một") < ans.index("Trần Hai") < ans.index("Lê Ba")
+    assert "Hoàng Năm" in ans and "Lê Ba" in ans and "Nguyễn Một" in ans
+    assert "Phạm Bốn" not in ans and "Trần Hai" not in ans
+    assert ans.index("Hoàng Năm") < ans.index("Lê Ba") < ans.index("Nguyễn Một")
     # Tuyệt đối không rơi sang RAG quy chế.
     assert "quy chế" not in ans.lower()
     rows = ((res2.get("widget") or {}).get("table") or {}).get("rows") or []
     assert len(rows) == 3
 
     res3 = chat_services.ask_question(user, "chỉ top 2 thôi")
-    assert "Nguyễn Một" in res3["answer"] and "Lê Ba" not in res3["answer"]
+    assert "Hoàng Năm" in res3["answer"] and "Nguyễn Một" not in res3["answer"]
 
 
 def test_policy_answer_rephrased_not_verbatim(app, session, monkeypatch):
@@ -141,19 +141,19 @@ def test_refine_expand_beyond_previous_list(app, session, monkeypatch):
     chat_services.ask_question(
         user, "Báo cáo tổng hợp các nhân viên có hiệu suất tốt")
     res3 = chat_services.ask_question(user, "lấy 3 nhân viên thôi")
-    assert "Phạm Bốn" not in res3["answer"]
+    assert "Phạm Bốn" not in res3["answer"]  # thứ tự trung tính theo họ tên
 
     res4 = chat_services.ask_question(user, "lấy 4 thôi")
     ans = res4["answer"]
-    for name in ("Nguyễn Một", "Trần Hai", "Lê Ba", "Phạm Bốn"):
+    for name in ("Hoàng Năm", "Lê Ba", "Nguyễn Một", "Phạm Bốn"):
         assert name in ans, ans
-    assert "Hoàng Năm" not in ans
+    assert "Trần Hai" not in ans
     assert ans.index("Lê Ba") < ans.index("Phạm Bốn")
     rows = ((res4.get("widget") or {}).get("table") or {}).get("rows") or []
     assert len(rows) == 4
 
     # "lấy thêm 1 người" -> 5, "xem hết" -> đủ danh sách.
     res5 = chat_services.ask_question(user, "lấy thêm 1 người nữa")
-    assert "Hoàng Năm" in res5["answer"]
+    assert "Trần Hai" in res5["answer"]
     res_all = chat_services.ask_question(user, "xem hết đi")
     assert "Hoàng Năm" in res_all["answer"]

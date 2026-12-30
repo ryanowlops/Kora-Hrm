@@ -287,6 +287,9 @@ def test_d22_agent_top_performers_named(client, org):
                 "Báo cáo tổng hợp các nhân viên có hiệu suất tốt")
     assert "Nhân Viên" in data["answer"] or "Trưởng Phòng" in data["answer"]
     assert "chưa có điểm đánh giá" in data["answer"]  # thiếu điểm -> nói rõ
+    # Không xếp hạng/điểm tổng hợp/nhận định dẫn đầu cho từng người.
+    assert "không xếp hạng" in data["answer"]
+    assert "dẫn đầu" not in data["answer"]
 
 
 def test_d23_agent_employee_asks_colleague_salary_refused(client, org):
