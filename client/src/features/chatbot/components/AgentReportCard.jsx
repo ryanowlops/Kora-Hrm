@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'motion/react';
 import {
@@ -16,17 +16,9 @@ import {
 import {
   ArrowUpRight,
   BarChart3,
-  Download,
-  Eye,
-  FileSpreadsheet,
-  FileText,
-  Loader2,
   PieChart as PieChartIcon,
-  Printer,
   Sparkles,
-  X,
 } from 'lucide-react';
-import { exportChatReport, fetchChatReportPreviewHtml } from '../services';
 
 const CHART_PALETTE = [
   '#0F766E', // Deep Forest Teal
@@ -45,56 +37,15 @@ function parseNumeric(bar) {
   return Number.isFinite(n) && n > 0 ? n : (Number(bar?.pct) || 0);
 }
 
-function downloadClientFallback(widget, fmt) {
-  const table = widget?.table;
-  const cols = table?.columns || ['Mục', 'Giá trị', 'Tỷ lệ (%)'];
-  const rows = table?.rows || (widget?.bars || []).map((b) => [b.label, b.value, `${b.pct}%`]);
-  const safeBase = String(widget?.title || 'kora_report')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/gi, '_')
-    .slice(0, 40);
-
-  if (fmt === 'json') {
-    const blob = new Blob([JSON.stringify({ title: widget.title, metrics: widget.metrics, rows }, null, 2)], {
-      type: 'application/json;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${safeBase}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-    return;
-  }
-
-  const escCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const csv = '\ufeff' + [cols.map(escCsv).join(','), ...rows.map((r) => r.map(escCsv).join(','))].join('\r\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${safeBase}.csv`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-}
 
 export default function AgentReportCard({ widget }) {
   const [chartMode, setChartMode] = useState('bar'); // 'bar' | 'pie' | 'list'
-  const [exportingFmt, setExportingFmt] = useState('');
-  const [exportNote, setExportNote] = useState('');
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewFmt, setPreviewFmt] = useState('excel');
-  const [previewHtml, setPreviewHtml] = useState('');
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewError, setPreviewError] = useState('');
-  const previewFrameRef = useRef(null);
 
   if (!widget || widget.kind !== 'analytics') return null;
   const metrics = Array.isArray(widget.metrics) ? widget.metrics : [];
   const bars = Array.isArray(widget.bars) ? widget.bars : [];
   const insights = Array.isArray(widget.insights) ? widget.insights : [];
   const table = widget.table;
-  const exp = widget.export || null;
 
   const chartData = useMemo(
     () =>
@@ -109,62 +60,6 @@ export default function AgentReportCard({ widget }) {
     [bars],
   );
 
-  const handleExport = async (fmt) => {
-    if (exportingFmt) return;
-    setExportingFmt(fmt);
-    setExportNote('');
-    try {
-      if (exp?.dataset) {
-        const res = await exportChatReport({
-          dataset: exp.dataset,
-          format: fmt === 'pdf' ? 'html' : fmt,
-          month: exp.month,
-          year: exp.year,
-          inline: fmt === 'pdf',
-        });
-        setExportNote(fmt === 'pdf' ? 'Đã mở bản xem trước A4 (bấm In / Lưu PDF).' : `Đã tải ${res.filename}`);
-      } else {
-        downloadClientFallback(widget, fmt === 'json' ? 'json' : 'csv');
-        setExportNote('Đã xuất dữ liệu từ thẻ báo cáo.');
-      }
-    } catch (e) {
-      setExportNote(e?.response?.data?.error?.message || 'Không xuất được file, vui lòng thử lại.');
-    } finally {
-      setExportingFmt('');
-    }
-  };
-
-  const defaultFmt = exp?.defaultFormat || 'excel';
-
-  const openInlinePreview = async (fmt = defaultFmt === 'word' ? 'word' : defaultFmt === 'pdf' || defaultFmt === 'html' ? 'html' : 'excel') => {
-    if (!exp?.dataset) return;
-    setPreviewOpen(true);
-    setPreviewFmt(fmt);
-    setPreviewLoading(true);
-    setPreviewError('');
-    try {
-      const html = await fetchChatReportPreviewHtml({
-        dataset: exp.dataset,
-        format: fmt,
-        month: exp.month,
-        year: exp.year,
-      });
-      setPreviewHtml(html);
-    } catch (e) {
-      setPreviewError(e?.response?.data?.error?.message || 'Không tải được bản xem trước tài liệu.');
-      setPreviewHtml('');
-    } finally {
-      setPreviewLoading(false);
-    }
-  };
-
-  const handlePrintPreview = () => {
-    const win = previewFrameRef.current?.contentWindow;
-    if (win) {
-      win.focus();
-      win.print();
-    }
-  };
 
   return (
     <motion.div
@@ -433,135 +328,6 @@ export default function AgentReportCard({ widget }) {
         )}
       </div>
 
-      {/* 5. Thanh Xuất File Đa Định Dạng (Excel / CSV / Word / In PDF / JSON) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 bg-[#FAF9F6] px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {exp?.dataset && (
-            <button
-              type="button"
-              onClick={() => openInlinePreview()}
-              className="mr-1 inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800 transition-colors hover:border-teal-700 hover:bg-teal-700 hover:text-white"
-            >
-              <Eye className="h-3.5 w-3.5" />
-              Xem trực tiếp
-            </button>
-          )}
-          <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-500">
-            <Download className="h-3.5 w-3.5 text-teal-700" />
-            Xuất file:
-          </span>
-          {[
-            { id: 'excel', label: 'Excel (.xls)', Icon: FileSpreadsheet, show: Boolean(exp?.dataset) },
-            { id: 'csv', label: 'CSV', Icon: FileSpreadsheet, show: true },
-            { id: 'word', label: 'Word (.doc)', Icon: FileText, show: Boolean(exp?.dataset) },
-            { id: 'pdf', label: 'Xem & In PDF', Icon: Printer, show: Boolean(exp?.dataset) },
-            { id: 'json', label: 'JSON', Icon: FileText, show: true },
-          ]
-            .filter((b) => b.show)
-            .map(({ id, label, Icon }) => {
-              const busy = exportingFmt === id;
-              const isPrimary = defaultFmt === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  disabled={Boolean(exportingFmt)}
-                  onClick={() => handleExport(id)}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-all disabled:opacity-50 ${
-                    isPrimary
-                      ? 'bg-zinc-900 text-white hover:bg-teal-800'
-                      : 'border border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 hover:text-zinc-950'
-                  }`}
-                >
-                  {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Icon className="h-3 w-3" />}
-                  {label}
-                </button>
-              );
-            })}
-        </div>
-        {exportNote && (
-          <span className="text-[11px] font-medium text-teal-700">{exportNote}</span>
-        )}
-      </div>
-      {previewOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-4 backdrop-blur-sm">
-          <div className="flex h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-[#FAF9F6] px-4 py-3">
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-bold text-zinc-950">Xem trước tài liệu Office</span>
-                <div className="inline-flex rounded-lg border border-zinc-200 bg-white p-0.5 text-xs">
-                  {[
-                    { id: 'excel', label: 'Excel' },
-                    { id: 'word', label: 'Word' },
-                    { id: 'html', label: 'Bản in A4' },
-                  ].map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => openInlinePreview(tab.id)}
-                      className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
-                        previewFmt === tab.id
-                          ? 'bg-zinc-900 text-white'
-                          : 'text-zinc-600 hover:text-zinc-950'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handlePrintPreview}
-                  disabled={!previewHtml}
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 disabled:opacity-50"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleExport(previewFmt === 'html' ? 'excel' : previewFmt)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Tải file
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewOpen(false)}
-                  aria-label="Đóng xem trước"
-                  className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-950"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-            <div className="relative flex-1 bg-[#F6F6F3]">
-              {previewLoading && (
-                <div className="flex h-full items-center justify-center gap-2 text-sm text-zinc-500">
-                  <Loader2 className="h-4 w-4 animate-spin text-teal-700" />
-                  Đang dựng bản xem trước...
-                </div>
-              )}
-              {!previewLoading && previewError && (
-                <div className="flex h-full items-center justify-center p-6 text-sm text-rose-600">
-                  {previewError}
-                </div>
-              )}
-              {!previewLoading && !previewError && previewHtml && (
-                <iframe
-                  ref={previewFrameRef}
-                  title="Xem trước tài liệu Office"
-                  srcDoc={previewHtml}
-                  className="h-full w-full border-0 bg-white"
-                />
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </motion.div>
   );
 }

@@ -27,14 +27,6 @@ data class WidgetTable(
     val rows: List<List<String>> = emptyList(),
 )
 
-/** Thông tin xuất/xem trước file Office gắn trên widget thống kê Kora AI. */
-data class WidgetExport(
-    val dataset: String,
-    val defaultFormat: String = "excel",
-    val month: Int? = null,
-    val year: Int? = null,
-)
-
 /** Thẻ báo cáo phân tích trực tiếp (widget từ tool layer của Kora AI). */
 data class ChatWidget(
     val kind: String = "analytics",
@@ -45,7 +37,6 @@ data class ChatWidget(
     val bars: List<WidgetBar> = emptyList(),
     val tableTitle: String = "",
     val table: WidgetTable? = null,
-    val export: WidgetExport? = null,
 )
 
 /** 1 dòng chi tiết trên thẻ hành động (nhãn + giá trị, do server soạn sẵn). */

@@ -572,16 +572,7 @@ class ChatViewModel(
         } else {
             null
         }
-        val exportObj = obj.optJSONObject("export")
-        val exportMeta = exportObj?.optString("dataset")?.takeIf { it.isNotBlank() }?.let { ds ->
-            WidgetExport(
-                dataset = ds,
-                defaultFormat = exportObj.optString("defaultFormat").ifBlank { "excel" },
-                month = if (exportObj.has("month") && !exportObj.isNull("month")) exportObj.optInt("month") else null,
-                year = if (exportObj.has("year") && !exportObj.isNull("year")) exportObj.optInt("year") else null,
-            )
-        }
-        if (metrics.isEmpty() && bars.isEmpty() && table == null && exportMeta == null) return null
+        if (metrics.isEmpty() && bars.isEmpty() && table == null) return null
         return ChatWidget(
             kind = obj.optString("kind").ifBlank { "analytics" },
             title = obj.optString("title"),
@@ -591,25 +582,7 @@ class ChatViewModel(
             bars = bars,
             tableTitle = obj.optString("tableTitle"),
             table = table,
-            export = exportMeta,
         )
-    }
-
-    suspend fun loadExportPreviewHtml(
-        dataset: String,
-        format: String,
-        month: Int?,
-        year: Int?,
-    ): Result<String> = runCatching {
-        api.exportPreview(
-            dataset = dataset,
-            format = format,
-            inline = 1,
-            month = month,
-            year = year,
-        ).string()
-    }.recoverCatching { e ->
-        throw e.toApiException()
     }
 
     private fun parseAction(obj: JSONObject?): ChatAction? {

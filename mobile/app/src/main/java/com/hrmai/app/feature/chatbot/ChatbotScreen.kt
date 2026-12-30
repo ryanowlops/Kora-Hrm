@@ -58,7 +58,6 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -90,7 +89,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -115,7 +113,6 @@ import com.hrmai.app.core.ui.ErrorState
 import com.hrmai.app.core.ui.HrmCard
 import com.hrmai.app.core.ui.KoraMascotAvatar
 import com.hrmai.app.core.ui.LoadingState
-import com.hrmai.app.core.ui.OfficePreviewDialog
 import com.hrmai.app.core.ui.StatusChip
 import com.hrmai.app.core.ui.listItemEnter
 import com.hrmai.app.core.ui.pressable
@@ -199,7 +196,6 @@ fun ChatbotRoute(container: AppContainer) {
         onRetryHistory = vm::loadHistory,
         onConfirmAction = vm::confirmAction,
         onCancelAction = vm::cancelAction,
-        onLoadExportPreview = vm::loadExportPreviewHtml,
     )
 }
 
@@ -247,7 +243,6 @@ private fun ChatbotScreen(
     onRetryHistory: () -> Unit,
     onConfirmAction: (String) -> Unit,
     onCancelAction: (String) -> Unit,
-    onLoadExportPreview: suspend (String, String, Int?, Int?) -> Result<String>,
 ) {
     val context = LocalContext.current
     var input by rememberSaveable { mutableStateOf("") }
@@ -256,7 +251,6 @@ private fun ChatbotScreen(
     var showMemorySheet by remember { mutableStateOf(false) }
     var memoryInput by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     val canManageKb = userRole == "admin" || userRole == "hr"
 
     val attachLauncher = rememberLauncherForActivityResult(
@@ -286,30 +280,6 @@ private fun ChatbotScreen(
         else -> "Auto"
     }
     val activeModelLabel = "$baseModelLabel$effortSuffix"
-    var previewExport by remember { mutableStateOf<WidgetExport?>(null) }
-    var previewTitle by remember { mutableStateOf("") }
-    var previewFormat by remember { mutableStateOf("excel") }
-    var previewHtml by remember { mutableStateOf<String?>(null) }
-    var previewLoading by remember { mutableStateOf(false) }
-    var previewError by remember { mutableStateOf<String?>(null) }
-
-    fun fetchPreview(exp: WidgetExport, fmt: String) {
-        previewFormat = fmt
-        previewLoading = true
-        previewError = null
-        scope.launch {
-            onLoadExportPreview(exp.dataset, fmt, exp.month, exp.year)
-                .onSuccess {
-                    previewHtml = it
-                    previewLoading = false
-                }
-                .onFailure { e ->
-                    previewError = e.message ?: "Không tải được bản xem trước tài liệu."
-                    previewLoading = false
-                }
-        }
-    }
-
     val lastMsg = state.messages.lastOrNull()
     LaunchedEffect(state.messages.size, state.sending, lastMsg?.id, lastMsg?.isTyping, lastMsg?.text?.length) {
         if (state.messages.isEmpty()) return@LaunchedEffect
@@ -365,16 +335,6 @@ private fun ChatbotScreen(
                             onRetry = onRetryLast,
                             onConfirmAction = onConfirmAction,
                             onCancelAction = onCancelAction,
-                            onPreviewExport = { title, exp ->
-                                previewTitle = title.ifBlank { "Báo cáo Office" }
-                                previewExport = exp
-                                val initFmt = when (exp.defaultFormat.lowercase()) {
-                                    "word", "doc" -> "word"
-                                    "pdf", "html" -> "html"
-                                    else -> "excel"
-                                }
-                                fetchPreview(exp, initFmt)
-                            },
                         )
                     }
                     item(key = "bottom-anchor") {
@@ -821,27 +781,6 @@ private fun ChatbotScreen(
         }
     }
 
-    previewExport?.let { exp ->
-        OfficePreviewDialog(
-            title = previewTitle,
-            htmlContent = previewHtml,
-            loading = previewLoading,
-            error = previewError,
-            formatTabs = listOf(
-                "excel" to "Excel",
-                "word" to "Word",
-                "html" to "Bản in A4",
-            ),
-            selectedFormat = previewFormat,
-            onSelectFormat = { fmt -> fetchPreview(exp, fmt) },
-            onRetry = { fetchPreview(exp, previewFormat) },
-            onDismiss = {
-                previewExport = null
-                previewHtml = null
-                previewError = null
-            },
-        )
-    }
 }
 
 /* --------------------------------- Header --------------------------------- */
@@ -1233,7 +1172,6 @@ private fun MessageRow(
     onRetry: () -> Unit,
     onConfirmAction: (String) -> Unit,
     onCancelAction: (String) -> Unit,
-    onPreviewExport: (String, WidgetExport) -> Unit,
 ) {
     if (msg.fromUser) {
         Row(
@@ -1306,7 +1244,6 @@ private fun MessageRow(
                         Spacer(Modifier.height(10.dp))
                         ChatAnalyticsCard(
                             widget = msg.widget,
-                            onPreviewExport = onPreviewExport,
                         )
                     }
                     if (msg.sources.isNotEmpty()) {
@@ -1482,7 +1419,6 @@ private fun AgentThinkingCard() {
 @Composable
 private fun ChatAnalyticsCard(
     widget: ChatWidget,
-    onPreviewExport: (String, WidgetExport) -> Unit,
 ) {
     HrmCard(
         modifier = Modifier.fillMaxWidth().listItemEnter(0),
@@ -1712,35 +1648,6 @@ private fun ChatAnalyticsCard(
                 }
             }
 
-            // 4. Xem trực tiếp báo cáo Office (Excel / Word / Bản in A4) ngay trong app
-            val exp = widget.export
-            if (exp != null) {
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(BrandBlueSoft)
-                        .clickable { onPreviewExport(widget.title, exp) },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Visibility,
-                        contentDescription = null,
-                        tint = BrandBlue,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "Xem bản Excel / Word / A4",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = BrandBlue,
-                    )
-                }
-            }
         }
     }
 }

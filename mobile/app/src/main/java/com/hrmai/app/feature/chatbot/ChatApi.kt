@@ -63,15 +63,6 @@ interface ChatApi {
         @Query("limit") limit: Int = 30,
     ): ResponseBody
 
-    @GET("chat/export")
-    suspend fun exportPreview(
-        @Query("dataset") dataset: String,
-        @Query("format") format: String,
-        @Query("inline") inline: Int = 1,
-        @Query("month") month: Int? = null,
-        @Query("year") year: Int? = null,
-    ): ResponseBody
-
     @GET("chat/memories")
     suspend fun memories(): ResponseBody
 

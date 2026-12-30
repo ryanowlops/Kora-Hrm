@@ -345,7 +345,7 @@ export function RevealBotText({ text, isFresh }) {
   );
 }
 
-// AgentReportCard được tách sang ../components/AgentReportCard.jsx (Recharts + Xuất Excel/CSV/Word/PDF/JSON)
+// AgentReportCard được tách sang ../components/AgentReportCard.jsx (Recharts: KPI + biểu đồ + bảng)
 
 export function CitationList({ sources }) {
   const [expandedKey, setExpandedKey] = useState(null);

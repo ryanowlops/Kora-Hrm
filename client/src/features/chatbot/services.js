@@ -145,55 +145,6 @@ export async function getProactivePulse() {
   return bodyOf(await api.get('/chat/proactive'));
 }
 
-/**
- * Xuất file báo cáo từ Kora AI (Excel .xls, CSV, Word .doc, A4 PDF/HTML, JSON).
- * Tự gửi JWT qua axiosClient -> tải file trực tiếp hoặc mở bản xem trước A4 để In/Lưu PDF.
- */
-export async function exportChatReport({ dataset = 'employees', format = 'excel', month, year, inline = false } = {}) {
-  const params = {
-    dataset,
-    format,
-    ...(month ? { month } : {}),
-    ...(year ? { year } : {}),
-    ...(inline ? { inline: 1 } : {}),
-  };
-  const res = await api.get('/chat/export', { params, responseType: 'blob' });
-  const blob = res?.data instanceof Blob ? res.data : new Blob([res?.data ?? res]);
-  const extMap = { excel: 'xls', csv: 'csv', word: 'doc', html: 'html', pdf: 'html', json: 'json' };
-  const fallbackName = `kora_${dataset}.${extMap[format] || 'xls'}`;
-  const headerName = res?.headers?.['x-export-filename'];
-  const filename = headerName || fallbackName;
-  const url = URL.createObjectURL(blob);
-
-  if (inline || format === 'pdf' || format === 'html') {
-    window.open(url, '_blank', 'noopener,noreferrer');
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    return { filename, opened: true };
-  }
-
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  return { filename, downloaded: true };
-}
-
-/** Lấy HTML xem trước trực tiếp cho báo cáo Office (Excel / Word / A4). */
-export async function fetchChatReportPreviewHtml({ dataset = 'employees', format = 'excel', month, year } = {}) {
-  const params = {
-    dataset,
-    format,
-    inline: 1,
-    ...(month ? { month } : {}),
-    ...(year ? { year } : {}),
-  };
-  const data = await api.get('/chat/export', { params, responseType: 'text' });
-  const body = bodyOf(data);
-  return typeof body === 'string' ? body : String(body ?? '');
-}
 
 /* ------------------------------ Tài liệu KB ------------------------------ */
 

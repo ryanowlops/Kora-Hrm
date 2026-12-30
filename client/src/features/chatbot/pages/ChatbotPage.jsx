@@ -73,7 +73,6 @@ import {
 } from '../../../components/ui';
 import { AnimatedNumber } from '../../../components/motion';
 import AgentReportCard from '../components/AgentReportCard.jsx';
-import AgentTraceBar from '../components/AgentTraceBar.jsx';
 
 /* ============================================================================
    Role-Specific Starter Cards & Quick Prompts (RBAC-aligned)
@@ -751,14 +750,6 @@ export default function ChatbotPage() {
                         </motion.div>
                       )}
 
-                      {!m.typing && m.agentMeta && (
-                        <AgentTraceBar
-                          meta={m.agentMeta}
-                          showFollowUps={m.id === messages[messages.length - 1]?.id}
-                          onFollowUp={(prompt) => sendQuestion(prompt)}
-                          disabled={sending}
-                        />
-                      )}
 
                       {!m.typing && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-medium text-zinc-400">
