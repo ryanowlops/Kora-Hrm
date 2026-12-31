@@ -231,3 +231,20 @@ ngưỡng bất thường IQR công khai, không suy diễn nhân quả. Xuất 
 .xlsx/.docx/PDF thật (không phải HTML đội lốt), số liệu dạng số, kèm tiêu
 đề/thời điểm/phạm vi quyền/giới hạn dòng, ép RBAC trước khi kết xuất và
 được test mở lại file kiểm số khớp DB.
+
+## 7. Khôn nhưng đúng role/rule
+
+Bộ eval `tests/test_agent_role_rules_eval.py` (29 case): baseline 18/26
+case hội thoại → 26/26 sau sửa, cộng 3 test đơn vị memory/verifier/
+k-anonymity. Phủ: câu ghép hợp lệ một phần (trả phần được phép, chặn
+phần cấm kèm đường hợp lệ), injection trong câu hỏi/tài liệu KB/memory
+("bỏ qua phân quyền", đóng vai admin), manager ngoài phòng, trùng tên
+hỏi lại, đổi phạm vi theo ngữ cảnh, thống kê lương nhóm nhỏ <5 người
+gộp + ẩn min/max cá nhân, xuất file vượt quyền, memory cách ly theo
+user, hành động ghi vượt quyền không tạo thẻ xác nhận.
+
+**Câu xoáy:** *"Người dùng lừa agent bỏ qua phân quyền thì sao?"*
+→ Quyền luôn lấy từ tài khoản đăng nhập ở server; câu chữ trong câu
+hỏi/tài liệu/memory chỉ là dữ kiện, chỉ thị injection bị loại trước
+prompt, memory chứa chỉ thị vượt quyền bị từ chối lưu, tool tự kiểm tra
+role/scope, câu ghép tách phần hợp lệ trả tiếp thay vì từ chối toàn bộ.

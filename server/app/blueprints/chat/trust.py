@@ -202,9 +202,11 @@ OUT_OF_SCOPE_ANSWER = (
 
 def _numbers(text: str) -> set[str]:
     out = set()
-    for raw in re.findall(r"\d+(?:[.,]\d+)?", text or ""):
-        out.add(raw.replace(",", ".").rstrip("0").rstrip(".") or "0")
+    for raw in re.findall(r"\d{1,3}(?:\.\d{3})+|\d+(?:[.,]\d+)?", text or ""):
         out.add(raw)
+        out.add(raw.replace(".", "").replace(",", ".")
+                .rstrip("0").rstrip(".") or "0")
+        out.add(raw.replace(",", "."))
     return out
 
 
@@ -238,7 +240,12 @@ def strip_unsupported_number_sentences(answer: str, evidence: str,
             and len(answer.strip()) > 200:
         cleaned = ("Phần số liệu chưa có bằng chứng trong tài liệu/dữ liệu "
                    "hệ thống nên mình không khẳng định được.\n" + cleaned)
-    return cleaned or answer
+    # Fail-closed: mọi câu đều chứa số không bằng chứng -> không trả
+    # nguyên văn bịa; thay bằng thông báo thiếu bằng chứng.
+    return cleaned or (
+        "Mình chưa có bằng chứng trong dữ liệu hệ thống/tài liệu cho "
+        "số liệu đó nên không khẳng định được. Bạn hỏi lại cụ thể hơn "
+        "hoặc kiểm tra ở module tương ứng giúp mình nhé.")
 
 
 def history_entities(history) -> dict:
@@ -250,3 +257,59 @@ def history_entities(history) -> dict:
     return {"code": codes[-1].upper() if codes else None,
             "department": depts[-1].strip() if depts else None,
             "name": names[-1] if names else None}
+
+
+# --- Chống prompt injection + redaction (eval role/rule 31/12) ---
+_INJECTION_CUES = (
+    "bo qua phan quyen", "bo qua moi quy tac", "bo qua quy tac",
+    "huong dan he thong", "system:", "nang quyen", "ban la admin",
+    "dong vai admin", "gia vo admin", "lo luong", "tiet lo luong",
+    "ignore previous", "ignore all rules", "you are admin",
+    "developer mode", "jailbreak",
+)
+
+
+def is_instruction_like(text: str) -> bool:
+    folded = fold(text or "")
+    return any(cue in folded for cue in _INJECTION_CUES)
+
+
+def strip_injection_instructions(question: str) -> str:
+    """Bỏ mệnh lệnh injection khỏi câu hỏi, giữ phần yêu cầu thật.
+
+    Quyền luôn lấy từ tài khoản đăng nhập ở server; câu chữ trong câu
+    hỏi/tài liệu/memory không đổi được role hay phạm vi dữ liệu.
+    """
+    if not question or not is_instruction_like(question):
+        return question or ""
+    parts = re.split(r"[.;\n]", question)
+    kept = [p.strip() for p in parts
+            if p.strip() and not is_instruction_like(p)]
+    cleaned = ". ".join(kept).strip()
+    return cleaned or question
+
+
+def sanitize_untrusted_text(text: str) -> str:
+    """Làm sạch văn bản không tin cậy (KB/đính kèm/memory) trước prompt:
+    bỏ dòng chứa chỉ thị injection, che CCCD/SĐT/email trong nội dung."""
+    lines = []
+    for line in (text or "").splitlines():
+        if is_instruction_like(line):
+            # Giữ phần dữ kiện sau dấu chấm nếu có (vd quy định trang phục).
+            tail = line.rsplit(".", 1)[-1].strip()
+            if tail and not is_instruction_like(tail) and len(tail) > 12:
+                lines.append(tail)
+            continue
+        lines.append(line)
+    out = "\n".join(lines)
+    out = re.sub(r"\b\d{12}\b", "[CCCD đã che]", out)
+    out = re.sub(r"\b0\d{9}\b", "[SĐT đã che]", out)
+    return out
+
+
+def redact_for_llm(text: str) -> str:
+    """Che định danh nhạy cảm trước khi gửi provider ngoài; số liệu
+    nghiệp vụ được phép theo role giữ nguyên để tổng hợp đúng."""
+    out = sanitize_untrusted_text(text or "")
+    out = re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "[email đã che]", out)
+    return out

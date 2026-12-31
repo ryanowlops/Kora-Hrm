@@ -865,6 +865,10 @@ def tool_export_file(user, question="", dataset=None, fmt=None, month=None, year
     from app.blueprints.chat import exports
     from app.errors import ApiError
 
+    from app.blueprints.auth.permissions import has_permission
+    if not has_permission(user, "ai.export_files"):
+        return ("Tài khoản của bạn chưa được cấp quyền xuất file "
+                "(ai.export_files). Bạn liên hệ Admin/HR để xin cấp quyền nhé."), None
     ds = (dataset or "employees").strip().lower()
     f = (fmt or "excel").strip().lower()
     fmt_labels = {

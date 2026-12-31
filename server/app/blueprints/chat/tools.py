@@ -273,16 +273,18 @@ def tool_my_payslip(user, month=None, year=None, question=None, **_args) -> str:
     today = _today()
     month = int(month) if month else today.month
     year = int(year) if year else today.year
-    period = PayrollPeriod.query.filter_by(month=month, year=year).first()
-    if period is None:
-        return f"Hệ thống chưa có kỳ lương tháng {month}/{year}."
-
-    provisional = period.status != PayrollPeriod.STATUS_LOCKED
+    # Kiểm tra phạm vi TRƯỚC kỳ lương: ngoài quyền phải bị chặn rõ ràng,
+    # không bị che bởi "chưa có kỳ lương".
     mentioned, out_of_scope = _find_payroll_employee(user, employee, question or "")
     if out_of_scope:
         if role == "manager":
             return ("Bạn chỉ xem được phiếu lương của mình và nhóm mình quản lý.")
         return "Bạn chỉ xem được phiếu lương của chính mình."
+    period = PayrollPeriod.query.filter_by(month=month, year=year).first()
+    if period is None:
+        return f"Hệ thống chưa có kỳ lương tháng {month}/{year}."
+
+    provisional = period.status != PayrollPeriod.STATUS_LOCKED
     if mentioned is not None:
         # joinedload: 1 câu SQL lấy cả phiếu + nhân viên (tránh lazy load).
         item = (PayrollItem.query

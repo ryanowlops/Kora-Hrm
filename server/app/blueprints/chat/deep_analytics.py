@@ -808,8 +808,17 @@ def tool_statistics_report(user, question="", metric=None, group_by=None,
                           if it.employee and it.employee.department
                           else "Chưa phân phòng")
                     by_dept.setdefault(dn, []).append(float(it.total_salary or 0))
-                series = [(dn, sum(vs), len(vs))
-                          for dn, vs in sorted(by_dept.items())]
+                # k-anonymity: phòng <5 người gộp lại, tránh suy ra
+                # lương cá nhân từ tổng/trung bình nhóm nhỏ.
+                big = [(dn, sum(vs), len(vs))
+                       for dn, vs in sorted(by_dept.items()) if len(vs) >= 5]
+                small = [vs for vs in by_dept.values() if len(vs) < 5]
+                if small:
+                    flat = [v for vs in small for v in vs]
+                    big.append(("Nhóm nhỏ đã gộp (mỗi phòng <5 người, "
+                                "ẩn để tránh lộ cá nhân)",
+                                sum(flat), len(flat)))
+                series = big
                 raw_values = [float(it.total_salary or 0) for it in items]
             elif group_by != "department":
                 label = (f"Q{(period.month - 1) // 3 + 1}/{period.year}"
@@ -934,9 +943,11 @@ def tool_statistics_report(user, question="", metric=None, group_by=None,
         unit = "đồng/người" if is_money else "mỗi bản ghi"
         lines.append(
             f"Phân phối ({desc['n']} bản ghi): trung bình {fmt(desc['mean'])} {unit}, "
-            f"trung vị {fmt(desc['median'])}, tứ phân vị {fmt(desc['p25'])}–{fmt(desc['p75'])}, "
-            f"thấp nhất {fmt(desc['min'])}, cao nhất {fmt(desc['max'])}, "
-            f"độ lệch chuẩn {fmt(desc['stdev'])}.")
+            f"trung vị {fmt(desc['median'])}, tứ phân vị {fmt(desc['p25'])}–{fmt(desc['p75'])}"
+            + ("" if is_money else
+               f", thấp nhất {fmt(desc['min'])}, cao nhất {fmt(desc['max'])}")
+            + f", độ lệch chuẩn {fmt(desc['stdev'])}."
+            + (" Min/max lương cá nhân được ẩn." if is_money else ""))
     if group_by in ("month", "quarter") and len(series) >= 2:
         first, last = series[0][1], series[-1][1]
         if first:

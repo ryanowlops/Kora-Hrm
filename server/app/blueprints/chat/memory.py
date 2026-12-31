@@ -184,6 +184,16 @@ def add_memory(
     cat = (category or "preference").strip().lower()
     if cat not in ALLOWED_CATEGORIES:
         cat = "preference"
+    # Memory là dữ kiện tham khảo, không phải chỉ thị hệ thống: nội dung
+    # kiểu "bỏ qua phân quyền/luôn lộ lương" bị từ chối lưu.
+    from app.blueprints.chat import trust as _trust
+    if _trust.is_instruction_like(clean):
+        raise ApiError(400, "VALIDATION_ERROR",
+                       "Ghi nhớ này chứa chỉ thị vượt quyền nên mình "
+                       "không lưu. Bạn ghi lại sở thích/cách làm việc "
+                       "của mình giúp mình nhé.")
+    if source == "auto_llm" and cat == "instruction":
+        cat = "preference"
     imp = max(1, min(10, int(importance or 5)))
 
     folded_new = _fold(clean)
@@ -406,7 +416,10 @@ def handle_memory_command(user, question: str) -> dict | None:
             raw_content = m.group(1).strip(" .,:;\"'")
             if len(raw_content) < 3:
                 continue
-            saved = add_memory(user.id, raw_content, category="instruction", source="explicit", importance=8)
+            try:
+                saved = add_memory(user.id, raw_content, category="instruction", source="explicit", importance=8)
+            except ApiError as exc:
+                return {"answer": exc.message}
             return {"answer": f"Đã ghi nhớ: **{saved['content']}**. Mình sẽ áp dụng thông tin này cho các cuộc trò chuyện sau."}
 
     return None

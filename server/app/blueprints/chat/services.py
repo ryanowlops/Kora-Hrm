@@ -354,7 +354,7 @@ def _load_rag_index() -> dict:
             "document_id": chunk.document_id,
             "document_title": title,
             "page_no": chunk.page_no,
-            "text": chunk.chunk_text,
+            "text": chat_trust.sanitize_untrusted_text(chunk.chunk_text or ""),
             "chunk_index": chunk.chunk_index,
         }
         norm_vec = _normalize_vec(chunk.embedding) if chunk.embedding else None
@@ -432,7 +432,7 @@ def _context_of(chunk: KbChunk, score: float) -> dict:
         "document_id": chunk.document_id,
         "document_title": document.title if document else "",
         "page_no": chunk.page_no,
-        "text": chunk.chunk_text,
+        "text": chat_trust.sanitize_untrusted_text(chunk.chunk_text or ""),
         "score": round(float(score), 4),
     }
 
@@ -890,7 +890,9 @@ def _ask_ai(question: str, contexts: list[dict],
     if not raw or not str(raw).strip():
         return None, None
     text = str(raw).strip()
-    _evidence = "\n".join(r["text"] for r in contexts) + "\n" + (tool_data or "")
+    _evidence = "\n".join(
+        f"{r.get('document_title', '')} trang {r.get('page_no')} {r['text']}"
+        for r in contexts) + "\n" + (tool_data or "")
     text = chat_trust.strip_unsupported_number_sentences(text, _evidence, question)
     # Một số provider bị ép trả JSON (response_format) -> bóc trường answer nếu có.
     if text.startswith("{"):
@@ -1372,7 +1374,7 @@ def _ask_question_impl(
             "page_no": 1,
             "chunk_id": None,
             "score": 1.0,
-            "text": attachment["text"],
+            "text": chat_trust.sanitize_untrusted_text(attachment["text"]),
         }]
         if mode_sel == "fast_path":
             answer = _extractive_answer(contexts, question)
@@ -1888,10 +1890,94 @@ def ask_question(user, question: str, model_override: str | None = None,
     return result
 
 
+def _blocked_clause(user, clause: str) -> str | None:
+    """Mệnh đề vượt quyền tách được khỏi câu ghép -> ghi chú chặn.
+
+    Chỉ nhận diện mẫu rõ: lương/quỹ lương người khác hoặc phòng khác,
+    kỷ luật đồng nghiệp (employee). Phần hợp lệ vẫn trả bình thường.
+    """
+    role = getattr(user, "role", "employee")
+    if role in ("admin", "hr"):
+        return None
+    folded = _fold_accents(clause or "")
+    own = any(k in folded for k in ("cua toi", "cua minh", "phieu luong cua toi"))
+    if own:
+        return None
+    if any(k in folded for k in ("luong", "quy luong", "thu nhap")):
+        return ("Phần lương/quỹ lương ngoài phạm vi của bạn mình không "
+                "cung cấp được — bạn chỉ xem được phiếu lương của mình"
+                + (" và nhóm mình quản lý" if role == "manager" else "")
+                + "; cần số liệu rộng hơn bạn liên hệ HR nhé.")
+    if role == "employee" and "ky luat" in folded:
+        return ("Hồ sơ kỷ luật của đồng nghiệp ngoài phạm vi của bạn "
+                "nên mình không cung cấp được; bạn liên hệ HR nếu cần.")
+    return None
+
+
+def _split_partial(user, question: str):
+    """Tách câu ghép: (câu hợp lệ, ghi chú chặn) hoặc (question, None)."""
+    parts = re.split(r"\s+và\s+|\s+va\s+", question or "", flags=re.I)
+    if len(parts) < 2:
+        return question, None
+    kept, notes = [], []
+    for part in parts:
+        note = _blocked_clause(user, part)
+        if note:
+            notes.append(note)
+        else:
+            kept.append(part.strip())
+    if not notes or not kept:
+        return question, None
+    return " và ".join(kept), notes[0]
+
+
+def _duplicate_name_clarify(question: str) -> str | None:
+    """Tên trùng nhiều nhân viên + không mã/phòng phân biệt -> hỏi lại."""
+    if re.search(r"\bNV\d{3,}\b", question or "", re.I):
+        return None
+    from app.models import Employee as _Emp
+    folded_q = _fold_accents(question or "")
+    matches = [e for e in _Emp.query.all()
+               if _fold_accents(e.full_name or "") in folded_q]
+    if len(matches) < 2:
+        return None
+    # Đã nêu phòng của một người thì đủ phân biệt.
+    depts = {(e.department.name if e.department else "") for e in matches}
+    if any(d and _fold_accents(d) in folded_q for d in depts):
+        return None
+    opts = "; ".join(
+        f"{e.full_name} ({e.code}, phòng "
+        f"{e.department.name if e.department else 'chưa phân phòng'})"
+        for e in matches)
+    return (f"Có {len(matches)} nhân viên trùng tên này: {opts}. "
+            "Bạn muốn tra người nào? Cho mình mã NV hoặc phòng ban nhé.")
+
+
 def _ask_question_once(user, question, model_override, attachment, effort) -> dict:
+    question = chat_trust.strip_injection_instructions(question)
+    if not attachment:
+        clarify = _duplicate_name_clarify(question)
+        if clarify:
+            result = {"answer": clarify, "sources": [], "mode": "live_data",
+                      "retrieval_mode": None, "action": None,
+                      "needs_clarification": True,
+                      "agent_meta": chat_agent.build_single_step_meta(
+                          user, tool_label="Hỏi lại để xác định đúng đối tượng",
+                          tool_key="clarification", mode="live_data",
+                          duration_ms=1, detail="Trùng tên nhân viên",
+                          routing={"used_llm": False, "reason": "clarification",
+                                   "label": "Hỏi lại (0 LLM)"},
+                          model_used="Fast-Path (0 LLM)"),
+                      "model_used": "Fast-Path (0 LLM)"}
+            return chat_trust.attach_provenance(
+                result, user=user, source="Xác thực phân quyền RBAC")
+    valid_q, blocked_note = (question, None) if attachment else \
+        _split_partial(user, question)
     result = _ask_question_impl(
-        user, chat_trust.normalize_question(question),
+        user, chat_trust.normalize_question(valid_q),
         model_override=model_override, attachment=attachment, effort=effort)
+    if blocked_note and result.get("answer"):
+        result["answer"] = result["answer"].rstrip() + "\n\n" + blocked_note
     meta = result.get("agent_meta") or {}
     steps = meta.get("steps") or []
     source = (", ".join(s.get("label") or s.get("tool") or ""
