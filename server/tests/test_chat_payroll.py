@@ -140,9 +140,11 @@ def test_manager_lookup_team_member_by_name(client, session):
     _item(session, p, member, base=9000000, total=900000)
     data = _ask(client, "ql9000@hrm.local", "Test@123",
                 "Lương tháng 11/2026 của Nhan Vien A là bao nhiêu?")
+    # Policy thống nhất 31/12: module Payroll chỉ HR/Admin, manager chỉ
+    # xem phiếu của mình — không xem lương thành viên nhóm.
     assert data["mode"] == "live_data"
-    assert "9.000.000" in data["answer"]
-    assert "Nhan Vien A" in data["answer"]
+    assert "9.000.000" not in data["answer"]
+    assert "chỉ xem được phiếu lương của chính mình" in data["answer"]
 
 
 def test_cua_minh_does_not_leak_another_minh(client, session):

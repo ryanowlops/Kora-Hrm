@@ -175,16 +175,10 @@ def _payslip_text(item: PayrollItem, period=None, provisional: bool = False) -> 
 
 def _payroll_mention_pool(user, employee) -> list:
     """Nhân viên mà người hỏi được phép xem lương: admin/hr = toàn công ty,
-    manager = nhóm mình + chính mình, employee = chỉ chính mình."""
+    manager/employee = chỉ chính mình (khớp module Payroll chặn manager)."""
     role = getattr(user, "role", "employee")
     if role in ("admin", "hr"):
         return Employee.query.order_by(Employee.id).all()
-    if role == "manager" and employee is not None:
-        from app.blueprints.leave import services as leave_services
-
-        ids = set(leave_services._team_employee_ids(employee)) | {employee.id}
-        return (Employee.query.filter(Employee.id.in_(sorted(ids)))
-                .order_by(Employee.id).all())
     return [employee] if employee is not None else []
 
 
@@ -278,7 +272,7 @@ def tool_my_payslip(user, month=None, year=None, question=None, **_args) -> str:
     mentioned, out_of_scope = _find_payroll_employee(user, employee, question or "")
     if out_of_scope:
         if role == "manager":
-            return ("Bạn chỉ xem được phiếu lương của mình và nhóm mình quản lý.")
+            return ("Bạn chỉ xem được phiếu lương của chính mình (module Payroll chỉ dành cho HR/Admin).")
         return "Bạn chỉ xem được phiếu lương của chính mình."
     period = PayrollPeriod.query.filter_by(month=month, year=year).first()
     if period is None:
@@ -302,16 +296,6 @@ def tool_my_payslip(user, month=None, year=None, question=None, **_args) -> str:
         items = (PayrollItem.query
                  .options(selectinload(PayrollItem.employee))
                  .filter_by(period_id=period.id)
-                 .order_by(PayrollItem.total_salary.desc()).all())
-        return _payroll_table_text(period, items, provisional=provisional)
-    if role == "manager" and employee is not None:
-        from app.blueprints.leave import services as leave_services
-
-        ids = sorted(set(leave_services._team_employee_ids(employee)) | {employee.id})
-        items = (PayrollItem.query
-                 .options(selectinload(PayrollItem.employee))
-                 .filter(PayrollItem.period_id == period.id,
-                         PayrollItem.employee_id.in_(ids))
                  .order_by(PayrollItem.total_salary.desc()).all())
         return _payroll_table_text(period, items, provisional=provisional)
     if employee is None:

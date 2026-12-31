@@ -46,6 +46,8 @@ def _typed(value):
     if isinstance(value, (int, float)):
         return value
     text = str(value).strip()
+    if text[:1] in ("=", "+", "-", "@"):
+        return "'" + text
     m = _MONEY_RE.match(text)
     if m:
         try:
@@ -80,12 +82,20 @@ def _is_money_col(col: str) -> bool:
 
 # ------------------------- CSV / JSON -------------------------
 
+def _safe_cell(value):
+    """Chống formula injection: ô bắt đầu = + - @ tab CR -> thêm dấu nháy."""
+    text = "" if value is None else str(value)
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
 def render_csv(data: dict) -> tuple[bytes, str, str]:
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(data["columns"])
+    writer.writerow([_safe_cell(c) for c in data["columns"]])
     for row in data["rows"]:
-        writer.writerow(row)
+        writer.writerow([_safe_cell(c) for c in row])
     payload = ("\ufeff" + buf.getvalue()).encode("utf-8")
     return payload, "text/csv; charset=utf-8", f"{data['filename_base']}.csv"
 

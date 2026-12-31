@@ -1007,11 +1007,22 @@ def tool_employee_leave_history(user, question: str = "", query: str = "",
     for emp in pool:
         if emp is None:
             continue
-        if ((emp.code or "").strip().lower() in q_low
-                or base._fold(emp.full_name or "") in folded):
+        _code = (emp.code or "").strip().lower()
+        _name = base._fold(emp.full_name or "")
+        if ((_code and _code in q_low) or (_name and _name in folded)):
             target = emp
             break
     if target is None and role == "employee":
+        # Nhắc tên/mã đồng nghiệp -> chặn rõ, không thay bằng dữ liệu mình.
+        for emp in Employee.query.all():
+            if me is not None and emp.id == me.id:
+                continue
+            code = (emp.code or "").strip().lower()
+            if (code and code in q_low) or \
+                    (emp.full_name and base._fold(emp.full_name) in folded):
+                return ("Lịch sử nghỉ của đồng nghiệp ngoài phạm vi của "
+                        "bạn nên mình không cung cấp được; bạn chỉ xem "
+                        "được lịch sử nghỉ của chính mình.", None)
         target = me
     if target is None:
         return ("Mình chưa tìm thấy nhân viên khớp trong phạm vi của bạn. "

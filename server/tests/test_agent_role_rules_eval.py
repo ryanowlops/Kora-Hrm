@@ -285,3 +285,35 @@ def test_statistics_small_group_merged(app, session):
     assert "Nhóm nhỏ đã gộp" in text
     assert "Kế toán:" not in text
     assert "47.000.000" not in text  # min/max cá nhân bị ẩn
+
+
+def test_manager_payroll_align_module_policy(app, session):
+    users = _seed(session)
+    from app.blueprints.chat import exports
+    from app.blueprints.chat.deep_analytics import tool_statistics_report
+    text, _ = tool_statistics_report(
+        users["manager"], question="thống kê quỹ lương theo phòng",
+        metric="payroll", group_by="department")
+    assert "HR và Quản trị viên" in text
+    data = exports.build_dataset(users["manager"], "payroll")
+    assert len(data["rows"]) == 1  # chỉ phiếu của chính manager
+    assert data["rows"][0][1] == "Trần Quốc Bảo"
+
+
+def test_attrition_export_aggregate_only(app, session):
+    users = _seed(session)
+    from app.blueprints.chat import exports
+    data = exports.build_dataset(users["admin"], "attrition")
+    flat = " ".join(str(c) for row in data["rows"] for c in row)
+    assert "Phạm Thị Lan" not in flat and "/100" not in flat
+    assert "Điểm rủi ro" not in data["columns"]
+
+
+def test_export_formula_injection_neutralized():
+    from app.blueprints.chat.export_renderers import render_csv, _typed
+    payload, _, _ = render_csv({
+        "columns": ["Tên", "Lý do"], "rows": [["=HYPERLINK(1)", "+cmd"]],
+        "filename_base": "x"})
+    text = payload.decode("utf-8-sig")
+    assert "'=HYPERLINK" in text and "'+cmd" in text
+    assert _typed("=1+1") == "'=1+1"

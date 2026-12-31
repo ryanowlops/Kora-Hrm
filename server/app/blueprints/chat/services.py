@@ -1906,7 +1906,7 @@ def _blocked_clause(user, clause: str) -> str | None:
     if any(k in folded for k in ("luong", "quy luong", "thu nhap")):
         return ("Phần lương/quỹ lương ngoài phạm vi của bạn mình không "
                 "cung cấp được — bạn chỉ xem được phiếu lương của mình"
-                + (" và nhóm mình quản lý" if role == "manager" else "")
+                + ""
                 + "; cần số liệu rộng hơn bạn liên hệ HR nhé.")
     if role == "employee" and "ky luat" in folded:
         return ("Hồ sơ kỷ luật của đồng nghiệp ngoài phạm vi của bạn "

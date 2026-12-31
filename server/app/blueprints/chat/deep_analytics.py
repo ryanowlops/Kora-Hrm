@@ -69,9 +69,9 @@ def tool_payroll_deep_analytics(
 ) -> tuple[str, dict | None]:
     base = _base()
     role = getattr(user, "role", "employee")
-    if role not in ("admin", "hr", "manager"):
+    if role not in ("admin", "hr"):
         return (
-            "Phân tích quỹ lương theo phòng ban chỉ dành cho Trưởng phòng, HR và Quản trị viên. "
+            "Phân tích quỹ lương theo phòng ban chỉ dành cho HR và Quản trị viên (khớp module Payroll). "
             "Bạn có thể hỏi \"Phiếu lương tháng này của tôi\" nhé.",
             None,
         )
@@ -787,9 +787,10 @@ def tool_statistics_report(user, question="", metric=None, group_by=None,
     raw_values: list[float] = []
     missing_note = ""
     if metric == "payroll":
-        if role not in ("admin", "hr", "manager"):
-            return ("Thống kê quỹ lương chỉ dành cho Trưởng phòng, HR và "
-                    "Quản trị viên. Bạn có thể hỏi phiếu lương của mình.", None)
+        if role not in ("admin", "hr"):
+            return ("Thống kê quỹ lương chỉ dành cho HR và Quản trị viên "
+                    "(khớp module Payroll). Bạn có thể hỏi phiếu lương "
+                    "của mình.", None)
         periods = (PayrollPeriod.query
                    .filter(PayrollPeriod.year * 12 + PayrollPeriod.month
                            >= buckets[0][0] * 12 + buckets[0][1])

@@ -221,7 +221,8 @@ def build_dataset(user, dataset: str, month: int | None = None, year: int | None
             PayrollItem.query.options(selectinload(PayrollItem.employee).joinedload(Employee.department))
             .filter_by(period_id=period.id)
         )
-        if role == "employee":
+        if role in ("employee", "manager"):
+            # Khớp module Payroll: manager không xem lương nhóm, chỉ phiếu mình.
             emp = _emp_of(user)
             if emp is None:
                 raise ApiError(403, "FORBIDDEN", "Tài khoản chưa gắn hồ sơ nhân viên.")
@@ -418,24 +419,27 @@ def build_dataset(user, dataset: str, month: int | None = None, year: int | None
 
         result = people_ai_services.get_attrition_risk(user)
         summary = result.get("summary") or {}
-        items = result.get("items") or []
+        # Chỉ xuất tổng hợp theo mức/phòng — không tên, không điểm cá nhân
+        # (không chấm/xếp hạng nhân sự qua cửa xuất file).
+        from collections import Counter
+        by_dept_level = Counter()
+        for it in result.get("items") or []:
+            dept = (it.get("employee") or {}).get("department_name") or "Chưa phân phòng"
+            by_dept_level[(dept, it.get("level") or "low")] += 1
         lvl_vi = {"high": "Cao", "medium": "Trung bình", "low": "Thấp"}
-        columns = ["Mã NV", "Nhân viên", "Phòng ban", "Điểm rủi ro", "Mức độ", "Yếu tố chính"]
-        rows = [
-            [
-                (it.get("employee") or {}).get("code") or "—",
-                (it.get("employee") or {}).get("full_name") or "—",
-                (it.get("employee") or {}).get("department_name") or "—",
-                f"{it.get('score', 0)}/100",
-                lvl_vi.get(it.get("level"), it.get("level") or "—"),
-                "; ".join(it.get("factors") or ["Ổn định"]),
-            ]
-            for it in items
-        ]
+        columns = ["Phòng ban", "Mức độ tổng hợp", "Số nhân sự"]
+        rows = [[dept, lvl_vi.get(level, level), str(count)]
+                for (dept, level), count in sorted(by_dept_level.items())
+                if count >= 5 or level == "low"]
+        hidden = sum(c for (_, _), c in by_dept_level.items()) - \
+            sum(int(r[2]) for r in rows)
+        if hidden:
+            rows.append(["Nhóm nhỏ đã gộp (ẩn để tránh lộ cá nhân)",
+                         "Tổng hợp", str(hidden)])
         return {
             "dataset": ds,
-            "title": f"Phân tích rủi ro nghỉ việc ({scope_label})",
-            "subtitle": f"Cửa sổ {result.get('window_days', 60)} ngày · Ngày {_fmt_date(today)}",
+            "title": f"Phân tích rủi ro nghỉ việc tổng hợp ({scope_label})",
+            "subtitle": f"Cửa sổ {result.get('window_days', 60)} ngày · Ngày {_fmt_date(today)} · Không gồm tên/điểm cá nhân",
             "filename_base": f"kora_rui_ro_nghi_viec_{today.strftime('%Y%m%d')}",
             "kpis": [
                 {"label": "Nguy cơ cao", "value": str(summary.get("high", 0))},
@@ -445,7 +449,8 @@ def build_dataset(user, dataset: str, month: int | None = None, year: int | None
             "columns": columns,
             "rows": rows,
             "insights": [
-                f"Phát hiện {summary.get('high', 0)} nhân sự nguy cơ cao và {summary.get('medium', 0)} nhân sự cần theo dõi.",
+                "Bản xuất chỉ gồm số lượng tổng hợp theo phòng/mức; "
+                "quyết định nhân sự thuộc về con người với dữ kiện gốc.",
             ],
         }
 

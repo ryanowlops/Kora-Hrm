@@ -644,9 +644,10 @@ def tool_workforce_forecast(user, question="", **_args):
 
 def tool_payroll_cost_compare(user, month=None, year=None, question="", **_args):
     role = _role(user)
-    if role == "employee":
-        return ("Chi phí lương theo phòng ban là dữ liệu quản trị — bạn chỉ xem được "
-                "phiếu lương của chính mình.", None)
+    if role not in ("admin", "hr"):
+        return ("Chi phí lương theo phòng ban chỉ dành cho HR và Quản trị "
+                "viên (khớp module Payroll) — bạn chỉ xem được phiếu "
+                "lương của chính mình.", None)
     periods = (PayrollPeriod.query.order_by(PayrollPeriod.year.desc(),
                                             PayrollPeriod.month.desc()).limit(6).all())
     if month and year:
