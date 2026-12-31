@@ -1483,7 +1483,8 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
 
     if ("thong ke tuyen dung" in folded or "bao cao tuyen dung" in folded
             or "tinh hinh tuyen dung" in folded or "bao nhieu ung vien" in folded
-            or "vi tri dang tuyen" in folded or "tin tuyen dung dang mo" in folded):
+            or "vi tri dang tuyen" in folded or "tin tuyen dung dang mo" in folded
+            or ("tuyen dung" in folded and ("vi tri" in folded or "dang mo" in folded))):
         return "recruitment_stats", {}
 
     if (("bao cao cham cong" in folded or "thong ke cham cong" in folded

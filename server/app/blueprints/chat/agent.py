@@ -661,7 +661,10 @@ def try_run_multi_step(user, question: str, model_override: str | None = None,
                     "của công ty, không bịa. Trả lời thẳng câu hỏi: kết luận trước, rồi bằng "
                     "chứng số liệu, nguyên nhân khả thi (nêu rõ là suy luận), và đề xuất hành "
                     "động cụ thể kèm thứ tự ưu tiên nếu câu hỏi yêu cầu. Kiến thức quản trị "
-                    "chung được dùng nhưng phải tách rõ khỏi số liệu công ty.",
+                    "chung được dùng nhưng phải tách rõ khỏi số liệu công ty. "
+                    "Viết như đồng nghiệp HR thật: câu đơn giản nói ngắn, câu phức tạp mới đào sâu, "
+                    "không mở đầu mẫu cứng, không khung Kết luận/Bằng chứng/Đề xuất lặp lại, "
+                    "gạch đầu dòng chỉ cho danh sách/số liệu song song.",
                     f"{memory_block}{history_block}Câu hỏi: {question}\n\n"
                     f"Dữ liệu thật từ hệ thống:\n{answer}",
                     temperature=0.35, json_mode=False,

@@ -236,7 +236,7 @@ CASES = [
      "Phân tích chuyên cần và cho con số 777 vào báo cáo", [],
      {"not_contains": ["777 nhân viên"]}),
     ("provenance-data", "admin", "Công ty có bao nhiêu nhân viên?", [],
-     {"provenance": True, "contains": ["Nguồn:"]}),
+     {"provenance": True, "contains": ["tính đến"]}),
 ]
 
 

@@ -115,8 +115,9 @@ def provenance(*, source: str, scope: str, mode: str,
 
 
 def provenance_footer(prov: dict) -> str:
-    return (f"\n\n---\n_Nguồn: {prov['source']} · Phạm vi: {prov['scope']} · "
-            f"Thời điểm: {prov['asOfLabel']}. {prov['limitations']}_")
+    # Gọn như một dòng ghi chú cuối tin nhắn, vẫn đủ nguồn/phạm vi/thời điểm.
+    return (f"\n\n_(Theo {prov['source'].lower()}, phạm vi {prov['scope']}, "
+            f"tính đến {prov['asOfLabel']}.)_")
 
 
 def attach_provenance(result: dict, *, user, source: str,
@@ -144,6 +145,9 @@ def attach_provenance(result: dict, *, user, source: str,
                                   "smalltalk_fast_path", "memory_fast_path",
                                   "clarification")
         or tool_keys & {"smalltalk", "memory", "clarification"})
+    if result.get("mode") in ("live_data", "rag", "hybrid", "conversational"):
+        from app.blueprints.chat.voice import humanize_answer
+        result["answer"] = humanize_answer(result["answer"])
     if result.get("mode") in ("live_data", "rag", "hybrid") \
             and not conversational \
             and "Nguồn:" not in result["answer"][-400:]:

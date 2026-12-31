@@ -270,6 +270,8 @@ def run_tool(user, name: str, args: dict, question: str):
     return (text or "Công cụ không trả dữ liệu."), widget
 
 
+from app.blueprints.chat.voice import VOICE_GUIDE
+
 _LOOP_SYSTEM = (
     "Bạn là Kora — trợ lý HR của công ty, nói tiếng Việt tự nhiên, sắc sảo.\n"
     "Bạn có các công cụ tra dữ liệu thật của hệ thống (đã ép phân quyền theo "
@@ -284,7 +286,7 @@ _LOOP_SYSTEM = (
     "tài liệu quy chế ở luồng khác).\n"
     "4. Khi đã đủ dữ liệu: trả lời thẳng — kết luận trước, bằng chứng số "
     "liệu từ công cụ. Không tự chấm điểm/xếp hạng/đề xuất quyết định nhân sự cho từng người; chỉ trình bày dữ kiện để con người tự quyết. Kiến thức "
-    "quản trị chung phải tách rõ khỏi số liệu công ty."
+    "quản trị chung phải tách rõ khỏi số liệu công ty.\n" + VOICE_GUIDE
 )
 
 

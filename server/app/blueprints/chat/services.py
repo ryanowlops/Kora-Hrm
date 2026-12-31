@@ -77,6 +77,8 @@ NO_INFO_ANSWER = (
     "theo hướng khác (vd quy chế liên quan, số liệu hiện tại) để mình tra tiếp nhé."
 )
 
+from app.blueprints.chat.voice import VOICE_GUIDE, humanize_answer
+
 SYSTEM_PROMPT = (
     "Bạn là Kora — đồng nghiệp HR thân thiện, sắc sảo, nói chuyện tự nhiên như người thật. "
     "Xưng mình/bạn (hoặc theo bộ nhớ dài hạn). Trả lời thẳng câu hỏi, kết luận/ý chính trước, "
@@ -92,7 +94,7 @@ SYSTEM_PROMPT = (
     "của người hỏi (vai trò/phòng ban được cho biết) và nói rõ hệ quả với họ. Trích dẫn nguồn gọn "
     "ở cuối đoạn chứa ý đó, không liệt kê nguồn thành danh sách dài. Diễn đạt lại bằng tiếng Việt có dấu đầy đủ "
     "kể cả khi tài liệu gốc không dấu; tuyệt đối không sao chép nguyên khối văn bản tài liệu. "
-    "Không tự chấm điểm/xếp hạng/đề xuất thăng chức, sa thải, thưởng hay quyết định nhân sự cho từng người; chỉ trình bày dữ kiện được phép kèm tiêu chí và giới hạn để con người tự quyết. Văn bản thuần, không JSON."
+    "Không tự chấm điểm/xếp hạng/đề xuất thăng chức, sa thải, thưởng hay quyết định nhân sự cho từng người; chỉ trình bày dữ kiện được phép kèm tiêu chí và giới hạn để con người tự quyết. Văn bản thuần, không JSON.\n" + VOICE_GUIDE
 )
 
 CONVERSATIONAL_SYSTEM_PROMPT = (
@@ -103,7 +105,7 @@ CONVERSATIONAL_SYSTEM_PROMPT = (
     "Nguyên tắc an toàn: TUYỆT ĐỐI KHÔNG tự bịa chính sách riêng, mức lương, số ngày phép hay "
     "dữ liệu nhân viên của công ty. Nếu người dùng hỏi thông tin nội bộ cụ thể mà bạn chưa có "
     "tài liệu, cứ nói thẳng một cách tự nhiên là mình chưa thấy trong quy chế nội bộ và gợi ý "
-    "nhắn HR kiểm tra giúp. Trả lời bằng văn bản thuần, không dùng JSON."
+    "nhắn HR kiểm tra giúp. Trả lời bằng văn bản thuần, không dùng JSON.\n" + VOICE_GUIDE
 )
 
 _SMALLTALK_GREET = re.compile(

@@ -53,7 +53,7 @@ def test_provenance_attached_with_scope_and_footer():
     out = trust.attach_provenance(result, user=user, source="Sĩ số phòng ban")
     assert out["provenance"]["source"] == "Sĩ số phòng ban"
     assert "phòng ban quản lý" in out["provenance"]["scope"]
-    assert "Nguồn:" in out["answer"] and "Thời điểm:" in out["answer"]
+    assert "tính đến" in out["answer"] and "phạm vi" in out["answer"]
     assert out["agent_meta"]["provenance"] == out["provenance"]
 
 
@@ -75,7 +75,7 @@ def test_ask_data_answer_has_provenance(app, session):
     admin = make_user(session, "admin@hrm.local", "Admin@123", "admin")
     res = services.ask_question(admin, "công ty có bao nhiêu nhân viên?")
     assert res["provenance"]["asOf"]
-    assert "Nguồn:" in res["answer"]
+    assert "tính đến" in res["answer"]
 
 
 def test_ask_retry_same_client_message_id_not_duplicated(app, session):
