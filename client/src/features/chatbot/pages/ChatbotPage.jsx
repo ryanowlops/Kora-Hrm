@@ -300,7 +300,7 @@ export default function ChatbotPage() {
   const hasProcessing = kbDocs.some((d) => d.status === 'processing');
   useEffect(() => {
     if (!hasProcessing) return undefined;
-    const t = setInterval(loadKbDocs, 4000);
+    const t = setInterval(() => { if (document.visibilityState === 'visible') loadKbDocs(); }, 15000);
     return () => clearInterval(t);
   }, [hasProcessing, loadKbDocs]);
 

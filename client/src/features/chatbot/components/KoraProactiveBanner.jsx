@@ -37,7 +37,7 @@ export default function KoraProactiveBanner({ hidden = false, onOpenChat }) {
       }
     };
     load();
-    const timer = setInterval(load, 90_000);
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 600_000);
     return () => {
       alive = false;
       clearInterval(timer);

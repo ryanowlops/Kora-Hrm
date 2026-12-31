@@ -213,7 +213,12 @@ def strip_unsupported_number_sentences(answer: str, evidence: str,
     liệu bịa — loại nó sẽ nuốt toàn bộ phần trả lời chính)."""
     if not answer or not evidence:
         return answer
-    allowed = _numbers(evidence) | _numbers(question)
+    # Chỉ số CHỦ ĐỀ trong câu hỏi (tháng 13, quý 2, top 5) mới được qua;
+    # số khẳng định bẫy kiểu "có 777 nhân viên đi muộn không?" không phải
+    # bằng chứng — LLM lặp lại thành khẳng định vẫn bị loại.
+    topic_nums = set(re.findall(
+        r"(?:tháng|quý|top|lấy|chỉ|thứ)\s+(\d+)", (question or "").lower()))
+    allowed = _numbers(evidence) | topic_nums
     kept = []
     for sent in re.split(r"(?<=[.!?])\s+|\n", answer):
         nums = [n for n in _numbers(sent)

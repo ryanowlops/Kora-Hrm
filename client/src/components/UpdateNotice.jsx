@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 // Khác nhau -> toast nhỏ góc màn hình, KHÔNG tự tải lại (tránh mất form đang
 // nhập dở). Bấm "Để sau" thì ghi nhớ buildId đó, không nhắc lại nữa.
 const DISMISSED_KEY = 'kora-dismissed-build';
-const POLL_MS = 15 * 60 * 1000;
+const POLL_MS = 60 * 60 * 1000;
 
 export default function UpdateNotice() {
   const [newBuild, setNewBuild] = useState(null);

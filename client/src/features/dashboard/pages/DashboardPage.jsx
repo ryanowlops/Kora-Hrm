@@ -220,8 +220,9 @@ function OperationsHubCard({ user, attendanceChart, showChartTab = true }) {
   const { data, isLoading, isError, refetch, isFetching } = useQuery({
     queryKey: ['stats', 'today'],
     queryFn: fetchTodayStats,
-    refetchInterval: 60_000,
-    staleTime: 30_000,
+    refetchInterval: 300_000,
+    refetchIntervalInBackground: false,
+    staleTime: 120_000,
     retry: 1,
   });
 

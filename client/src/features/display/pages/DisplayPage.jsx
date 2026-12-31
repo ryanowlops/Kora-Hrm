@@ -70,8 +70,9 @@ function useClock() {
 }
 
 const displayQueryOptions = {
-  refetchInterval: 60_000,
-  staleTime: 30_000,
+  refetchInterval: 300_000,
+  refetchIntervalInBackground: false,
+  staleTime: 120_000,
   retry: 1,
 };
 

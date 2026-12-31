@@ -19,11 +19,12 @@ import time
 
 from flask import Response, request
 
-_TTL_SECONDS = 30
+_TTL_SECONDS = 90
 _MAX_ENTRIES = 512
 
 _CACHE_PREFIXES = (
     "/api/v1/stats/overview",
+    "/api/v1/stats/today",
     "/api/v1/departments",
     "/api/v1/employees",
     "/api/v1/feed/activity",

@@ -70,6 +70,7 @@ from app.models import (
     Reward,
     ShiftAssignment,
     ShiftDefinition,
+    Setting,
     ShiftSwapRequest,
     Skill,
     User,
@@ -1423,9 +1424,61 @@ def seed_demo_freshness(today: date | None = None) -> dict:
     return counts
 
 
+SEED_VERSION = "2026-12-31-v1"
+SEED_STATE_KEY = "demo_seed_state"
+
+
+def _seed_gate() -> str:
+    """1 query nhẹ quyết định mức seed — tránh quét toàn bộ bảng mỗi boot
+    (Render restart thường xuyên, Neon free tính CU-hours theo compute thức).
+    Trả 'skip' (đủ dữ liệu hôm nay), 'freshness' (chỉ phần theo ngày),
+    hoặc 'full' (DB mới/phiên bản seed mới)."""
+    try:
+        state = Setting.get_value(SEED_STATE_KEY) or {}
+    except Exception:
+        db.session.rollback()
+        return "full"
+    if state.get("version") != SEED_VERSION:
+        # DB cũ đã seed đầy đủ nhưng chưa có marker: 1 query đếm rẻ để
+        # nhận diện, tránh chạy lại toàn bộ seed nặng một lần vô ích.
+        try:
+            from sqlalchemy import func, select
+            n = db.session.scalar(select(func.count()).select_from(Employee))
+        except Exception:
+            db.session.rollback()
+            return "full"
+        if (n or 0) >= 50:
+            _mark_seed(freshness_done=False)
+            return "freshness"
+        return "full"
+    if state.get("freshness_date") == date.today().isoformat():
+        return "skip"
+    return "freshness"
+
+
+def _mark_seed(freshness_done: bool) -> None:
+    Setting.set_value(SEED_STATE_KEY, {
+        "version": SEED_VERSION,
+        "freshness_date": date.today().isoformat() if freshness_done else None,
+    })
+    db.session.commit()
+
+
 def main() -> None:
     with app.app_context():
         db.create_all()
+        gate = _seed_gate()
+        if gate == "skip":
+            print("Seed: du lieu da du hom nay — bo qua (tiet kiem Neon compute).")
+            return
+        if gate == "freshness":
+            try:
+                seed_demo_freshness()
+                _mark_seed(freshness_done=True)
+            except Exception as exc:
+                db.session.rollback()
+                print(f"Seed freshness loi (bo qua): {exc}")
+            return
 
         # Loại nghỉ mặc định
         leave_types = {}
@@ -2231,6 +2284,7 @@ def main() -> None:
         # briefing/lương đã chốt) — tự commit từng phần, idempotent.
         try:
             seed_demo_freshness()
+            _mark_seed(freshness_done=True)
         except Exception as exc:  # seed phụ lỗi không chặn server lên
             db.session.rollback()
             print(f"Seed freshness loi (bo qua): {exc}")

@@ -64,12 +64,12 @@ class Config:
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SQLALCHEMY_ENGINE_OPTIONS = {
         "pool_pre_ping": True,
-        # Hồ kết nối lớn hơn mặc định (5) để các request song song trên
-        # Dashboard không phải chờ mở kết nối Neon mới; pool_use_lifo ưu tiên
-        # tái sử dụng kết nối nóng nhất; recycle trước khi pooler cắt nhàn rỗi.
-        "pool_size": 10,
-        "max_overflow": 20,
-        "pool_recycle": 280,
+        # Pool NHỎ cho Render free + Neon autosuspend: pool lớn giữ nhiều
+        # connection khiến compute khó ngủ và đốt CU-hours. 2+3 đủ cho
+        # 1 worker x 8 thread ở quy mô demo; LIFO tái dùng connection nóng.
+        "pool_size": 2,
+        "max_overflow": 3,
+        "pool_recycle": 240,
         "pool_use_lifo": True,
         **({"connect_args": {"connect_timeout": 10}}
            if _db_url.startswith("postgresql") else {}),
