@@ -186,11 +186,14 @@ def tool_payroll_deep_analytics(
         for dname, st in dept_ranked[:6]:
             avg_d = round(st["total"] / st["count"])
             lines.append(f"  - {dname}: {_fmt_short_money(st['total'])} ({st['count']} NV · TB {_fmt_short_money(avg_d)})")
-    if role in ("admin", "hr") and items:
-        lines.append("- **Top 5 thực lĩnh cao nhất:**")
-        for it in items[:5]:
-            who = f"{it.employee.full_name} ({it.employee.code})" if it.employee else f"NV#{it.employee_id}"
-            lines.append(f"  - {who}: {base._fmt_money(it.total_salary)}")
+    _desc = _describe(salaries)
+    if _desc:
+        lines.append(
+            f"- **Phân phối thực lĩnh:** tứ phân vị "
+            f"{base._fmt_money(round(_desc['p25']))} – "
+            f"{base._fmt_money(round(_desc['p75']))}, độ lệch chuẩn "
+            f"{base._fmt_money(round(_desc['stdev']))} "
+            f"(mẫu số {len(salaries)} phiếu; không liệt kê lương cá nhân).")
 
     mom_sub = (
         f"{'+' if (delta_pct or 0) >= 0 else ''}{delta_pct}% vs T{prev_period.month}/{prev_period.year}"
@@ -682,8 +685,314 @@ def tool_workforce_deep_analytics(user, question: str = "", **_args) -> tuple[st
     return "\n".join(lines), widget
 
 
+
+# ---------------------------------------------------------------------------
+# 4. Thống kê số liệu: phân phối / xu hướng / tỷ trọng / bất thường
+# ---------------------------------------------------------------------------
+
+def _percentile(sorted_vals, pct):
+    if not sorted_vals:
+        return 0.0
+    if len(sorted_vals) == 1:
+        return float(sorted_vals[0])
+    rank = (len(sorted_vals) - 1) * pct / 100
+    lo = int(rank)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    frac = rank - lo
+    return sorted_vals[lo] * (1 - frac) + sorted_vals[hi] * frac
+
+
+def _describe(values):
+    """Thống kê mô tả minh bạch: n, TB, trung vị, tứ phân vị, độ lệch."""
+    vals = sorted(float(v) for v in values)
+    n = len(vals)
+    if not n:
+        return None
+    mean = sum(vals) / n
+    var = sum((v - mean) ** 2 for v in vals) / n
+    return {
+        "n": n, "mean": mean, "median": _percentile(vals, 50),
+        "p25": _percentile(vals, 25), "p75": _percentile(vals, 75),
+        "min": vals[0], "max": vals[-1], "stdev": var ** 0.5,
+        "total": sum(vals),
+    }
+
+
+def _anomalies(series):
+    """Bất thường theo IQR (ngoài [Q1-1,5·IQR, Q3+1,5·IQR]) — ngưỡng
+    minh bạch, chỉ gắn cờ để con người xem lại, không kết luận nguyên nhân."""
+    vals = sorted(v for _, v in series)
+    if len(vals) < 4:
+        return []
+    q1, q3 = _percentile(vals, 25), _percentile(vals, 75)
+    iqr = q3 - q1
+    if iqr == 0:
+        return []
+    lo, hi = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+    return [(label, v) for label, v in series if v < lo or v > hi]
+
+
+def _month_buckets(months_back):
+    today = date.today()
+    buckets = []
+    y, m = today.year, today.month
+    for _ in range(months_back):
+        buckets.append((y, m))
+        m -= 1
+        if m == 0:
+            m, y = 12, y - 1
+    return list(reversed(buckets))
+
+
+def tool_statistics_report(user, question="", metric=None, group_by=None,
+                           months=None, **_args):
+    """Thống kê attendance/payroll/headcount/leave theo phòng/tháng/quý.
+
+    Mọi tỷ lệ kèm mẫu số, xu hướng kèm % thay đổi kỳ đầu-cuối, bất
+    thường theo ngưỡng IQR công khai; không suy diễn nhân quả, không
+    quyết định nhân sự cá nhân.
+    """
+    base = _base()
+    role = getattr(user, "role", "employee")
+    folded = base._fold(question or "")
+    if metric not in ("attendance", "payroll", "headcount", "leave"):
+        metric = (
+            "payroll" if any(k in folded for k in ("luong", "quy luong")) else
+            "leave" if any(k in folded for k in ("nghi phep", "don nghi", "ngay nghi")) else
+            "headcount" if any(k in folded for k in ("si so", "nhan su", "co cau")) else
+            "attendance")
+    if group_by not in ("department", "month", "quarter"):
+        group_by = (
+            "quarter" if "quy" in folded else
+            "month" if any(k in folded for k in ("theo thang", "hang thang", "xu huong")) else
+            "department")
+    months_back = min(max(int(months or 6), 1), 24)
+    emp_ids, _dept_ids, scope_label = base._scoped_employee_ids(user)
+    buckets = _month_buckets(months_back)
+    start = date(buckets[0][0], buckets[0][1], 1)
+    end_y, end_m = buckets[-1]
+    end = date(end_y + 1, 1, 1) if end_m == 12 else date(end_y, end_m + 1, 1)
+    metric_vi = {"attendance": "chấm công", "payroll": "quỹ lương",
+                 "headcount": "sĩ số nhân sự", "leave": "đơn nghỉ phép"}[metric]
+    group_vi = {"department": "phòng ban", "month": "tháng",
+                "quarter": "quý"}[group_by]
+
+    def scope_filter(query, column):
+        if emp_ids is None:
+            return query
+        return query.filter(column.in_(emp_ids)) if emp_ids else query.filter(False)
+
+    # --- Thu thập chuỗi (nhãn, giá trị, mẫu số) theo nhóm ---
+    series: list[tuple[str, float, float]] = []
+    raw_values: list[float] = []
+    missing_note = ""
+    if metric == "payroll":
+        if role not in ("admin", "hr", "manager"):
+            return ("Thống kê quỹ lương chỉ dành cho Trưởng phòng, HR và "
+                    "Quản trị viên. Bạn có thể hỏi phiếu lương của mình.", None)
+        periods = (PayrollPeriod.query
+                   .filter(PayrollPeriod.year * 12 + PayrollPeriod.month
+                           >= buckets[0][0] * 12 + buckets[0][1])
+                   .order_by(PayrollPeriod.year, PayrollPeriod.month).all())
+        if not periods:
+            return "Chưa có kỳ lương nào trong khoảng thời gian này để thống kê.", None
+        for period in periods:
+            q = scope_filter(
+                PayrollItem.query.filter_by(period_id=period.id),
+                PayrollItem.employee_id)
+            items = q.all()
+            if group_by == "department" and period is periods[-1]:
+                by_dept: dict[str, list[float]] = {}
+                for it in items:
+                    dn = (it.employee.department.name
+                          if it.employee and it.employee.department
+                          else "Chưa phân phòng")
+                    by_dept.setdefault(dn, []).append(float(it.total_salary or 0))
+                series = [(dn, sum(vs), len(vs))
+                          for dn, vs in sorted(by_dept.items())]
+                raw_values = [float(it.total_salary or 0) for it in items]
+            elif group_by != "department":
+                label = (f"Q{(period.month - 1) // 3 + 1}/{period.year}"
+                         if group_by == "quarter"
+                         else f"T{period.month:02d}/{period.year}")
+                total = sum(float(it.total_salary or 0) for it in items)
+                if series and series[-1][0] == label:
+                    lab, val, den = series[-1]
+                    series[-1] = (lab, val + total, den + len(items))
+                else:
+                    series.append((label, total, len(items)))
+                raw_values.extend(float(it.total_salary or 0) for it in items)
+        missing_note = f"{len(periods)} kỳ lương có dữ liệu trong {months_back} tháng gần nhất."
+    elif metric == "headcount":
+        q = scope_filter(
+            Employee.query.filter(Employee.status != Employee.STATUS_RESIGNED),
+            Employee.id)
+        emps = q.options(joinedload(Employee.department)).all()
+        if group_by == "department":
+            by_dept: dict[str, int] = {}
+            for e in emps:
+                dn = e.department.name if e.department else "Chưa phân phòng"
+                by_dept[dn] = by_dept.get(dn, 0) + 1
+            series = [(dn, float(c), float(len(emps)))
+                      for dn, c in sorted(by_dept.items())]
+            raw_values = [float(c) for c in by_dept.values()]
+        else:
+            for (y, m) in buckets:
+                upto = date(y + 1, 1, 1) if m == 12 else date(y, m + 1, 1)
+                cnt = sum(1 for e in emps
+                          if (getattr(e, "start_date", None)
+                              or getattr(e, "hire_date", None) or date.min) < upto)
+                label = f"Q{(m - 1) // 3 + 1}/{y}" if group_by == "quarter" else f"T{m:02d}/{y}"
+                if series and series[-1][0] == label:
+                    series[-1] = (label, float(cnt), float(len(emps)))
+                else:
+                    series.append((label, float(cnt), float(len(emps))))
+            raw_values = [v for _, v, _ in series]
+            missing_note = "Sĩ số theo ngày vào làm; chưa trừ người đã nghỉ vì hệ thống chưa lưu ngày nghỉ việc."
+    elif metric == "leave":
+        q = scope_filter(
+            LeaveRequest.query.filter(LeaveRequest.from_date >= start,
+                                      LeaveRequest.from_date < end),
+            LeaveRequest.employee_id)
+        reqs = q.options(joinedload(LeaveRequest.employee)
+                         .joinedload(Employee.department)).all()
+        grouped: dict[str, list[float]] = {}
+        for r in reqs:
+            if group_by == "department":
+                label = (r.employee.department.name
+                         if r.employee and r.employee.department
+                         else "Chưa phân phòng")
+            elif group_by == "quarter":
+                label = f"Q{(r.from_date.month - 1) // 3 + 1}/{r.from_date.year}"
+            else:
+                label = f"T{r.from_date.month:02d}/{r.from_date.year}"
+            grouped.setdefault(label, []).append(float(r.days_count or 0))
+        order = ([f"T{m:02d}/{y}" for y, m in buckets] if group_by == "month"
+                 else sorted(grouped))
+        series = [(lab, sum(grouped.get(lab, [])), len(grouped.get(lab, [])))
+                  for lab in order if lab in grouped or group_by == "month"]
+        raw_values = [float(r.days_count or 0) for r in reqs]
+        missing_note = f"{len(reqs)} đơn trong {months_back} tháng gần nhất."
+    else:  # attendance: tỷ lệ đi muộn / tổng lượt chấm công
+        q = scope_filter(
+            Attendance.query.filter(Attendance.work_date >= start,
+                                    Attendance.work_date < end),
+            Attendance.employee_id)
+        records = q.options(joinedload(Attendance.employee)
+                            .joinedload(Employee.department)).all()
+        grouped = {}
+        for r in records:
+            if group_by == "department":
+                label = (r.employee.department.name
+                         if r.employee and r.employee.department
+                         else "Chưa phân phòng")
+            elif group_by == "quarter":
+                label = f"Q{(r.work_date.month - 1) // 3 + 1}/{r.work_date.year}"
+            else:
+                label = f"T{r.work_date.month:02d}/{r.work_date.year}"
+            bucket = grouped.setdefault(label, [0, 0])
+            bucket[1] += 1
+            if r.status == "late":
+                bucket[0] += 1
+        order = ([f"T{m:02d}/{y}" for y, m in buckets] if group_by == "month"
+                 else sorted(grouped))
+        series = [(lab, float(grouped.get(lab, [0, 0])[0]),
+                   float(grouped.get(lab, [0, 0])[1]))
+                  for lab in order if lab in grouped or group_by == "month"]
+        raw_values = [1.0 if r.status == "late" else 0.0 for r in records]
+        missing_note = (f"{len(records)} lượt chấm công trong {months_back} "
+                        "tháng gần nhất; tháng hiện tại có thể chưa đủ dữ liệu.")
+
+    if not series or all(den == 0 for _, _, den in series):
+        return (f"Chưa có dữ liệu {metric_vi} trong phạm vi {scope_label} "
+                f"để thống kê theo {group_vi}.", None)
+
+    total_value = sum(v for _, v, _ in series)
+    desc = _describe(raw_values)
+    is_money = metric == "payroll"
+
+    def fmt(v):
+        return base._fmt_money(round(v)) if is_money else (
+            f"{v:.1f}".replace(".", ",") if abs(v) % 1 else f"{int(v)}")
+
+    lines = [f"Thống kê {metric_vi} theo {group_vi} ({scope_label}, "
+             f"{months_back} tháng gần nhất):"]
+    for label, value, denom in series:
+        share = value * 100 / total_value if total_value else 0
+        if metric == "attendance":
+            rate = value * 100 / denom if denom else 0
+            lines.append(f"- {label}: {int(value)}/{int(denom)} lượt đi muộn "
+                         f"({rate:.1f}% mẫu số là tổng lượt chấm công; "
+                         f"chiếm {share:.1f}% tổng lượt muộn)")
+        elif metric == "headcount" and group_by == "department":
+            lines.append(f"- {label}: {int(value)}/{int(denom)} người "
+                         f"(tỷ trọng {share:.1f}%)")
+        else:
+            lines.append(f"- {label}: {fmt(value)} (mẫu số {int(denom)} bản ghi; "
+                         f"tỷ trọng {share:.1f}%)")
+    if desc:
+        unit = "đồng/người" if is_money else "mỗi bản ghi"
+        lines.append(
+            f"Phân phối ({desc['n']} bản ghi): trung bình {fmt(desc['mean'])} {unit}, "
+            f"trung vị {fmt(desc['median'])}, tứ phân vị {fmt(desc['p25'])}–{fmt(desc['p75'])}, "
+            f"thấp nhất {fmt(desc['min'])}, cao nhất {fmt(desc['max'])}, "
+            f"độ lệch chuẩn {fmt(desc['stdev'])}.")
+    if group_by in ("month", "quarter") and len(series) >= 2:
+        first, last = series[0][1], series[-1][1]
+        if first:
+            change = (last - first) * 100 / first
+            direction = "tăng" if change >= 0 else "giảm"
+            lines.append(
+                f"Xu hướng: {direction} {abs(change):.1f}% từ {series[0][0]} "
+                f"({fmt(first)}) tới {series[-1][0]} ({fmt(last)}). "
+                "Đây là biến động quan sát được, chưa đủ căn cứ kết luận nguyên nhân.")
+        else:
+            lines.append(f"Xu hướng: kỳ đầu {series[0][0]} bằng 0 nên không "
+                         "tính được % thay đổi; chỉ so sánh giá trị tuyệt đối, "
+                         "chưa đủ căn cứ kết luận nguyên nhân.")
+    flagged = _anomalies([(lab, val) for lab, val, _ in series])
+    if flagged:
+        lines.append(
+            "Bất thường theo ngưỡng IQR (ngoài Q1−1,5·IQR đến Q3+1,5·IQR): "
+            + ", ".join(f"{lab} = {fmt(val)}" for lab, val in flagged)
+            + " — gắn cờ để xem lại dữ liệu/bối cảnh, không tự kết luận nguyên nhân.")
+    if missing_note:
+        lines.append(f"Giới hạn dữ liệu: {missing_note}")
+
+    bars = [{"label": lab, "value": fmt(val), "count": val,
+             "pct": round(val * 100 / total_value) if total_value else 0}
+            for lab, val, _ in series]
+    widget = {
+        "kind": "analytics",
+        "title": f"Thống kê {metric_vi} theo {group_vi}",
+        "subtitle": f"{scope_label} · {months_back} tháng gần nhất",
+        "metrics": [
+            {"label": "Tổng", "value": fmt(total_value), "sub": f"{len(series)} nhóm"},
+            {"label": "Trung bình", "value": fmt(desc["mean"]) if desc else "—",
+             "sub": f"Trung vị {fmt(desc['median'])}" if desc else ""},
+            {"label": "Mẫu số", "value": str(desc["n"]) if desc else "0",
+             "sub": "bản ghi"},
+        ],
+        "insights": lines[1:4],
+        "barsTitle": f"{metric_vi} theo {group_vi} (tỷ trọng %)",
+        "bars": bars,
+        "tableTitle": f"Bảng thống kê theo {group_vi}",
+        "table": {
+            "columns": [group_vi.capitalize(), "Giá trị", "Mẫu số", "Tỷ trọng"],
+            "rows": [[lab, fmt(val), str(int(den)),
+                      f"{val * 100 / total_value:.1f}%" if total_value else "0%"]
+                     for lab, val, den in series],
+        },
+        "export": {"dataset": {"payroll": "payroll", "attendance": "attendance",
+                               "leave": "leave"}.get(metric, "employees"),
+                   "defaultFormat": "excel"},
+    }
+    return "\n".join(lines), widget
+
+
 DEEP_ANALYTICS_TOOLS = {
     "payroll_deep_analytics": tool_payroll_deep_analytics,
     "attendance_deep_analytics": tool_attendance_deep_analytics,
     "workforce_deep_analytics": tool_workforce_deep_analytics,
+    "statistics_report": tool_statistics_report,
 }

@@ -1,4 +1,4 @@
-"""Xuất file báo cáo đa định dạng (Excel .xls, CSV UTF-8 BOM, Word .doc, A4 Print/PDF HTML, JSON)
+"""Xuất file báo cáo đa định dạng (Excel .xlsx, CSV UTF-8 BOM, Word .docx, PDF thật, HTML xem trước, JSON)
 cho Kora AI — ép phạm vi RBAC tuyệt đối theo vai trò người dùng, không cần thư viện ngoài.
 """
 from __future__ import annotations
@@ -537,19 +537,40 @@ from app.blueprints.chat.export_renderers import (
     render_document_html,
     render_excel,
     render_json,
+    render_pdf,
+    render_word,
 )
+
+# Giới hạn dòng xuất theo dataset (khớp .limit trong build_dataset) để
+# báo rõ khi file bị cắt thay vì âm thầm thiếu dữ liệu.
+_ROW_LIMITS = {"attendance": 500, "leave": 300, "contracts": 300,
+               "training": 300}
+MAX_EXPORT_ROWS = 5000
 
 def export_report(user, dataset: str, fmt: str = "excel", month: int | None = None, year: int | None = None) -> tuple[bytes, str, str]:
     f = (fmt or "excel").strip().lower()
     if f not in SUPPORTED_FORMATS:
         raise ApiError(400, "VALIDATION_ERROR", f"Định dạng '{f}' không hỗ trợ. Dùng: excel, csv, word, pdf, json.")
     data = build_dataset(user, dataset, month=month, year=year)
+    from zoneinfo import ZoneInfo
+    data["exported_at"] = datetime.now(
+        ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%H:%M %d/%m/%Y")
+    _role_vi = {"admin": "toàn công ty (Admin)", "hr": "toàn công ty (HR)",
+                "manager": "phòng ban quản lý", "employee": "cá nhân"}
+    data["scope"] = _role_vi.get(getattr(user, "role", "employee"), "theo phân quyền")
+    limit = _ROW_LIMITS.get(data["dataset"], MAX_EXPORT_ROWS)
+    data["truncated"] = len(data["rows"]) >= limit
+    if len(data["rows"]) > MAX_EXPORT_ROWS:
+        data["rows"] = data["rows"][:MAX_EXPORT_ROWS]
+        data["truncated"] = True
     if f == "csv":
         return render_csv(data)
     if f == "json":
         return render_json(data)
     if f == "word":
-        return render_document_html(data, for_word=True)
-    if f in ("html", "pdf"):
+        return render_word(data)
+    if f == "pdf":
+        return render_pdf(data)
+    if f == "html":
         return render_document_html(data, for_word=False)
     return render_excel(data)

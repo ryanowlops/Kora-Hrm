@@ -125,31 +125,26 @@ def history():
 @bp.get("/export")
 @require_permission("ai.export_files")
 def export_file():
-    """Xuất file báo cáo trực tiếp từ Kora AI (Excel .xls, CSV, Word .doc, A4 PDF/HTML, JSON)."""
+    """Xuất file báo cáo trực tiếp từ Kora AI (Excel .xlsx, CSV, Word .docx, PDF, HTML xem trước, JSON)."""
     user = load_current_user()
     dataset = (request.args.get("dataset") or "employees").strip().lower()
     fmt = (request.args.get("format") or "excel").strip().lower()
     month = request.args.get("month", type=int)
     year = request.args.get("year", type=int)
     inline = request.args.get("inline") in ("1", "true", "yes")
+    if inline and fmt in ("excel", "word", "csv", "html"):
+        # Xem trước trong trình duyệt luôn là HTML A4; tải xuống mới là
+        # file thật (.xlsx/.docx/CSV) theo định dạng đã chọn.
+        data = exports.build_dataset(user, dataset, month=month, year=year)
+        from app.blueprints.chat.export_renderers import render_document_html
+        content, _ct, filename = render_document_html(data)
+        resp = Response(content, mimetype="text/html; charset=utf-8")
+        resp.headers["Content-Disposition"] = "inline"
+        resp.headers["X-Export-Filename"] = filename
+        return resp
     content, content_type, filename = exports.export_report(
         user=user, dataset=dataset, fmt=fmt, month=month, year=year,
     )
-    if inline:
-        if fmt == "csv":
-            from app.blueprints.documents import office_preview
-
-            raw_bytes = content if isinstance(content, (bytes, bytearray)) else str(content).encode("utf-8")
-            html_str = office_preview.render_csv_to_html(raw_bytes, title=filename)
-            resp = Response(html_str.encode("utf-8"), mimetype="text/html; charset=utf-8")
-            resp.headers["Content-Disposition"] = "inline"
-            resp.headers["X-Export-Filename"] = filename
-            return resp
-        if fmt in ("excel", "word", "html", "pdf"):
-            resp = Response(content, mimetype="text/html; charset=utf-8")
-            resp.headers["Content-Disposition"] = "inline"
-            resp.headers["X-Export-Filename"] = filename
-            return resp
     disposition = "inline" if inline and fmt in ("html", "pdf") else f'attachment; filename="{filename}"'
     resp = Response(content, mimetype=content_type.split(";")[0].strip())
     resp.headers["Content-Disposition"] = disposition

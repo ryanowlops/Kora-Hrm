@@ -153,6 +153,15 @@ TOOL_SPECS = [
     _spec("top_candidates",
           "Danh sách ứng viên và trạng thái tuyển dụng (không xếp hạng)",
           {"query": _QUERY}),
+    _spec("statistics_report",
+          "Thống kê số liệu: phân phối, trung bình/trung vị, xu hướng theo tháng/quý, tỷ trọng theo phòng, bất thường. Dùng cho câu thống kê/so sánh kỳ/tỷ trọng.",
+          {"metric": {"type": "string",
+                      "enum": ["attendance", "payroll", "headcount", "leave"],
+                      "description": "Chỉ số cần thống kê"},
+           "group_by": {"type": "string",
+                        "enum": ["department", "month", "quarter"],
+                        "description": "Nhóm theo phòng/tháng/quý"},
+           "months": {"type": "integer", "description": "Số tháng gần nhất, mặc định 6"}}),
     _spec("audit_activity",
           "Nhật ký kiểm toán hành động nhạy cảm và hành động qua agent (Admin/HR)",
           {"query": _QUERY}),
@@ -174,7 +183,7 @@ _TOOL_GROUPS = [
       "employee_skills", "skill_gap_analysis", "training_overview",
       "recognition_feed", "rewards_leaderboard"]),
     (("phong", "si so", "co cau", "to chuc", "du bao", "suc khoe to chuc"),
-     ["department_headcount", "department_compare", "team_overview",
+     ["statistics_report", "department_headcount", "department_compare", "team_overview",
       "org_chart", "org_health_report", "workforce_forecast",
       "workforce_deep_analytics", "executive_report", "attrition_risk"]),
     (("hop dong", "thu viec", "tai lieu", "ho so", "ky luat", "tai san"),
@@ -246,6 +255,8 @@ def _sanitize_args(name: str, raw_args) -> dict:
                 value = min(max(value, 1), 50)
             if key == "days":
                 value = min(max(value, 1), 31)
+            if key == "months":
+                value = min(max(value, 1), 24)
         elif kind == "string":
             value = str(value).strip()[:200]
             if not value:
@@ -284,7 +295,9 @@ _LOOP_SYSTEM = (
     "3. Câu hỏi thuần quy chế/chính sách nội bộ hoặc xã giao không cần dữ "
     "liệu hệ thống: KHÔNG gọi công cụ, trả lời ngắn gọn (hệ thống sẽ tra "
     "tài liệu quy chế ở luồng khác).\n"
-    "4. Khi đã đủ dữ liệu: trả lời thẳng — kết luận trước, bằng chứng số "
+    "4. Dùng ÍT công cụ nhất đủ trả lời: câu đơn giản 1 công cụ, không gọi "
+    "lại công cụ đã gọi với cùng tham số, đủ bằng chứng thì dừng và tổng hợp ngay.\n"
+    "5. Khi đã đủ dữ liệu: trả lời thẳng — kết luận trước, bằng chứng số "
     "liệu từ công cụ. Không tự chấm điểm/xếp hạng/đề xuất quyết định nhân sự cho từng người; chỉ trình bày dữ kiện để con người tự quyết. Kiến thức "
     "quản trị chung phải tách rõ khỏi số liệu công ty.\n" + VOICE_GUIDE
 )
@@ -326,6 +339,10 @@ def try_tool_loop(user, question: str, *, history=None, memory_block: str = "",
         messages.append({"role": "assistant", "content": (a or "")[:800]})
     messages.append({"role": "user", "content": question})
 
+    from app.blueprints.chat import tool_budget
+    budget = tool_budget.tool_budget(question)
+    max_calls = min(MAX_TOTAL_CALLS, budget["max_calls"])
+    max_rounds = min(MAX_ROUNDS, budget["max_rounds"])
     tools = openai_tools(question)
     max_tokens = {"low": 700, "high": 1800}.get(effort, 1200)
     temperature = {"low": 0.2, "high": 0.5}.get(effort, 0.35)
@@ -337,7 +354,8 @@ def try_tool_loop(user, question: str, *, history=None, memory_block: str = "",
     total_calls = 0
     final_text = ""
 
-    for round_no in range(1, MAX_ROUNDS + 1):
+    seen_calls: set[str] = set()
+    for round_no in range(1, max_rounds + 1):
         if time.perf_counter() - t0 > TOTAL_TIMEOUT_S:
             break
         try:
@@ -363,13 +381,62 @@ def try_tool_loop(user, question: str, *, history=None, memory_block: str = "",
                 "function": {"name": c["name"], "arguments": c["arguments"]},
             } for c in calls],
         })
+        # Các tool độc lập model gọi cùng vòng chạy song song.
+        _pre: dict[str, tuple] = {}
+        _uniq = []
+        for _c in calls:
+            _k = _c["name"] + "|" + json.dumps(
+                _sanitize_args(_c["name"], _c.get("arguments")),
+                sort_keys=True, default=str)
+            if _k not in seen_calls and _k not in [u[0] for u in _uniq]:
+                _uniq.append((_k, _c))
+        if len(_uniq) > 1 and total_calls + len(_uniq) <= max_calls:
+            from concurrent.futures import ThreadPoolExecutor
+            _app = current_app._get_current_object()
+            _uid = getattr(user, "id", None)
+
+            def _run_thread(item):
+                _k, _c = item
+                with _app.app_context():
+                    from app.extensions import db as _db
+                    from app.models import User as _User
+                    u = _db.session.get(_User, _uid) if _uid else user
+                    try:
+                        return _k, run_tool(
+                            u, _c["name"],
+                            _sanitize_args(_c["name"], _c.get("arguments")),
+                            question), None
+                    except Exception as exc_:  # noqa: BLE001
+                        return _k, (None, None), exc_
+                    finally:
+                        _db.session.remove()
+
+            with ThreadPoolExecutor(max_workers=min(4, len(_uniq))) as pool:
+                for _k, _res, _exc in pool.map(_run_thread, _uniq):
+                    _pre[_k] = (_res, _exc)
         for call in calls:
             total_calls += 1
             name = call["name"]
             args = _sanitize_args(name, call.get("arguments"))
             st = time.perf_counter()
-            if total_calls > MAX_TOTAL_CALLS:
-                text, widget, status = "Đã đạt giới hạn số lần gọi công cụ.", None, "skipped"
+            call_key = name + "|" + json.dumps(args, sort_keys=True, default=str)
+            if call_key in seen_calls:
+                text, widget, status = (
+                    "Công cụ này đã được gọi với cùng tham số trong lượt này; "
+                    "hãy dùng kết quả trước và tổng hợp ngay.", None, "duplicate")
+            elif total_calls > max_calls:
+                text, widget, status = (
+                    "Đã đủ ngân sách công cụ cho câu hỏi này; "
+                    "hãy tổng hợp từ dữ liệu đã có.", None, "skipped")
+            elif False:
+                pass
+            elif call_key in _pre:
+                (text, widget), _exc = _pre[call_key]
+                if _exc is not None or text is None:
+                    text, widget, status = (
+                        "Công cụ truy vấn gặp lỗi, không có dữ liệu.", None, "error")
+                else:
+                    status = "ok"
             else:
                 try:
                     text, widget = chat_trust.retry_read(
@@ -380,6 +447,7 @@ def try_tool_loop(user, question: str, *, history=None, memory_block: str = "",
                         "Tool loop: tool %s lỗi.", name)
                     text, widget, status = (
                         "Công cụ truy vấn gặp lỗi, không có dữ liệu.", None, "error")
+            seen_calls.add(call_key)
             ms = max(1, round((time.perf_counter() - st) * 1000))
             if status == "ok":
                 tools_used.append(name)
@@ -438,5 +506,6 @@ def try_tool_loop(user, question: str, *, history=None, memory_block: str = "",
             "routing": {"used_llm": True, "reason": "llm_tool_loop",
                         "label": f"Agent + {model_used}"},
             "toolsUsed": tools_used,
+            "toolBudget": budget,
         },
     }

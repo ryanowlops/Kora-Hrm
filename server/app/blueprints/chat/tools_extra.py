@@ -759,7 +759,7 @@ def tool_agent_capabilities(user, **_args) -> tuple[str, dict | None]:
     role = getattr(user, "role", "employee")
     common_read = [
         "**Tra cứu cá nhân:** số phép còn lại, phiếu lương, chấm công tháng, lịch ca tuần, tài sản đang giữ, khóa học, OKR, điểm thưởng của mình, ngày lễ, sinh nhật tháng, kỷ luật của mình, tài liệu hồ sơ, kỹ năng, thông báo chưa đọc, kudos gần đây.",
-        "**Agent doanh nghiệp (51 công cụ):** cứ hỏi tự nhiên — sơ đồ tổ chức, khoảng trống kỹ năng, dữ kiện kế nhiệm nội bộ, dự báo biến động, chi phí lương theo phòng, sức khoẻ tổ chức, sự kiện sắp tới, khảo sát gắn kết, hồ sơ ứng viên, kỷ luật, onboarding/offboarding, phỏng vấn, đổi ca, offer... Kora tự gọi đúng công cụ tra dữ liệu thật theo quyền của bạn, tối đa 4 vòng đào sâu.",
+        "**Agent doanh nghiệp (52 công cụ):** cứ hỏi tự nhiên — thống kê phân phối/xu hướng/tỷ trọng, xuất Excel/Word/PDF/CSV, sơ đồ tổ chức, khoảng trống kỹ năng, dữ kiện kế nhiệm nội bộ, dự báo biến động, chi phí lương theo phòng, sức khoẻ tổ chức, sự kiện sắp tới, khảo sát gắn kết, hồ sơ ứng viên, kỷ luật, onboarding/offboarding, phỏng vấn, đổi ca, offer... Kora tự gọi đúng công cụ tra dữ liệu thật theo quyền của bạn, ngân sách tool theo độ phức tạp câu hỏi, không gọi trùng.",
         "**Hỏi quy chế (RAG):** tra cứu tài liệu nội bộ kèm trích dẫn nguyên văn.",
     ]
     common_actions = [
@@ -868,10 +868,10 @@ def tool_export_file(user, question="", dataset=None, fmt=None, month=None, year
     ds = (dataset or "employees").strip().lower()
     f = (fmt or "excel").strip().lower()
     fmt_labels = {
-        "excel": "Excel (.xls)",
+        "excel": "Excel (.xlsx)",
         "csv": "CSV (UTF-8)",
-        "word": "Word (.doc)",
-        "pdf": "PDF / In A4",
+        "word": "Word (.docx)",
+        "pdf": "PDF (A4)",
         "html": "PDF / In A4",
         "json": "JSON",
     }
@@ -884,7 +884,7 @@ def tool_export_file(user, question="", dataset=None, fmt=None, month=None, year
     preview_rows = data["rows"][:8]
     lines = [
         f"**Đã chuẩn bị file xuất: {data['title']}**",
-        f"- **Định dạng ưu tiên:** {fmt_labels.get(f, 'Excel (.xls)')} (có thể đổi sang Excel, CSV, Word, In/PDF hoặc JSON ngay bên dưới)",
+        f"- **Định dạng ưu tiên:** {fmt_labels.get(f, 'Excel (.xlsx)')} (có thể đổi sang Excel, CSV, Word, In/PDF hoặc JSON ngay bên dưới)",
         f"- **Số bản ghi trích xuất:** {total_rows} dòng dữ liệu thật từ hệ thống theo đúng quyền hạn của bạn.",
     ]
     for ins in data.get("insights", [])[:2]:

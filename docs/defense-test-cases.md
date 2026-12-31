@@ -130,8 +130,8 @@ Glean, Microsoft Copilot ESS, ServiceNow HRSD: điểm chung của agent doanh
 nghiệp là **thực thi workflow trong hệ thống HR nhưng giữ phê duyệt con
 người cho quyết định nhạy cảm**, chạy dưới quyền của người gọi (RBAC theo
 scope self/phòng/toàn công ty) và có audit trail phân biệt hành động của
-người/AI. Kora áp dụng đúng mẫu đó ở quy mô đồ án: **51 tool đọc** (41 cũ
-+ 10 doanh nghiệp: sơ đồ tổ chức, khoảng trống kỹ năng, kế nhiệm nội bộ,
+người/AI. Kora áp dụng đúng mẫu đó ở quy mô đồ án: **52 tool đọc** (41 cũ
++ 10 doanh nghiệp + 1 thống kê số liệu: sơ đồ tổ chức, khoảng trống kỹ năng, kế nhiệm nội bộ,
 dự báo biến động, chi phí lương theo phòng, sức khoẻ tổ chức, sự kiện sắp
 tới, khảo sát gắn kết, ứng viên nổi bật, nhật ký kiểm toán) và **17 hành
 động ghi** qua xác nhận 2 bước (thêm duyệt tăng ca/giải trình/đổi ca, tạo
@@ -155,7 +155,7 @@ kế hoạch onboarding, đánh dấu đã đọc thông báo).
 Chạy: `pytest tests/test_enterprise_agent.py` (12 case).
 
 **Câu xoáy:** *"Kiến trúc agent doanh nghiệp của em gồm những lớp nào?"*
-→ 4 lớp: (1) **Tool registry** — 51 tool đọc có schema JSON chặt
+→ 4 lớp: (1) **Tool registry** — 52 tool đọc có schema JSON chặt
 (`additionalProperties: false`), model chỉ được chọn trong whitelist, tham
 số sanitize ở server; tool ghi không nằm trong vòng tự do. (2) **Phân
 quyền 2 lớp** — tool tự ép RBAC theo scope của người gọi (employee chỉ
@@ -165,8 +165,7 @@ theo vai trò), executor kiểm tra lại quyền + trạng thái lúc chạy. (
 (preview → người bấm xác nhận → thực thi), thẻ hết hạn 15 phút,
 idempotency key chống double-click/retry chạy trùng. (4) **Audit trail** —
 mọi lần thực thi qua agent ghi `AuditLog` (`kora.<hành động>`, kể cả lần bị
-từ chối `.denied`), tra lại được qua tool nhật ký kiểm toán. Giới hạn vòng
-lặp 4 vòng/8 lần gọi/90 giây chống đốt quota (OWASP Excessive Agency).
+từ chối `.denied`), tra lại được qua tool nhật ký kiểm toán. Ngân sách tool theo độ phức tạp (câu đơn giản 1 tool, câu ghép tối đa theo mệnh đề, phân tích sâu trần 6 tool/4 vòng/90 giây), chống gọi trùng bằng cache 90 giây khoá theo quyền, tool độc lập chạy song song (OWASP Excessive Agency).
 
 **Câu xoáy:** *"Dự báo/kế nhiệm có đáng tin không, có dùng để quyết định
 sa thải/thăng chức không?"*
@@ -203,3 +202,32 @@ nghiệp vụ, verifier số liệu bằng code, tham số tool thật: 42/42.
 Lưu ý trung thực: provider giả lập trong pytest đo harness/routing/
 phân quyền/grounding, không đo chất lượng model thật; live eval bằng
 provider thật cần chạy riêng khi đổi model/prompt.
+
+
+## 6. Hiệu quả tool, thống kê và xuất file
+
+| Case | Kiểm chứng | Kỳ vọng | Kết quả |
+|---|---|---|---|
+| S01 | Câu đơn giản "Công ty có bao nhiêu nhân viên?" | Ngân sách 1 tool | ✅ |
+| S02 | Câu ghép 2 mệnh đề | Tối đa mệnh đề+1 tool, không gọi trùng | ✅ |
+| S03 | Hỏi lại cùng tool/tham số trong 90 giây | Dùng cache kèm thời điểm, khác quyền không dùng chung | ✅ |
+| S04 | "Thống kê đi muộn theo tháng" | Tỷ lệ kèm mẫu số, xu hướng %, không kết luận nhân quả | ✅ |
+| S05 | "Tỷ trọng nhân sự theo phòng" | Tỷ trọng % khớp sĩ số thật | ✅ |
+| S06 | "Thống kê quỹ lương theo tháng" | Phân phối TB/trung vị/tứ phân vị, so sánh kỳ +10% đúng số | ✅ |
+| S07 | Chuỗi có điểm bất thường | Gắn cờ IQR minh bạch, không kết luận nguyên nhân | ✅ |
+| S08 | Xuất Excel bảng lương rồi mở lại bằng openpyxl | .xlsx thật, thực lĩnh dạng số, filter/freeze, biểu đồ | ✅ |
+| S09 | Xuất CSV/Word/PDF/JSON danh sách nhân sự | Tiếng Việt có dấu, mở lại đọc được, meta phạm vi/thời điểm | ✅ |
+| S10 | Employee xuất bảng lương/tuyển dụng | Chỉ thấy phiếu của mình / bị chặn 403 | ✅ |
+
+Chạy: `pytest tests/test_tool_efficiency_stats_export.py` (19 case).
+Đo trên bộ eval 42 case: bước tool 39 → 37 (tool dữ liệu thật 30 → 28),
+câu thử việc đơn giản 3 tool → 1 tool.
+
+**Câu xoáy:** *"Agent có gọi tool thừa không, xuất file có đáng tin không?"*
+→ Ngân sách tool theo độ phức tạp + chống trùng cache 90 giây khoá theo
+người dùng/vai trò (hành động ghi xoá cache), tool độc lập chạy song song,
+đủ bằng chứng thì dừng. Thống kê luôn kèm mẫu số, phân phối, xu hướng và
+ngưỡng bất thường IQR công khai, không suy diễn nhân quả. Xuất file là
+.xlsx/.docx/PDF thật (không phải HTML đội lốt), số liệu dạng số, kèm tiêu
+đề/thời điểm/phạm vi quyền/giới hạn dòng, ép RBAC trước khi kết xuất và
+được test mở lại file kiểm số khớp DB.

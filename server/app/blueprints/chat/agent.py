@@ -60,6 +60,7 @@ PLANNER_WHITELIST = {
     "engagement_surveys",
     "top_candidates",
     "audit_activity",
+    "statistics_report",
 }
 
 _LLM_PLANNER_SYSTEM_PROMPT = (
@@ -109,6 +110,7 @@ _LLM_PLANNER_SYSTEM_PROMPT = (
     "- engagement_surveys: khảo sát gắn kết/eNPS\n"
     "- top_candidates: danh sách ứng viên theo thời gian tạo hồ sơ\n"
     "- audit_activity: nhật ký kiểm toán (Admin/HR)\n"
+    "- statistics_report: thống kê phân phối/xu hướng/tỷ trọng/bất thường theo tháng/quý/phòng\n"
     "- export_file: xuất file báo cáo (kèm dataset: employees|attendance|payroll|leave|contracts|recruitment|attrition|assets|training và fmt: excel|csv|word|pdf|json)\n"
     "Quy tắc:\n"
     "1. Nếu câu hỏi chỉ hỏi quy chế/chính sách thuần (không cần tra DB) hoặc chỉ cần 1 công cụ đơn giản, trả {\"plan\": []}.\n"
@@ -170,6 +172,7 @@ TOOL_LABELS = {
     "engagement_surveys": "Khảo sát gắn kết",
     "top_candidates": "Ứng viên nổi bật",
     "audit_activity": "Nhật ký kiểm toán",
+    "statistics_report": "Thống kê & phân tích số liệu",
 
     "holidays": "Ngày lễ",
     "announcements": "Thông báo công ty",
@@ -267,8 +270,13 @@ def _detect_multi_intents(question: str) -> list[tuple[str, dict]]:
         return [("employee_lookup", {}), ("employee_leave_history", {}),
                 ("performance_overview", {})]
     # Thử việc + hợp đồng sắp hết hạn + rủi ro nhân sự.
-    if "thu viec" in folded and any(
-            k in folded for k in ("hop dong", "het han", "rui ro", "gia han")):
+    if "thu viec" in folded and (
+            # Câu đơn "thử việc sắp hết hạn" chỉ cần 1 tool; ghép thật khi
+            # nhắc thêm hợp đồng + rủi ro/gia hạn hoặc có liên từ ghép ý.
+            ("hop dong" in folded
+             and any(k in folded for k in ("rui ro", "gia han")))
+            or (any(c in folded for c in (" va ", " kem ", " dong thoi "))
+                and any(k in folded for k in ("hop dong", "rui ro", "gia han")))):
         return [("probation_overview", {}), ("expiring_contracts", {}),
                 ("attrition_risk", {})]
     # Top hiệu suất + rủi ro giữ chân người giỏi.
@@ -439,6 +447,24 @@ def _plan_with_llm(user, question: str, model_override: str | None = None) -> tu
 
 
 def _run_single_tool(user, name: str, kwargs: dict, question: str) -> tuple[str | None, dict | None]:
+    """Chạy 1 tool qua cache chống trùng (TTL ngắn, khoá theo quyền).
+
+    export_file không cache (file phải phản ánh dữ liệu lúc tải).
+    """
+    from app.blueprints.chat import tool_budget
+    if name == "export_file":
+        return _run_single_tool_uncached(user, name, kwargs, question)
+    key = tool_budget.cache_key(user, name, kwargs or {}, question)
+    hit = tool_budget.cache_get(key)
+    if hit is not None:
+        text, widget, age = hit
+        return text + tool_budget.cached_note(age), widget
+    text, widget = _run_single_tool_uncached(user, name, kwargs, question)
+    tool_budget.cache_put(key, text, widget)
+    return text, widget
+
+
+def _run_single_tool_uncached(user, name: str, kwargs: dict, question: str) -> tuple[str | None, dict | None]:
     from app.blueprints.chat.deep_analytics import DEEP_ANALYTICS_TOOLS
     if name in DEEP_ANALYTICS_TOOLS:
         return DEEP_ANALYTICS_TOOLS[name](user, question=question, **kwargs)
@@ -569,6 +595,43 @@ def try_run_multi_step(user, question: str, model_override: str | None = None,
     export_cfg: dict | None = None
     tools_used: list[str] = []
 
+    # Tool độc lập (câu ghép mệnh đề, không export) chạy song song;
+    # kế hoạch phụ thuộc (multi-hop nuôi ngữ cảnh) giữ tuần tự.
+    from app.blueprints.chat import tool_budget as _tb
+    _independent = (
+        len(plan) >= 2
+        and all(n != "export_file" for n, _ in plan)
+        and _tb.clause_count(question) >= 2
+    )
+    _parallel: dict[int, tuple] = {}
+    if _independent:
+        from concurrent.futures import ThreadPoolExecutor
+        from flask import current_app as _ca
+        _app = _ca._get_current_object()
+        _uid = getattr(user, "id", None)
+
+        def _run_thread(item):
+            idx_, (name_, kwargs_) = item
+            with _app.app_context():
+                from app.extensions import db as _db
+                from app.models import User as _User
+                u = _db.session.get(_User, _uid) if _uid else user
+                st_ = time.perf_counter()
+                try:
+                    text_, widget_ = _run_single_tool(u, name_, kwargs_, question)
+                    return idx_, text_, widget_, None, max(
+                        1, round((time.perf_counter() - st_) * 1000))
+                except Exception as exc_:  # noqa: BLE001
+                    return idx_, None, None, exc_, max(
+                        1, round((time.perf_counter() - st_) * 1000))
+                finally:
+                    _db.session.remove()
+
+        with ThreadPoolExecutor(max_workers=min(4, len(plan))) as pool:
+            for idx_, text_, widget_, exc_, ms_ in pool.map(
+                    _run_thread, list(enumerate(plan, start=2))):
+                _parallel[idx_] = (text_, widget_, exc_, ms_)
+
     context_notes: list[str] = []
     for idx, (name, kwargs) in enumerate(plan, start=2):
         st = time.perf_counter()
@@ -579,7 +642,12 @@ def try_run_multi_step(user, question: str, model_override: str | None = None,
             if context_notes:
                 step_question = (f"{question}\n[Ngữ cảnh từ bước trước: "
                                  f"{'; '.join(context_notes)}]")
-            text, widget = _run_single_tool(user, name, kwargs, step_question)
+            if idx in _parallel:
+                text, widget, _exc, _ms = _parallel[idx]
+                if _exc is not None:
+                    raise _exc
+            else:
+                text, widget = _run_single_tool(user, name, kwargs, step_question)
             if text:
                 for dept_name in _departments_in_text(text):
                     note = f"phòng {dept_name}"

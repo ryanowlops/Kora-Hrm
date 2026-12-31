@@ -1338,6 +1338,9 @@ def execute_action(user, action_type: str, payload: dict) -> dict:
                                 error=getattr(exc, "message", str(exc)))
         raise
     _audit_agent_action(user, action_type, payload, result=result)
+    # Dữ liệu vừa thay đổi: cache tool đọc phải xoá để không trả số cũ.
+    from app.blueprints.chat import tool_budget
+    tool_budget.clear_tool_cache()
     return result
 
 

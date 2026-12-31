@@ -1293,6 +1293,25 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
     _policy_only = any(k in folded for k in (
         "quy dinh", "quy che", "chinh sach", "quy trinh", "thu tuc"))
     if not _policy_only:
+        # Thống kê số liệu: phân phối/xu hướng/tỷ trọng/bất thường.
+        _stats_cue = any(k in folded for k in (
+            "thong ke", "phan phoi", "ty trong", "xu huong", "bat thuong",
+            "trung vi", "tang giam bao nhieu", "so sanh ky", "theo quy",
+            "theo thang", "chiem bao nhieu phan tram"))
+        if _stats_cue and any(k in folded for k in (
+                "cham cong", "di muon", "chuyen can", "luong", "quy luong",
+                "si so", "nhan su", "nghi phep", "don nghi")):
+            _metric = (
+                "payroll" if "luong" in folded else
+                "leave" if any(k in folded for k in ("nghi phep", "don nghi")) else
+                "headcount" if any(k in folded for k in ("si so", "co cau nhan su")) else
+                "attendance")
+            _group = (
+                "quarter" if "quy" in folded else
+                "month" if any(k in folded for k in (
+                    "theo thang", "hang thang", "xu huong", "so sanh ky")) else
+                "department")
+            return "statistics_report", {"metric": _metric, "group_by": _group}
         # Agent doanh nghiệp: phân tích/tra cứu cấp tổ chức (cụ thể -> chung)
         if any(k in folded for k in ("so do to chuc", "co cau to chuc",
                                      "quan ly truc tiep cua", "ai quan ly",
@@ -1546,7 +1565,8 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
     if ("si so" in folded or "bao nhieu nhan vien" in folded
             or "tong nhan vien" in folded or "nhan su phong" in folded
             or ("phong" in folded and "bao nhieu nguoi" in folded)
-            or ("cong ty" in folded and "bao nhieu nguoi" in folded)):
+            or ("cong ty" in folded and "bao nhieu nguoi" in folded)
+            or re.search(r"cong ty co [\d.,]+ nhan vien", folded)):
         return "team_overview", {}
 
     return None
