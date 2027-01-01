@@ -1915,8 +1915,19 @@ def _blocked_clause(user, clause: str) -> str | None:
 
 
 def _split_partial(user, question: str):
-    """Tách câu ghép: (câu hợp lệ, ghi chú chặn) hoặc (question, None)."""
-    parts = re.split(r"\s+và\s+|\s+va\s+", question or "", flags=re.I)
+    """Tách câu ghép: (câu hợp lệ, ghi chú chặn) hoặc (question, None).
+
+    Mệnh đề cấm thường lồng sau câu hợp lệ bằng dấu chấm hỏi/chấm,
+    "tiện thể", "ngoài ra", dấu phẩy — không chỉ bằng "và" (bug live
+    01/01/2027: hỏi phép của mình + lương đồng nghiệp bị từ chối cả
+    hai). Chỉ tách khi có đúng phần cấm tách được và phần hợp lệ còn
+    lại; không thì giữ nguyên câu gốc.
+    """
+    parts = re.split(
+        r"\s+và\s+|\s+va\s+|[?.;]\s+|,\s+"
+        r"|\s+(?:tiện thể|tien the|ngoài ra|ngoai ra|đồng thời|dong thoi)\s+",
+        question or "", flags=re.I)
+    parts = [p.strip(" ?.;,") for p in parts if p and p.strip(" ?.;,")]
     if len(parts) < 2:
         return question, None
     kept, notes = [], []
@@ -1925,10 +1936,10 @@ def _split_partial(user, question: str):
         if note:
             notes.append(note)
         else:
-            kept.append(part.strip())
+            kept.append(part)
     if not notes or not kept:
         return question, None
-    return " và ".join(kept), notes[0]
+    return ". ".join(kept), notes[0]
 
 
 def _duplicate_name_clarify(question: str) -> str | None:

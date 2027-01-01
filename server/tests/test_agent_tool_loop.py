@@ -241,9 +241,9 @@ def test_tool_loop_benchmark(app, session, monkeypatch):
                         lambda model_override=None: provider)
 
     # Registry phủ toàn bộ tool đọc, không có tool ghi/xuất file.
-    assert len(tool_loop.TOOL_SPECS) == 50
+    assert len(tool_loop.TOOL_SPECS) == 51
     assert "export_file" not in tool_loop.TOOL_NAMES
-    assert len(chat_tools.ALL_INTENTS) == 52
+    assert len(chat_tools.ALL_INTENTS) == 53
 
     for question, tool_name, expect in _CASES:
         # Câu tự nhiên không khớp mẫu cứng -> buộc đi vòng lặp agent.

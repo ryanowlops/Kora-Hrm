@@ -141,6 +141,7 @@ TOOL_LABELS = {
     "birthdays_milestones": "Sinh nhật & nhân sự mới",
     "my_schedule": "Lịch ca làm việc",
     "leave_balance": "Tra cứu số dư phép năm",
+    "department_leave_average": "Trung bình ngày phép theo phòng",
     "payslip": "Tra cứu bảng / phiếu lương",
     "my_attendance": "Tra cứu chấm công cá nhân",
     "team_overview": "Tổng quan nhân sự phòng",
@@ -300,7 +301,7 @@ def _detect_multi_intents(question: str) -> list[tuple[str, dict]]:
         add("executive_report")
     if any(k in folded for k in ("rui ro nghi viec", "nguy co nghi viec", "attrition")):
         add("attrition_risk")
-    if any(k in folded for k in ("hop dong sap het han", "hop dong het han", "hop dong")):
+    if any(k in folded for k in ("hop dong sap het han", "hop dong het han", "hop dong", "hdld")):
         add("expiring_contracts")
     if any(k in folded for k in ("tuyen dung", "ung vien")):
         add("recruitment_stats")
@@ -308,7 +309,9 @@ def _detect_multi_intents(question: str) -> list[tuple[str, dict]]:
         add("attendance_report", {"month": month, "year": year})
     if any(k in folded for k in ("bang luong", "phieu luong", "luong thang")):
         add("payslip", {"month": month, "year": year})
-    if any(k in folded for k in ("phep nam", "ngay phep", "so du phep")):
+    if "phep" in folded and "trung binh" in folded and "phong" in folded:
+        add("department_leave_average")
+    elif any(k in folded for k in ("phep nam", "ngay phep", "so du phep")):
         add("leave_balance")
     if any(k in folded for k in ("tai san", "thiet bi")):
         add("assets_overview")
@@ -602,6 +605,11 @@ def try_run_multi_step(user, question: str, model_override: str | None = None,
         len(plan) >= 2
         and all(n != "export_file" for n, _ in plan)
         and _tb.clause_count(question) >= 2
+        # SQLite (test/dev 1 kết nối dùng chung) không an toàn đa
+        # thread: chạy tuần tự, kết quả như nhau, không mất section.
+        and not current_app.config.get("TESTING")
+        and not str(current_app.config.get(
+            "SQLALCHEMY_DATABASE_URI", "")).startswith("sqlite")
     )
     _parallel: dict[int, tuple] = {}
     if _independent:
@@ -644,8 +652,12 @@ def try_run_multi_step(user, question: str, model_override: str | None = None,
                                  f"{'; '.join(context_notes)}]")
             if idx in _parallel:
                 text, widget, _exc, _ms = _parallel[idx]
-                if _exc is not None:
-                    raise _exc
+                if _exc is not None or not text:
+                    # Step song song lỗi/rỗng (vd SQLite 1 kết nối dùng
+                    # chung nhiều thread): chạy lại tuần tự 1 lần thay
+                    # vì bỏ mất hẳn một ý của câu ghép.
+                    text, widget = _run_single_tool(
+                        user, name, kwargs, step_question)
             else:
                 text, widget = _run_single_tool(user, name, kwargs, step_question)
             if text:

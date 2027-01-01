@@ -52,6 +52,8 @@ def _spec(name, description, props=None, required=None):
 # ý vắng mặt: xuất file + liệt kê năng lực đi đường deterministic riêng.
 TOOL_SPECS = [
     _spec("leave_balance", "Số ngày phép còn lại của chính người hỏi"),
+    _spec("department_leave_average",
+          "Trung bình ngày phép còn lại theo phòng ban (số tổng hợp)"),
     _spec("payslip", "Phiếu lương/bảng lương (của mình; manager/hr/admin xem theo phạm vi). Không dùng cho quỹ lương phòng ban — dùng payroll_deep_analytics.",
           {"month": _MONTH, "year": _YEAR, "query": _QUERY}),
     _spec("attendance", "Tổng hợp chấm công của chính người hỏi theo tháng",
@@ -172,7 +174,8 @@ _TOOL_GROUPS = [
     (("luong", "phieu luong", "quy luong", "chi phi nhan su"),
      ["payslip", "payroll_deep_analytics", "payroll_cost_compare", "employee_lookup"]),
     (("nghi", "phep", "cham cong", "di muon", "tang ca", "ca lam"),
-     ["who_on_leave", "leave_balance", "employee_leave_history", "attendance",
+     ["who_on_leave", "leave_balance", "department_leave_average",
+      "employee_leave_history", "attendance",
       "attendance_report", "attendance_deep_analytics", "overtime_summary",
       "shift_overview", "my_schedule", "holidays", "upcoming_events"]),
     (("tuyen", "ung vien", "phong van", "offer"),

@@ -139,6 +139,68 @@ def tool_my_leave_balance(user, **_args) -> str:
     return "\n".join(lines)
 
 
+def tool_department_leave_average(user, question: str = "", **_args) -> str:
+    """Trung bình ngày phép còn lại theo phòng (số tổng hợp, không cá nhân).
+
+    hr/admin: phòng được nhắc tên hoặc mọi phòng. manager: chỉ phòng
+    mình quản lý. employee: chỉ phòng của mình. Nhóm <5 người bị ẩn
+    (k-anonymity) để không suy ra số phép cá nhân.
+    """
+    from app.models import LeaveBalance
+
+    role = getattr(user, "role", "employee")
+    folded = _fold(question or "")
+    year = _today().year
+    departments = Department.query.order_by(Department.id).all()
+    named = [d for d in departments if _fold(d.name) in folded]
+    if role in ("admin", "hr"):
+        targets = named or departments
+    elif role == "manager":
+        me = _employee_of(user)
+        own_ids = set(_manager_department_ids(me)) if me else set()
+        if named and not any(d.id in own_ids for d in named):
+            return ("Bạn chỉ xem được số liệu tổng hợp của phòng mình "
+                    "quản lý; phòng vừa hỏi nằm ngoài phạm vi đó.")
+        targets = [d for d in departments if d.id in own_ids]
+    else:
+        me = _employee_of(user)
+        if me is None or not me.department_id:
+            return _NO_PROFILE_TEXT
+        if named and named[0].id != me.department_id:
+            return ("Bạn chỉ xem được số liệu tổng hợp của phòng mình; "
+                    "phòng vừa hỏi nằm ngoài phạm vi đó.")
+        targets = [d for d in departments if d.id == me.department_id]
+    if not targets:
+        return "Chưa xác định được phòng ban để tính trung bình ngày phép."
+
+    lines = [f"Trung bình ngày phép còn lại năm {year} theo phòng:"]
+    for dept in targets:
+        emp_ids = [e.id for e in Employee.query.filter(
+            Employee.department_id == dept.id,
+            Employee.status != Employee.STATUS_RESIGNED).all()]
+        if len(emp_ids) < 5:
+            lines.append(f"- {dept.name}: nhóm dưới 5 người nên mình ẩn "
+                         "số tổng hợp để tránh lộ dữ liệu cá nhân.")
+            continue
+        balances = LeaveBalance.query.filter(
+            LeaveBalance.employee_id.in_(emp_ids),
+            LeaveBalance.year == year).all()
+        per_emp: dict[int, float] = {}
+        for bal in balances:
+            per_emp[bal.employee_id] = per_emp.get(bal.employee_id, 0.0) + \
+                max(0.0, float(bal.total_days or 0) - float(bal.used_days or 0))
+        if not per_emp:
+            lines.append(f"- {dept.name}: chưa có dữ liệu số dư phép "
+                         f"năm {year} cho {len(emp_ids)} nhân viên.")
+            continue
+        avg = sum(per_emp.values()) / len(per_emp)
+        lines.append(
+            f"- {dept.name}: trung bình còn {_fmt_days(round(avg, 1))} "
+            f"ngày/người (mẫu số {len(per_emp)}/{len(emp_ids)} nhân viên "
+            "có số dư phép).")
+    return "\n".join(lines)
+
+
 def _payslip_text(item: PayrollItem, period=None, provisional: bool = False) -> str:
     """Phiếu lương 1 người — gồm tiền OT + hệ số thử việc nếu có.
 
@@ -1188,6 +1250,7 @@ from app.blueprints.chat.tools_modules import MODULE_TOOLS
 
 TOOLS = {
     "leave_balance": tool_my_leave_balance,
+    "department_leave_average": tool_department_leave_average,
     "payslip": tool_my_payslip,
     "attendance": tool_my_attendance,
     "who_on_leave": tool_who_on_leave,
@@ -1283,21 +1346,34 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
         _stats_cue = any(k in folded for k in (
             "thong ke", "phan phoi", "ty trong", "xu huong", "bat thuong",
             "trung vi", "tang giam bao nhieu", "so sanh ky", "theo quy",
-            "theo thang", "chiem bao nhieu phan tram"))
+            "theo thang", "chiem bao nhieu phan tram",
+            "bao nhieu phan tram", "phan tram tong"))
         if _stats_cue and any(k in folded for k in (
                 "cham cong", "di muon", "chuyen can", "luong", "quy luong",
-                "si so", "nhan su", "nghi phep", "don nghi")):
+                "si so", "nhan su", "nhan vien", "nghi phep", "don nghi",
+                "phong dong nhat")):
             _metric = (
                 "payroll" if "luong" in folded else
+                "attendance" if any(k in folded for k in (
+                    "cham cong", "di muon", "chuyen can")) else
                 "leave" if any(k in folded for k in ("nghi phep", "don nghi")) else
-                "headcount" if any(k in folded for k in ("si so", "co cau nhan su")) else
+                "headcount" if any(k in folded for k in (
+                    "si so", "co cau nhan su", "nhan vien",
+                    "phong dong nhat", "tong so nguoi")) else
                 "attendance")
+            _months_match = re.search(
+                r"(\d{1,2})\s*thang\s*(?:gan nhat|gan day|vua qua)", folded)
             _group = (
-                "quarter" if "quy" in folded else
-                "month" if any(k in folded for k in (
-                    "theo thang", "hang thang", "xu huong", "so sanh ky")) else
+                "quarter" if any(k in folded for k in (
+                    "theo quy", "tung quy", "moi quy")) else
+                "month" if (_months_match or any(k in folded for k in (
+                    "theo thang", "tung thang", "moi thang", "hang thang",
+                    "xu huong", "so sanh ky"))) else
                 "department")
-            return "statistics_report", {"metric": _metric, "group_by": _group}
+            _stats_kw = {"metric": _metric, "group_by": _group}
+            if _months_match:
+                _stats_kw["months"] = int(_months_match.group(1))
+            return "statistics_report", _stats_kw
         # Agent doanh nghiệp: phân tích/tra cứu cấp tổ chức (cụ thể -> chung)
         if any(k in folded for k in ("so do to chuc", "co cau to chuc",
                                      "quan ly truc tiep cua", "ai quan ly",
@@ -1418,7 +1494,10 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
 
     if ("hop dong sap het han" in folded or "hop dong het han" in folded
             or "sap het han hop dong" in folded or "hop dong cua toi" in folded
-            or "xem hop dong" in folded or "tinh trang hop dong" in folded):
+            or "xem hop dong" in folded or "tinh trang hop dong" in folded
+            or "het han hdld" in folded or "hdld sap het" in folded
+            or ("hdld" in folded and "het han" in folded)
+            or ("sap het han" in folded and "hop dong" in folded)):
         return "expiring_contracts", {}
 
     if ("tra cuu nhan vien" in folded or "ho so nhan vien" in folded
@@ -1502,6 +1581,12 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
             or ("luong" in folded and ("cua toi" in folded or month is not None))):
         return "payslip", {"month": month, "year": year}
 
+    # Trung bình phép theo phòng là số tổng hợp cấp phòng, không phải
+    # số dư phép của chính người hỏi (bug live 01/01/2027).
+    if ("phep" in folded and "trung binh" in folded
+            and any(k in folded for k in ("phong", "nhan vien", " nv "))):
+        return "department_leave_average", {}
+
     if (("phep" in folded and ("con lai" in folded or "con bao nhieu" in folded
                                or "bao nhieu ngay phep" in folded
                                or "con may ngay phep" in folded))
@@ -1537,7 +1622,9 @@ def detect_intent(question: str) -> tuple[str, dict] | None:
         return "overtime_summary", {"month": month, "year": year}
 
     if ("si so tung phong" in folded or "moi phong bao nhieu" in folded
-            or "phong nao dong" in folded or "si so cac phong" in folded):
+            or "phong nao dong" in folded or "si so cac phong" in folded
+            or "chia theo phong" in folded or "theo phong ban the nao" in folded
+            or "theo tung phong" in folded or "tung phong ban" in folded):
         return "department_headcount", {}
 
     if any(k in folded for k in ("phep cua toi con", "phep con lai cua toi",

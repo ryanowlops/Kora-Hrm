@@ -761,11 +761,20 @@ def tool_statistics_report(user, question="", metric=None, group_by=None,
             "leave" if any(k in folded for k in ("nghi phep", "don nghi", "ngay nghi")) else
             "headcount" if any(k in folded for k in ("si so", "nhan su", "co cau")) else
             "attendance")
-    if group_by not in ("department", "month", "quarter"):
-        group_by = (
-            "quarter" if "quy" in folded else
-            "month" if any(k in folded for k in ("theo thang", "hang thang", "xu huong")) else
-            "department")
+    # Cách nhóm/khoảng thời gian người hỏi nêu RÕ trong câu thắng tham
+    # số do LLM truyền (bug live 01/01/2027: hỏi theo từng tháng 3
+    # tháng gần nhất, nhận theo phòng ban 6 tháng).
+    if any(k in folded for k in ("tung thang", "moi thang", "theo thang",
+                                 "hang thang")):
+        group_by = "month"
+    elif any(k in folded for k in ("tung quy", "moi quy", "theo quy")):
+        group_by = "quarter"
+    elif group_by not in ("department", "month", "quarter"):
+        group_by = "month" if "xu huong" in folded else "department"
+    _months_match = re.search(
+        r"(\d{1,2})\s*thang\s*(?:gan nhat|gan day|vua qua)", folded)
+    if _months_match:
+        months = int(_months_match.group(1))
     months_back = min(max(int(months or 6), 1), 24)
     emp_ids, _dept_ids, scope_label = base._scoped_employee_ids(user)
     buckets = _month_buckets(months_back)

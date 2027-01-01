@@ -69,7 +69,10 @@ def clarification_needed(question: str, history=None) -> str | None:
     """
     folded = fold(question)
     hist = fold(_history_text(history))
-    has_pronoun = any(p in folded for p in _PRONOUNS)
+    # Khớp theo ranh giới từ: "phòng đông nhất" chứa chuỗi "phong do"
+    # nhưng không phải đại từ "phòng đó" (bug live 01/01/2027).
+    has_pronoun = any(re.search(rf"\b{re.escape(p)}\b", folded)
+                      for p in _PRONOUNS)
     needs = any(k in folded for k in _NEEDS_ENTITY)
     # Đại từ + lịch sử có tên/phòng (có chữ viết hoa trong bản gốc hoặc
     # từ khoá phòng) thì kế thừa được; ngược lại hỏi lại.

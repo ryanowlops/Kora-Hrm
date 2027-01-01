@@ -100,9 +100,24 @@ def _is_create_intent(folded: str) -> bool:
 
 
 def _is_decide_intent(folded: str) -> bool:
+    """Chỉ lệnh duyệt/từ chối thật mới là action.
+
+    Câu hỏi tra cứu chứa "đơn ... đang chờ duyệt / bao nhiêu đơn" là
+    câu hỏi số liệu (pending_approvals/multi-step), KHÔNG phải lệnh
+    duyệt — bug live 01/01/2027: câu ghép sĩ số + đơn chờ duyệt bị
+    action layer nuốt mất.
+    """
     if "don" not in folded:
         return False
-    return any(k in folded for k in ("duyet", "tu choi", "phe duyet", "dong y"))
+    # Động từ mệnh lệnh đứng trước "đơn": "duyệt đơn của Lan",
+    # "phê duyệt đơn", "từ chối đơn", "đồng ý đơn", "duyệt giúp đơn".
+    if re.search(r"\b(?:phe\s+duyet|duyet|tu\s+choi|dong\s+y)"
+                 r"(?:\s+(?:giup|luon|ngay))?\s+don\b", folded):
+        return True
+    # "duyệt cho Lan" / "duyệt giúp mình" (không nhắc chữ đơn).
+    if re.search(r"\bduyet\s+(?:cho|giup|luon|ngay)\b", folded):
+        return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -347,6 +362,11 @@ def _employee_mentioned(employee, question: str, folded: str) -> bool:
     if full_name and full_name in folded:
         return True
     given_name = full_name.split()[-1] if full_name else ""
+    # Tên riêng trùng từ thường ("Bảo" trong "bao nhiêu", "Minh" trong
+    # "mình") không được coi là nhắc tên — đoán sai sẽ trả lời nhầm người.
+    if given_name in ("bao", "minh", "anh", "chi", "ban", "toi", "ngay",
+                      "don", "phong", "cong", "nhan", "vien", "hoa"):
+        return False
     return bool(given_name) and given_name in set(folded.split())
 
 
